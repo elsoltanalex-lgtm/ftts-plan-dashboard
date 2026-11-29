@@ -86,6 +86,8 @@ import { ModalErrorBoundary } from '../components/ModalErrorBoundary';
 
 import {
   calculateStatusSummaries,
+  getDynamicStatusConfig,
+  getStatusDisplayPriority,
   getWeExactCategory,
   getSiteClassification,
   isClassificationCompleted,
@@ -131,14 +133,20 @@ const initialFilters: FilterState = {
 // Helper: Map a dynamic WeRecord from Supabase to SiteRecord format for dashboard strictly based on Excel
 function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
   const siteCode = String(r[' Site code'] || r['site code'] || r['Site code'] || (r as any).Site_code || (r as any).site_code || `SITE-${index + 1}`).trim();
-  const rawTasneef = String(r['التصنيف'] || '').trim();
+  const rawTasneefInput = String(r['التصنيف'] || '').replace(/\s+/g, ' ').trim();
+  const normTasneef = rawTasneefInput.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+  const isRetiredCivilDone =
+    normTasneef === 'تم مدني' ||
+    normTasneef.includes('تم مدني') ||
+    (normTasneef.includes('مدن') && normTasneef.startsWith('تم') && !normTasneef.includes('انتهاء'));
+  const rawTasneef = isRetiredCivilDone ? 'جاري كهربي' : rawTasneefInput;
 
   const tasneef = rawTasneef || 'غير محدد';
   let status: StatusType = (tasneef as StatusType) || 'غير محدد';
   if (tasneef.includes('تشغيل') || tasneef.includes('فيبر') || tasneef.includes('فايبر') || tasneef === 'مشغل') {
     status = 'تم التشغيل فايبر';
-  } else if (tasneef === 'تم مدني' || (tasneef.includes('مدني') && (tasneef.startsWith('تم') || tasneef.includes('تم ')) && !tasneef.includes('انتهاء'))) {
-    status = 'تم مدني';
+  } else if (isRetiredCivilDone) {
+    status = 'جاري كهربي';
   } else if (tasneef.includes('انتهاء') || tasneef.includes('تسليم') || tasneef.includes('مكتمل')) {
     status = 'تم الانتهاء';
   }
@@ -205,7 +213,7 @@ function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
     documentName: r['المستند'] || '',
     specialTarget: isWeSpecialTarget(r),
     special_target: isWeSpecialTarget(r),
-    rawRecord: r,
+    rawRecord: isRetiredCivilDone ? { ...r, 'التصنيف': 'جاري كهربي', classification: 'جاري كهربي' } : r,
   };
 }
 
@@ -962,6 +970,16 @@ export const Dashboard: React.FC = () => {
         const siteCat = getSiteClassification(site);
         const rawCls = String(site.classification || site.rawRecord?.['التصنيف'] || site.rawRecord?.['التصنيف (مدني)'] || '').trim();
         const matchCls = activeClassifications.some((fc) => {
+          if (fc === 'جاري كهربي') {
+            if (siteCat !== 'جاري العمل') return false;
+            const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+            return rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب');
+          }
+          if (fc === 'جاري مدني') {
+            if (siteCat !== 'جاري العمل') return false;
+            const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+            return !(rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب'));
+          }
           if (fc === 'متعذرات' || fc === 'متعذر') {
             return siteCat === 'متعذر' || rawCls === 'متعذرات' || rawCls === 'متعذر';
           }
@@ -1036,6 +1054,44 @@ export const Dashboard: React.FC = () => {
 
   // Compute status breakdown table and donut chart data (strictly based on the exact classifications present in the uploaded Excel data)
   const statusSummaries = useMemo(() => {
+    if (filters.company === 'WE') {
+      const totalSites = filteredSites.length || 1;
+      const countMap = new Map<string, { count: number; links: number }>();
+      filteredSites.forEach((site) => {
+        let category = getSiteClassification(site);
+        if (!category || category === 'غير محدد') return;
+        if (category === 'تم مدني') {
+          category = 'جاري كهربي';
+        } else if (category === 'جاري العمل') {
+          const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
+          const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+          category = rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب') ? 'جاري كهربي' : 'جاري مدني';
+        }
+        const entry = countMap.get(category) || { count: 0, links: 0 };
+        entry.count += 1;
+        entry.links += (site.linksCount || 1);
+        countMap.set(category, entry);
+      });
+      const sorted = Array.from(countMap.entries()).sort((a, b) => {
+        const pDiff = getStatusDisplayPriority(a[0]) - getStatusDisplayPriority(b[0]);
+        if (pDiff !== 0) return pDiff;
+        return b[1].count - a[1].count;
+      });
+      return sorted.map(([category, data], index) => {
+        const percentage = Number(((data.count / totalSites) * 100).toFixed(1));
+        const config = getDynamicStatusConfig(category, index);
+        return {
+          status: category,
+          statusEn: config.en,
+          sitesCount: data.count,
+          linksCount: data.links,
+          percentage,
+          color: config.color,
+          badgeBg: config.bgLight,
+          borderColor: config.border,
+        };
+      });
+    }
     const base = calculateStatusSummaries(filteredSites);
     if (filters.company === 'Orange') {
       return base.map((row) =>

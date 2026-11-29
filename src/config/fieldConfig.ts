@@ -352,8 +352,17 @@ export function isClassificationValue(val?: string | null): boolean {
  */
 export function normalizeClassification(raw?: string | null): string {
   if (!raw) return 'غير محدد';
-  const trimmed = String(raw).trim();
-  return trimmed || 'غير محدد';
+  const trimmed = String(raw).replace(/\s+/g, ' ').trim();
+  if (!trimmed) return 'غير محدد';
+  const norm = trimmed
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي');
+  // Retire "تم مدني" / "تم مدنى" in WE and convert directly to "جاري كهربي"
+  if (norm === 'تم مدني' || norm.includes('تم مدني') || (norm.includes('مدن') && norm.startsWith('تم') && !norm.includes('انتهاء'))) {
+    return 'جاري كهربي';
+  }
+  return trimmed;
 }
 
 /**

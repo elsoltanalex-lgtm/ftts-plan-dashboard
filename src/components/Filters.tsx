@@ -514,6 +514,19 @@ export const Filters: React.FC<FiltersProps> = ({
             if (s.company === 'Vodafone' && (rawCls === 'متعذرات' || rawCls === 'متعذر' || rawCls === 'تعذر')) {
               return 'متعذر';
             }
+            // WE retires "تم مدني" -> "جاري كهربي" and splits in-progress into "جاري مدني" & "جاري كهربي"
+            if (s.company === 'WE') {
+              const normWe = rawCls.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+              if (normWe === 'تم مدني' || normWe.includes('تم مدني') || (normWe.includes('مدن') && normWe.startsWith('تم') && !normWe.includes('انتهاء'))) {
+                return 'جاري كهربي';
+              }
+              if (normWe === 'جاري العمل' || normWe === 'جاري خارجي' || normWe === 'جاري العمل مدني') {
+                return 'جاري مدني';
+              }
+              if (normWe === 'جاري العمل كهربي') {
+                return 'جاري كهربي';
+              }
+            }
             return rawCls;
           })
           .filter((c) => Boolean(c) && c !== 'غير محدد')
@@ -539,6 +552,8 @@ export const Filters: React.FC<FiltersProps> = ({
       return competentScopedSites.filter((s) => {
         const cls = String(s.classification || s.rawRecord?.['التصنيف'] || s.rawRecord?.['التصنيف (مدني)'] || '').trim();
         const siteCat = getSiteClassification(s);
+        if (activeCls.includes('جاري كهربي') && siteCat === 'جاري العمل' && cls.includes('كهرب')) return true;
+        if (activeCls.includes('جاري مدني') && siteCat === 'جاري العمل' && !cls.includes('كهرب')) return true;
         if ((activeCls.includes('متعذرات') || activeCls.includes('متعذر')) && (siteCat === 'متعذر' || cls === 'متعذر' || cls === 'متعذرات')) return true;
         return activeCls.includes(cls) || activeCls.includes(siteCat);
       });

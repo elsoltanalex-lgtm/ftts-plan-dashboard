@@ -32,6 +32,8 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
   companyVariant,
 }) => {
   const isVodafone = companyVariant === 'Vodafone';
+  const isWe = companyVariant === 'WE';
+  const splitInProgressCards = isVodafone || isWe;
   const total = kpis.totalSites || 1;
   const activeList = useMemo(() => toFilterArray(activeStatusFilter), [activeStatusFilter]);
   const isAllActive = activeList.length === 0 || activeList.includes('All');
@@ -84,6 +86,10 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
             filterTarget: 'تم التشغيل فايبر',
             isActive: activeList.includes('تم التشغيل فايبر'),
           },
+        ]
+      : []),
+    ...(!splitInProgressCards
+      ? [
           {
             id: 'kpi-civil-done',
             title: 'تم مدني',

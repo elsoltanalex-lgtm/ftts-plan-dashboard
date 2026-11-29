@@ -600,7 +600,14 @@ export async function saveRecord(
       return { success: false, error: 'كود الموقع مطلوب' };
     }
 
-    const activity = record['التصنيف'] || '';
+    const rawActivity = String(record['التصنيف'] || '').replace(/\s+/g, ' ').trim();
+    const normActivity = rawActivity.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+    const activity =
+      normActivity === 'تم مدني' ||
+      normActivity.includes('تم مدني') ||
+      (normActivity.includes('مدن') && normActivity.startsWith('تم') && !normActivity.includes('انتهاء'))
+        ? 'جاري كهربي'
+        : rawActivity;
     const dateWeek = record['التاريخ المتوقع للانتهاء'] || '';
     const targetId = record._id || (record as any).id;
     const now = new Date().toISOString();
@@ -629,6 +636,7 @@ export async function saveRecord(
       : String(record['اسباب التعذر'] || 'لا يوجد تعذر').trim();
     const fullData: WeRecord = {
       ...record,
+      ...(activity ? { 'التصنيف': activity, classification: activity } : {}),
       'اسباب التعذر': unifiedWeReason,
       'اسباب التعّذر': unifiedWeReason,
       'أسباب التعذر': unifiedWeReason,

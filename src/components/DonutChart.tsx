@@ -51,6 +51,18 @@ function normAdmin(text?: string | null): string {
 
 function matchesDrilledStatus(site: SiteRecord, targetStatus: string): boolean {
   const cat = getSiteClassification(site);
+  if (targetStatus === 'جاري كهربي') {
+    if (cat !== 'جاري العمل') return false;
+    const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
+    const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+    return rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب');
+  }
+  if (targetStatus === 'جاري مدني') {
+    if (cat !== 'جاري العمل') return false;
+    const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
+    const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+    return !(rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب'));
+  }
   if (cat === targetStatus) return true;
   if ((targetStatus === 'متعذرات' || targetStatus === 'متعذر') && cat === 'متعذر') return true;
   return false;
