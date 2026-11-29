@@ -7,8 +7,6 @@ import {
   Layers,
   Building,
   Briefcase,
-  AlertOctagon,
-  AlertTriangle,
   ArrowRight
 } from 'lucide-react';
 import type { StatusSummary, SiteRecord } from '../types/dashboard';
@@ -142,31 +140,6 @@ export const DonutChart: React.FC<DonutChartProps> = ({
       setHoveredSlice(null);
     }
   }, [activeStatusList, drillLevel]);
-
-  // Separate "المتعذرات" and "المعوقات" for independent dedicated sections (Requirement 7)
-  const stalledSummary = useMemo(() => {
-    const item = data.find((d) => d.status === 'متعذر' || d.status.includes('متعذر') || d.status.includes('تعذر'));
-    const count = item ? item.sitesCount : sitesData.filter((s) => {
-      const matchCat = getSiteClassification(s).includes('متعذر') || getSiteClassification(s).includes('تعذر');
-      const matchSec = isSectorAll || activeSectors.some((sec) => isRecordInSector(sec, s));
-      return matchCat && matchSec;
-    }).length;
-    const total = totalSites || 1;
-    const pct = Number(((count / total) * 100).toFixed(1));
-    return { count, pct };
-  }, [data, sitesData, totalSites, isSectorAll, activeSectors]);
-
-  const obstaclesSummary = useMemo(() => {
-    const item = data.find((d) => d.status === 'معوقات' || d.status.includes('معوق'));
-    const count = item ? item.sitesCount : sitesData.filter((s) => {
-      const matchCat = getSiteClassification(s).includes('معوق');
-      const matchSec = isSectorAll || activeSectors.some((sec) => isRecordInSector(sec, s));
-      return matchCat && matchSec;
-    }).length;
-    const total = totalSites || 1;
-    const pct = Number(((count / total) * 100).toFixed(1));
-    return { count, pct };
-  }, [data, sitesData, totalSites, isSectorAll, activeSectors]);
 
   // Compute active dataset based on drill level
   const currentLevelItems = useMemo(() => {
@@ -727,61 +700,6 @@ export const DonutChart: React.FC<DonutChartProps> = ({
             })}
           </div>
         )}
-      </div>
-
-      {/* Requirement 7: Dedicated Independent Sections for "المتعذرات" and "المعوقات" */}
-      <div className="mt-4 pt-3.5 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {/* 1. قسم المتعذرات المستقل */}
-        <div
-          onClick={() => {
-            onSelectStatus('متعذر');
-            setDrilledStatus('متعذر');
-            setDrillLevel(1);
-            setDrilledSector('');
-            setDrilledGeneralAdmin('');
-            setDrilledCompetentAdmin('');
-          }}
-          className="p-3 bg-rose-50/80 hover:bg-rose-100/90 border border-rose-200 rounded-xl transition cursor-pointer shadow-2xs group"
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs font-extrabold text-rose-900 flex items-center gap-1.5">
-              <AlertOctagon className="w-4 h-4 text-rose-600" />
-              <span>قسم المتعذرات المستقل (Stalled)</span>
-            </span>
-            <span className="text-xs font-mono font-black text-rose-700 bg-white px-2 py-0.5 rounded-full border border-rose-300 shadow-2xs whitespace-nowrap">
-              {stalledSummary.count} ({stalledSummary.pct}%)
-            </span>
-          </div>
-          <p className="text-[11px] text-rose-700 leading-tight">
-            المواقع المتوقفة تماماً بنسبة <strong className="font-mono">{stalledSummary.pct}%</strong> من خطة المشغل • انقر لعرض تفاصيل إدارات التنفيذ
-          </p>
-        </div>
-
-        {/* 2. قسم المعوقات المستقل */}
-        <div
-          onClick={() => {
-            onSelectStatus('معوقات');
-            setDrilledStatus('معوقات');
-            setDrillLevel(1);
-            setDrilledSector('');
-            setDrilledGeneralAdmin('');
-            setDrilledCompetentAdmin('');
-          }}
-          className="p-3 bg-amber-50/80 hover:bg-amber-100/90 border border-amber-200 rounded-xl transition cursor-pointer shadow-2xs group"
-        >
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-xs font-extrabold text-amber-900 flex items-center gap-1.5">
-              <AlertTriangle className="w-4 h-4 text-amber-600" />
-              <span>قسم المعوقات المستقل (Obstacles)</span>
-            </span>
-            <span className="text-xs font-mono font-black text-amber-800 bg-white px-2 py-0.5 rounded-full border border-amber-300 shadow-2xs whitespace-nowrap">
-              {obstaclesSummary.count} ({obstaclesSummary.pct}%)
-            </span>
-          </div>
-          <p className="text-[11px] text-amber-700 leading-tight">
-            مواقع بها عوائق جاري التنسيق لحلها بنسبة <strong className="font-mono">{obstaclesSummary.pct}%</strong> • انقر لعرض تفاصيل إدارات التنفيذ
-          </p>
-        </div>
       </div>
     </div>
   );
