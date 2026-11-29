@@ -366,6 +366,24 @@ export function normalizeClassification(raw?: string | null): string {
 }
 
 /**
+ * Unifies WE unfeasible/obstacle reason duplicates ("التصاريح" -> "تصاريح")
+ * while preserving more specific permit phrases like "تصاريح مرور" or "تصاريح سكة حديد".
+ */
+export function normalizeWeObstacleReason(raw?: string | null): string {
+  const trimmed = String(raw ?? '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!trimmed) return '';
+  const norm = trimmed
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي');
+  if (norm === 'التصاريح' || norm === 'تصاريح') {
+    return 'تصاريح';
+  }
+  return trimmed;
+}
+
+/**
  * Determines whether a document upload is strictly required for the given site status / classification.
  * Required ONLY for the 3 specified classifications:
  * 1. "جاري تصاريح"

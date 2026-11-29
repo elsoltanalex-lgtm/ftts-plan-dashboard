@@ -126,7 +126,15 @@ export function extractSiteDetailedReason(site: SiteRecord, kind: BreakdownKind)
 
   for (const c of candidates) {
     const cleaned = cleanReasonText(c);
-    if (cleaned) return cleaned;
+    if (cleaned) {
+      if (site.company === 'WE') {
+        const normKey = normalizeGroupingKey(cleaned);
+        if (normKey === 'التصاريح' || normKey === 'تصاريح') {
+          return 'تصاريح';
+        }
+      }
+      return cleaned;
+    }
   }
 
   return EMPTY_REASON_LABEL;

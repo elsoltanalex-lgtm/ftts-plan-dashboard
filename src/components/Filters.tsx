@@ -585,7 +585,14 @@ export const Filters: React.FC<FiltersProps> = ({
     return Array.from(
       new Set(
         classificationScopedSites
-          .map((s) => String(s.obstacleReason || s.rawRecord?.['اسباب التعّذر'] || s.rawRecord?.['اسباب التعذر'] || s.rawRecord?.['نوع المعوق المدني'] || s.rawRecord?.['الملاحظات'] || '').trim())
+          .map((s) => {
+            const raw = String(s.obstacleReason || s.rawRecord?.['اسباب التعّذر'] || s.rawRecord?.['اسباب التعذر'] || s.rawRecord?.['نوع المعوق المدني'] || s.rawRecord?.['الملاحظات'] || '').replace(/\s+/g, ' ').trim();
+            if (s.company === 'WE') {
+              const norm = raw.replace(/[\u064B-\u065F\u0670]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+              if (norm === 'التصاريح' || norm === 'تصاريح') return 'تصاريح';
+            }
+            return raw;
+          })
           .filter((r) => Boolean(r) && r !== 'لا يوجد تعذر' && r !== 'تم الانتهاء' && r !== 'لا يوجد')
       )
     ).sort((a, b) => a.localeCompare(b, 'ar'));

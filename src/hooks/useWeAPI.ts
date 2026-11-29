@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import type { WeRecord } from '../config/fieldConfig';
-import { isClassificationValue } from '../config/fieldConfig';
+import { isClassificationValue, normalizeWeObstacleReason } from '../config/fieldConfig';
 import { supabase, supabaseFallback, supabaseClients } from '../lib/supabase';
 import { normalizeSectorName } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
@@ -624,16 +624,18 @@ export async function saveRecord(
       String(activity || '').includes('تعذر') ||
       String(activity || '').includes('معوق');
     const unifiedWeReason = isWeObstacleOrStalled
-      ? String(
-          record['اسباب التعذر'] ||
-          (record as any)['اسباب التعّذر'] ||
-          (record as any)['أسباب التعذر'] ||
-          (record as any)['اسباب المعوق'] ||
-          (record as any)['أسباب المعوق'] ||
-          (record as any).obstacleReason ||
-          ''
-        ).trim()
-      : String(record['اسباب التعذر'] || 'لا يوجد تعذر').trim();
+      ? normalizeWeObstacleReason(
+          String(
+            record['اسباب التعذر'] ||
+            (record as any)['اسباب التعّذر'] ||
+            (record as any)['أسباب التعذر'] ||
+            (record as any)['اسباب المعوق'] ||
+            (record as any)['أسباب المعوق'] ||
+            (record as any).obstacleReason ||
+            ''
+          ).trim()
+        )
+      : normalizeWeObstacleReason(String(record['اسباب التعذر'] || 'لا يوجد تعذر').trim()) || 'لا يوجد تعذر';
     const fullData: WeRecord = {
       ...record,
       ...(activity ? { 'التصنيف': activity, classification: activity } : {}),

@@ -16,6 +16,7 @@ import {
   getSortedFields,
   APPROVED_CLASSIFICATIONS,
   normalizeClassification,
+  normalizeWeObstacleReason,
   isDocumentRequired,
   isClassificationValue,
 } from '../config/fieldConfig';
@@ -104,7 +105,7 @@ const DEFAULT_FALLBACK_DROPDOWNS: Record<string, string[]> = {
   ],
   'اسباب التعذر': [
     'ارتفاع التكلفة',
-    'التصاريح',
+    'تصاريح',
     'عدم إمكانية',
     'اعتراض مالك',
     'اعتراض أهالي',
@@ -1407,8 +1408,9 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
           'جاري مدني';
         initial['التصنيف'] = normalizeClassification(recordedTasneef);
 
-        if (!initial['اسباب التعذر'] && inMemorySite?.obstacleReason) {
-          initial['اسباب التعذر'] = inMemorySite.obstacleReason;
+        const existingReason = initial['اسباب التعذر'] || (initial as any)['اسباب التعّذر'] || inMemorySite?.obstacleReason || '';
+        if (existingReason) {
+          initial['اسباب التعذر'] = normalizeWeObstacleReason(existingReason);
         }
         if (!initial['الملاحظات'] && inMemorySite?.notes) {
           initial['الملاحظات'] = inMemorySite.notes;
@@ -1466,7 +1468,7 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
           'Type': inMemorySite.classification || 'FTTS',
           'Site Status': cleanSiteStatus,
           'التصنيف': normalizeClassification(inMemorySite.classification || 'جاري مدني'),
-          'اسباب التعذر': inMemorySite.obstacleReason || 'لا يوجد تعذر',
+          'اسباب التعذر': normalizeWeObstacleReason(inMemorySite.obstacleReason) || 'لا يوجد تعذر',
           'نسبة الإنجاز %': String(inMemorySite.progressPercent || 0),
           'التاريخ المتوقع للانتهاء': inMemorySite.expectedDate || '',
           'الملاحظات': inMemorySite.notes || '',
@@ -1585,7 +1587,7 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
         documentUrl: docUrlVal,
         attachmentUrl: docUrlVal,
         'التصنيف': normalizeClassification(recordedTasneef),
-        'اسباب التعذر': initialRecord['اسباب التعذر'] || inMemorySite?.obstacleReason || '',
+        'اسباب التعذر': normalizeWeObstacleReason(initialRecord['اسباب التعذر'] || (initialRecord as any)['اسباب التعّذر'] || inMemorySite?.obstacleReason || ''),
         'الملاحظات': initialRecord['الملاحظات'] || inMemorySite?.notes || '',
         'التاريخ المتوقع للانتهاء': initialRecord['التاريخ المتوقع للانتهاء'] || inMemorySite?.expectedDate || '',
       };
@@ -2799,7 +2801,7 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
                               >
                                 <option value="">-- اختر سبب التعذر --</option>
                                 <option value="ارتفاع التكلفة">ارتفاع التكلفة</option>
-                                <option value="التصاريح">التصاريح</option>
+                                <option value="تصاريح">تصاريح</option>
                                 <option value="عدم إمكانية">عدم إمكانية</option>
                                 <option value="تصاريح مرور">تصاريح مرور</option>
                                 <option value="تصاريح سكة حديد">تصاريح سكة حديد</option>

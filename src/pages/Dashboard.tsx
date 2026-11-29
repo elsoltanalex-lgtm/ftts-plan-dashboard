@@ -42,7 +42,7 @@ import {
   isSystemSyncRecord,
 } from '../utils/deletedSitesSync';
 import type { WeRecord } from '../config/fieldConfig';
-import { normalizeClassification, isClassificationValue } from '../config/fieldConfig';
+import { normalizeClassification, isClassificationValue, normalizeWeObstacleReason } from '../config/fieldConfig';
 import { useOrangeAPI } from '../hooks/useOrangeAPI';
 import type { OrangeRecord } from '../types/orange';
 import { OrangeAddDataModal } from '../components/OrangeAddDataModal';
@@ -172,7 +172,9 @@ function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
   const generalAdmin = String(r['الادارة العامة لتنفيذ الشبكات'] || r['الادارة العامة للمنطقة'] || r['اداره التنفيذ المختصه'] || r['Exc Zone'] || 'الإدارة العامة لتنفيذ الشبكات').trim();
   const competentAdmin = String(r['ادارة التنفيذ الفرعية'] || r['إدارة التنفيذ المختصة'] || r['اداره التنفيذ المختصه'] || r['Area'] || 'إدارة التنفيذ والمسارات').trim();
   const classification = tasneef;
-  const obstacleReason = String(r['اسباب التعّذر'] || r['اسباب التعذر'] || r['الملاحظات'] || 'لا يوجد تعذر').trim();
+  const obstacleReason = normalizeWeObstacleReason(
+    String(r['اسباب التعّذر'] || r['اسباب التعذر'] || r['الملاحظات'] || 'لا يوجد تعذر').trim()
+  ) || 'لا يوجد تعذر';
   const expectedDate = r['خطة'] ? `${r['خطة']}-12-31` : (r['التاريخ المتوقع للانتهاء'] || '2026-12-31');
 
   let progressPercent = 25;
@@ -990,8 +992,9 @@ export const Dashboard: React.FC = () => {
 
       // 9. Obstacle Reason Multi-Select Filter
       if (activeObstacles.length > 0) {
-        const obs = String(site.obstacleReason || site.rawRecord?.['اسباب التعّذر'] || site.rawRecord?.['اسباب التعذر'] || site.rawRecord?.['نوع المعوق المدني'] || site.rawRecord?.['الملاحظات'] || '').trim();
-        if (!activeObstacles.includes(obs)) return false;
+        const rawObs = String(site.obstacleReason || site.rawRecord?.['اسباب التعّذر'] || site.rawRecord?.['اسباب التعذر'] || site.rawRecord?.['نوع المعوق المدني'] || site.rawRecord?.['الملاحظات'] || '').trim();
+        const obs = site.company === 'WE' ? normalizeWeObstacleReason(rawObs) : rawObs;
+        if (!activeObstacles.some((ao) => (site.company === 'WE' ? normalizeWeObstacleReason(ao) : ao) === obs)) return false;
       }
 
       // 10. Quick Site Search Query (Normalized Site Code/Key, Site Name, Central, Sector, Notes)
