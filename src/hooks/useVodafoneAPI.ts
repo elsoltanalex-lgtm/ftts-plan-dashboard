@@ -20,6 +20,7 @@ import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/au
 import { formatSupabaseSaveError } from '../utils/siteValidation';
 import {
   normalizeVodafoneRecord,
+  normalizeVodafoneStalledLabel,
   normalizeCodeKey,
   extractVodafoneSiteCode,
   extractVodafoneSiteName,
@@ -31,7 +32,7 @@ const VODAFONE_TABLE_CANDIDATES = ['vodafone_records', 'vodafone', 'we_records']
 export function mapVodafoneRecordToSiteRecord(rawInput: VodafoneRecord, index = 0): SiteRecord {
   const r = normalizeVodafoneRecord(rawInput);
   const siteCode = extractVodafoneSiteCode(r) || `VDF-${index + 1}`;
-  const rawTasneef = String(r['التصنيف'] || '').trim();
+  const rawTasneef = normalizeVodafoneStalledLabel(r['التصنيف'] || '');
 
   let status = 'جاري المعاينة';
   let executionCategory: 'Completed' | 'In Progress' | 'Blocked / On Hold' | 'Planned' = 'In Progress';
@@ -375,7 +376,7 @@ export function useVodafoneAPI() {
       const canonSector = normalizeSectorName(
         record['رئاسة قطاعات التنفيذ'] || record['قطاع التنفيذ'] || ''
       );
-      const canonVdfTasneef = String(record['التصنيف'] || '').trim() || 'جاري العمل مدني';
+      const canonVdfTasneef = normalizeVodafoneStalledLabel(record['التصنيف'] || '') || 'جاري العمل مدني';
       const isVdfObstacleOrStalled =
         canonVdfTasneef.includes('متعذر') ||
         canonVdfTasneef.includes('تعذر') ||

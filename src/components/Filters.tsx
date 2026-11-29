@@ -508,7 +508,14 @@ export const Filters: React.FC<FiltersProps> = ({
     return Array.from(
       new Set(
         competentScopedSites
-          .map((s) => String(s.classification || s.rawRecord?.['التصنيف'] || s.rawRecord?.['التصنيف (مدني)'] || '').trim())
+          .map((s) => {
+            const rawCls = String(s.classification || s.rawRecord?.['التصنيف'] || s.rawRecord?.['التصنيف (مدني)'] || '').trim();
+            // Vodafone uses "متعذر" as its sole canonical stalled label (eliminate "متعذرات" duplicate option)
+            if (s.company === 'Vodafone' && (rawCls === 'متعذرات' || rawCls === 'متعذر' || rawCls === 'تعذر')) {
+              return 'متعذر';
+            }
+            return rawCls;
+          })
           .filter((c) => Boolean(c) && c !== 'غير محدد')
       )
     ).sort((a, b) => a.localeCompare(b, 'ar'));
@@ -532,7 +539,7 @@ export const Filters: React.FC<FiltersProps> = ({
       return competentScopedSites.filter((s) => {
         const cls = String(s.classification || s.rawRecord?.['التصنيف'] || s.rawRecord?.['التصنيف (مدني)'] || '').trim();
         const siteCat = getSiteClassification(s);
-        if (activeCls.includes('متعذرات') && (siteCat === 'متعذر' || cls === 'متعذر' || cls === 'متعذرات')) return true;
+        if ((activeCls.includes('متعذرات') || activeCls.includes('متعذر')) && (siteCat === 'متعذر' || cls === 'متعذر' || cls === 'متعذرات')) return true;
         return activeCls.includes(cls) || activeCls.includes(siteCat);
       });
     }

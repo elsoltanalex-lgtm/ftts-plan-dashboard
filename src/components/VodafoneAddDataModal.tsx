@@ -15,7 +15,7 @@ import {
 } from '../utils/siteValidation';
 import { DuplicateSiteAlertBanner } from './DuplicateSiteAlertBanner';
 import { normalizeSectorName } from '../utils/sectorPermissions';
-import { normalizeCodeKey, normalizeSearchText, extractVodafoneSiteName } from '../utils/vodafoneNormalizer';
+import { normalizeCodeKey, normalizeSearchText, extractVodafoneSiteName, normalizeVodafoneStalledLabel } from '../utils/vodafoneNormalizer';
 import {
   X,
   PlusCircle,
@@ -232,11 +232,11 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
     return Array.from(set).sort();
   }, [vodafoneMasterList, formData['الادارة العامة لتنفيذ الشبكات'], formData['قطاع التنفيذ'], formData['ادارة التنفيذ الفرعية']]);
 
-  // 6. التصنيف Options (strictly matching Vodafone Excel dataset)
+  // 6. التصنيف Options (strictly matching Vodafone Excel dataset — "متعذر" is the sole canonical stalled label)
   const classificationOptions = useMemo(() => {
     const set = new Set<string>();
     VODAFONE_OFFICIAL_CLASSIFICATIONS.forEach((c) => set.add(c));
-    const cur = (formData['التصنيف'] || masterRecord?.['التصنيف'] || '').replace(/\s+/g, ' ').trim();
+    const cur = normalizeVodafoneStalledLabel(formData['التصنيف'] || masterRecord?.['التصنيف'] || '');
     if (cur) set.add(cur);
     return Array.from(set);
   }, [formData['التصنيف'], masterRecord]);
@@ -383,6 +383,7 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
         const docUrl = initialRecord.documentUrl || (initialRecord as any).attachmentUrl || '';
         setFormData({
           ...initialRecord,
+          'التصنيف': normalizeVodafoneStalledLabel(initialRecord['التصنيف'] || '') || 'جاري العمل مدني',
           specialTarget: isSpecial,
           special_target: isSpecial,
           'سبيشال تارجت': isSpecial,

@@ -82,6 +82,25 @@ export function extractVodafoneSiteName(raw: any): string {
 }
 
 /**
+ * Canonicalizes Vodafone stalled/unfeasible classification labels to the single official label "متعذر"
+ * so "متعذرات" never appears as a separate/duplicate classification bucket in Vodafone.
+ */
+export function normalizeVodafoneStalledLabel(val: unknown): string {
+  const trimmed = String(val ?? '').replace(/\s+/g, ' ').trim();
+  if (!trimmed) return '';
+  if (
+    trimmed === 'متعذرات' ||
+    trimmed === 'متعذر' ||
+    trimmed === 'تعذر' ||
+    trimmed === 'متعثر' ||
+    trimmed === 'متعثرات'
+  ) {
+    return 'متعذر';
+  }
+  return trimmed;
+}
+
+/**
  * Single canonical normalizer for EVERY Vodafone record on load, search, display, and save.
  */
 export function normalizeVodafoneRecord(raw: any): VodafoneRecord {
@@ -127,9 +146,9 @@ export function normalizeVodafoneRecord(raw: any): VodafoneRecord {
 
   const central = String(base['سنترال الربط'] ?? base.central ?? base.exchange ?? '').trim();
   const governorate = String(base['المحافظه'] ?? base['المحافظة'] ?? base.governorate ?? '').trim();
-  const status = String(
+  const status = normalizeVodafoneStalledLabel(
     base['التصنيف'] ?? base.general_status ?? base.status ?? base.classification ?? base['Site Status'] ?? ''
-  ).trim();
+  );
 
   const rawId =
     raw && typeof raw === 'object' && typeof raw.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw.id.trim())
