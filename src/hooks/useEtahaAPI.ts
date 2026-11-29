@@ -21,6 +21,7 @@ import {
 } from '../utils/deletedSitesSync';
 import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/auditService';
 import { formatSupabaseSaveError } from '../utils/siteValidation';
+import { isLocalEtahaCandidateModified, pushSingleEtahaRecordToCloud } from '../utils/localCloudSync';
 
 const STORAGE_KEY = 'availability_etaha_records_v7_368';
 const ETAHA_TABLE_CANDIDATES = ['etaha_records', 'etaha', 'availability', 'we_records'] as const;
@@ -276,12 +277,17 @@ export function useEtahaAPI() {
 
       if (fetchedRows.length > 0) {
         const baseMap = new Map<string, EtahaRecord>();
+        const cloudUpdatedMsMap = new Map<string, number>();
+
+        // 1. Seed baseMap from localStorage first (preserving local edits & new offline sites)
         loadStoredEtahaRecords().forEach((r) => {
           const c = String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
           if (c && !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`)) {
             baseMap.set(c, r);
           }
         });
+
+        // 2. Merge cloud rows WITHOUT overwriting strictly newer local unsynced edits
         fetchedRows.forEach(({ row }) => {
           const rowData = row.data && typeof row.data === 'object' ? row.data : row;
           const rawCode =
@@ -299,19 +305,43 @@ export function useEtahaAPI() {
             !deletedCodes.has(code) &&
             !deletedCodes.has(`ETAH-${code}`)
           ) {
-            const prev = baseMap.get(code) || {};
-            const cleaned: any = { ...prev, ...rowData };
+            const prev = baseMap.get(code);
+            const cloudMs = new Date(row.updated_at || rowData._updatedAt || 0).getTime() || 0;
+            const localMs = prev ? Math.max(new Date(prev._updatedAt || 0).getTime() || 0, new Date((prev as any)._lastModifiedAt || 0).getTime() || 0) : 0;
+            cloudUpdatedMsMap.set(code, cloudMs);
+
+            if (prev && isLocalEtahaCandidateModified(prev) && localMs > cloudMs + 2000) {
+              // Keep newer local edit intact; it will be auto-pushed to Supabase below
+              return;
+            }
+
+            const cleaned: any = { ...(prev || {}), ...rowData };
             delete cleaned.data;
             const mergedRow = normalizeEtahaRecordFields({
               ...cleaned,
               Code: code,
               code,
-              _id: isUUID(row.id) ? row.id : (rowData._id || prev._id),
+              _id: isUUID(row.id) ? row.id : (rowData._id || prev?._id),
               ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
             });
             baseMap.set(code, mergedRow);
           }
         });
+
+        // 3. Auto-push any unsynced local-only or newer-local records up to Supabase silently
+        const toAutoPush: EtahaRecord[] = [];
+        baseMap.forEach((rec, code) => {
+          if (!isLocalEtahaCandidateModified(rec)) return;
+          const cloudMs = cloudUpdatedMsMap.get(code);
+          const localMs = Math.max(new Date(rec._updatedAt || 0).getTime() || 0, new Date((rec as any)._lastModifiedAt || 0).getTime() || 0);
+          if (cloudMs === undefined || (localMs > 0 && localMs > cloudMs + 2000)) {
+            toAutoPush.push(rec);
+          }
+        });
+        if (toAutoPush.length > 0) {
+          void Promise.all(toAutoPush.map((r) => pushSingleEtahaRecordToCloud(r)));
+        }
+
         const merged = Array.from(baseMap.values()).filter((r) => {
           const c = String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
           return !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`);
@@ -321,11 +351,16 @@ export function useEtahaAPI() {
         return;
       }
 
-      const records = loadStoredEtahaRecords().filter((r) => {
+      // Even when cloud has 0 Etaha rows yet, auto-push any locally modified/added Etaha records
+      const localOnlyRecords = loadStoredEtahaRecords().filter((r) => {
         const c = String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
         return !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`);
       });
-      setEtahaRecords(records);
+      const unsyncedLocal = localOnlyRecords.filter(isLocalEtahaCandidateModified);
+      if (unsyncedLocal.length > 0) {
+        void Promise.all(unsyncedLocal.map((r) => pushSingleEtahaRecordToCloud(r)));
+      }
+      setEtahaRecords(localOnlyRecords);
     } catch (err: any) {
       setError(err?.message || 'Error fetching Etaha records');
     } finally {

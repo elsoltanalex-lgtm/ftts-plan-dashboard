@@ -22,7 +22,12 @@ import { UserManagementModal } from '../components/UserManagementModal';
 import { ActivitySessionsModal } from '../components/ActivitySessionsModal';
 import { logActivity } from '../utils/auditService';
 import { useAuth } from '../context/AuthContext';
-import { ShieldCheck, Building2, Eye, LogIn, Lock, LogOut, Globe, Trash2, PlusCircle, Edit3, X, Search, AlertTriangle, Landmark, Mail, PieChart, ChevronRight, Download, Loader2, Database } from 'lucide-react';
+import { ShieldCheck, Building2, Eye, LogIn, Lock, LogOut, Globe, Trash2, PlusCircle, Edit3, X, Search, AlertTriangle, Landmark, Mail, PieChart, ChevronRight, Download, Loader2, Database, CloudUpload } from 'lucide-react';
+import {
+  detectUnsyncedLocalRecords,
+  syncAllLocalCachesToCloud,
+  type UnsyncedSummary,
+} from '../utils/localCloudSync';
 import { isRecordInSector, toCanonicalSector, normalizeSectorName } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { toFilterArray } from '../utils/filterUtils';
@@ -288,6 +293,49 @@ export const Dashboard: React.FC = () => {
   const [vodafoneModalMode, setVodafoneModalMode] = useState<'add' | 'edit'>('edit');
   const [reasonBreakdownStatus, setReasonBreakdownStatus] = useState<string | null>(null);
   const [customDetailsModal, setCustomDetailsModal] = useState<{ title: string; sites: SiteRecord[] } | null>(null);
+  const [unsyncedLocal, setUnsyncedLocal] = useState<UnsyncedSummary | null>(null);
+  const [isSyncingLocalToCloud, setIsSyncingLocalToCloud] = useState(false);
+
+  const refreshUnsyncedCount = useCallback(async () => {
+    try {
+      const res = await detectUnsyncedLocalRecords();
+      setUnsyncedLocal(res.summary);
+    } catch {
+      // non-blocking
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void refreshUnsyncedCount();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [refreshUnsyncedCount, activeScope]);
+
+  const handleSyncLocalToCloud = useCallback(async () => {
+    if (isSyncingLocalToCloud) return;
+    setIsSyncingLocalToCloud(true);
+    try {
+      const res = await syncAllLocalCachesToCloud();
+      await Promise.all([
+        refetchEtahaRecords(),
+        refetchVodafoneRecords(),
+        refetchOrangeRecords(),
+      ]);
+      await refreshUnsyncedCount();
+      if (res.pushedCount > 0) {
+        setToastMessage(`تم رفع ${res.pushedCount} موقع/تعديل إلى قاعدة البيانات بنجاح ✅`);
+      } else if (res.failedCount > 0) {
+        setToastMessage(`تعذر رفع ${res.failedCount} سجل للسحابة: ${res.errors[0] || 'يرجى المحاولة مجدداً'}`);
+      } else {
+        setToastMessage('كافة السجلات المحلية متزامنة بالفعل مع قاعدة البيانات السحابية ✅');
+      }
+    } catch (err: any) {
+      setToastMessage(`حدث خطأ أثناء المزامنة السحابية: ${err?.message || 'خطأ غير متوقع'}`);
+    } finally {
+      setIsSyncingLocalToCloud(false);
+    }
+  }, [isSyncingLocalToCloud, refetchEtahaRecords, refetchVodafoneRecords, refetchOrangeRecords, refreshUnsyncedCount]);
 
   // Availability / Etaha specific UI states & live dataset
   const {
@@ -1623,11 +1671,36 @@ export const Dashboard: React.FC = () => {
                       )}
                     </div>
                   ) : (
-                    <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-300 font-medium">
-                      <span className="bg-sky-500/20 text-sky-300 px-2 py-0.5 rounded text-[10px] font-mono border border-sky-400/30 font-bold">
-                        ⚡ بحث فوري
-                      </span>
-                      <span>اكتب كود أو اسم أي موقع لتصفيته وعرض داتا الموقع فوراً</span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="hidden md:flex items-center gap-1.5 text-xs text-slate-300 font-medium">
+                        <span className="bg-sky-500/20 text-sky-300 px-2 py-0.5 rounded text-[10px] font-mono border border-sky-400/30 font-bold">
+                          ⚡ بحث فوري
+                        </span>
+                        <span>اكتب كود أو اسم أي موقع لتصفيته وعرض داتا الموقع فوراً</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleSyncLocalToCloud}
+                        disabled={isSyncingLocalToCloud}
+                        title="فحص ورفع أي تعديلات أو مواقع مخزنة محلياً في المتصفح إلى قاعدة بيانات Supabase السحابية"
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer disabled:opacity-60 ${unsyncedLocal && unsyncedLocal.total > 0
+                            ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 border-amber-300 shadow-sm animate-pulse'
+                            : 'bg-white/10 hover:bg-white/20 text-emerald-200 border-emerald-400/30'
+                          }`}
+                      >
+                        {isSyncingLocalToCloud ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CloudUpload className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {isSyncingLocalToCloud
+                            ? 'جارٍ المزامنة...'
+                            : unsyncedLocal && unsyncedLocal.total > 0
+                              ? `مزامنة السجلات المحلية للسحابة (${unsyncedLocal.total})`
+                              : 'مزامنة السجلات المحلية للسحابة'}
+                        </span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1659,7 +1732,37 @@ export const Dashboard: React.FC = () => {
               )}
             </div>
 
-
+            {/* Unsynced Local Records Recovery Banner (appears automatically if browser cache has unpushed edits/sites) */}
+            {unsyncedLocal && unsyncedLocal.total > 0 && (
+              <div className="mb-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-300 shadow-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-amber-950">
+                  <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/50 flex items-center justify-center shrink-0">
+                    <CloudUpload className="w-5 h-5 text-amber-700" />
+                  </div>
+                  <div className="text-xs sm:text-sm">
+                    <strong className="font-black block">
+                      يوجد {unsyncedLocal.total} سجل/تعديل محلي في متصفحك لم يُرفع بعد إلى قاعدة البيانات السحابية
+                    </strong>
+                    <span className="text-xs text-amber-800">
+                      اضغط على زر المزامنة لرفعها فوراً إلى Supabase حتى تظهر لجميع المستخدمين وتُحدّث الإجماليات.
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSyncLocalToCloud}
+                  disabled={isSyncingLocalToCloud}
+                  className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer shrink-0 disabled:opacity-60"
+                >
+                  {isSyncingLocalToCloud ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <CloudUpload className="w-4 h-4" />
+                  )}
+                  <span>{isSyncingLocalToCloud ? 'جارٍ الرفع للسحابة...' : 'مزامنة السجلات المحلية للسحابة'}</span>
+                </button>
+              </div>
+            )}
 
             {/* 6. Main Action Buttons Row (مجموعة أزرار التحكم - تحليل وعمليات المواقع فقط) */}
             {activeScope === 'FTTS' && (
