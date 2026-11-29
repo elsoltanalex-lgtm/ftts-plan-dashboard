@@ -137,7 +137,26 @@ export function loadStoredWeRecords(): WeRecord[] {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map(normalizeRecord);
+        return parsed
+          .filter((r: any) => {
+            if (!r || typeof r !== 'object') return false;
+            const sc = String(r['site code'] || r.site_code || r['Site code'] || '').trim().toUpperCase();
+            const id = String(r._id || r.id || '').trim().toUpperCase();
+            if (isSystemSyncRecord(sc, id)) return false;
+            const comp = String(r.company || r.data?.company || '').trim().toLowerCase();
+            if (comp && comp !== 'we' && comp !== 'telecom egypt') return false;
+            if (
+              sc.startsWith('ETAH-') ||
+              sc.startsWith('DT-') ||
+              sc.startsWith('VDF-') ||
+              sc.startsWith('ORG-') ||
+              sc.startsWith('ORANGE-')
+            ) {
+              return false;
+            }
+            return true;
+          })
+          .map(normalizeRecord);
       }
     }
   } catch { }
