@@ -182,6 +182,8 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                 const isSelected = activeList.includes(row.status);
                 const siteBarWidth = Math.round((row.sitesCount / maxSites) * 100);
                 const linkBarWidth = Math.round((row.linksCount / maxLinks) * 100);
+                const sitePct = totalSites > 0 ? ((row.sitesCount / totalSites) * 100).toFixed(1) : '0.0';
+                const linkPct = totalLinks > 0 ? ((row.linksCount / totalLinks) * 100).toFixed(1) : '0.0';
 
                 return (
                   <tr
@@ -222,19 +224,25 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                               onOpenReasonBreakdown(row.status);
                             }}
                             title={`عرض تفصيل أسباب (${row.status})`}
-                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono font-extrabold text-sm border transition-all duration-150 cursor-pointer shadow-2xs hover:scale-105 ${
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-mono font-extrabold text-sm border transition-all duration-150 cursor-pointer shadow-2xs hover:scale-105 whitespace-nowrap ${
                               getBreakdownKind(row.status) === 'obstacles'
                                 ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300 hover:border-amber-500'
                                 : 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-300 hover:border-rose-500'
                             }`}
                           >
                             <span>{row.sitesCount}</span>
+                            <span className="text-[11px] font-bold opacity-85">({sitePct}%)</span>
                             <BarChart3 className="w-3 h-3 opacity-80" />
                           </button>
                         ) : (
-                          <span className="font-mono font-bold text-slate-800 text-sm">
-                            {row.sitesCount}
-                          </span>
+                          <div className="inline-flex items-baseline gap-1 whitespace-nowrap">
+                            <span className="font-mono font-bold text-slate-800 text-sm">
+                              {row.sitesCount}
+                            </span>
+                            <span className="font-mono text-[11px] font-semibold text-slate-500">
+                              ({sitePct}%)
+                            </span>
+                          </div>
                         )}
                         {/* Power BI style mini data-bar */}
                         <div className="w-16 sm:w-20 bg-slate-100 h-1.5 rounded-full overflow-hidden mt-1">
@@ -252,9 +260,14 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                     {/* No. Links Column with Data-bar */}
                     <td className="py-2 px-3 text-center">
                       <div className="flex flex-col items-center">
-                        <span className="font-mono font-bold text-slate-800 text-sm">
-                          {row.linksCount}
-                        </span>
+                        <div className="inline-flex items-baseline gap-1 whitespace-nowrap">
+                          <span className="font-mono font-bold text-slate-800 text-sm">
+                            {row.linksCount}
+                          </span>
+                          <span className="font-mono text-[11px] font-semibold text-slate-500">
+                            ({linkPct}%)
+                          </span>
+                        </div>
                         {/* Power BI style mini data-bar */}
                         <div className="w-16 sm:w-20 bg-slate-100 h-1.5 rounded-full overflow-hidden mt-1">
                           <div
@@ -279,11 +292,11 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                     <span className="text-sm">Total (الإجمالي)</span>
                   </div>
                 </td>
-                <td className="py-2.5 px-3 text-center font-mono text-base font-extrabold text-sky-300">
-                  {totalSites}
+                <td className="py-2.5 px-3 text-center font-mono text-base font-extrabold text-sky-300 whitespace-nowrap">
+                  {totalSites} <span className="text-xs font-semibold text-sky-200/85">({totalSites > 0 ? '100%' : '0%'})</span>
                 </td>
-                <td className="py-2.5 px-3 text-center font-mono text-base font-extrabold text-sky-300">
-                  {totalLinks}
+                <td className="py-2.5 px-3 text-center font-mono text-base font-extrabold text-sky-300 whitespace-nowrap">
+                  {totalLinks} <span className="text-xs font-semibold text-sky-200/85">({totalLinks > 0 ? '100%' : '0%'})</span>
                 </td>
               </tr>
             </tfoot>
@@ -294,7 +307,7 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
       {/* Table Footer info */}
       <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-400">
         <span>* انقر فوق أي صف للتصفية الفورية لكامل الداشبورد</span>
-        <span className="font-mono">7 فئات مرحلية</span>
+        <span className="font-mono">{sortedData.length} فئات مرحلية</span>
       </div>
     </div>
   );

@@ -748,8 +748,8 @@ export const DonutChart: React.FC<DonutChartProps> = ({
               <AlertOctagon className="w-4 h-4 text-rose-600" />
               <span>قسم المتعذرات المستقل (Stalled)</span>
             </span>
-            <span className="text-xs font-mono font-black text-rose-700 bg-white px-2 py-0.5 rounded-full border border-rose-300 shadow-2xs">
-              {stalledSummary.count} موقع
+            <span className="text-xs font-mono font-black text-rose-700 bg-white px-2 py-0.5 rounded-full border border-rose-300 shadow-2xs whitespace-nowrap">
+              {stalledSummary.count} ({stalledSummary.pct}%)
             </span>
           </div>
           <p className="text-[11px] text-rose-700 leading-tight">
@@ -774,8 +774,8 @@ export const DonutChart: React.FC<DonutChartProps> = ({
               <AlertTriangle className="w-4 h-4 text-amber-600" />
               <span>قسم المعوقات المستقل (Obstacles)</span>
             </span>
-            <span className="text-xs font-mono font-black text-amber-800 bg-white px-2 py-0.5 rounded-full border border-amber-300 shadow-2xs">
-              {obstaclesSummary.count} موقع
+            <span className="text-xs font-mono font-black text-amber-800 bg-white px-2 py-0.5 rounded-full border border-amber-300 shadow-2xs whitespace-nowrap">
+              {obstaclesSummary.count} ({obstaclesSummary.pct}%)
             </span>
           </div>
           <p className="text-[11px] text-amber-700 leading-tight">
