@@ -2602,11 +2602,11 @@ export const Dashboard: React.FC = () => {
               });
             }
             const res = await saveVodafoneRecord(record);
-            if (res.success) {
+            if (res.success && (res as any).cloudSaved === true) {
               await refetchVodafoneRecords();
               setToastMessage(res.message || `تم حفظ وتحديث بيانات موقع Vodafone (${code}) بنجاح في قاعدة البيانات ✅`);
             } else {
-              setToastMessage(`❌ خطأ: ${res.error || 'فشل حفظ وتحديث الموقع في قاعدة البيانات'}`);
+              setToastMessage(`❌ تعذر حفظ الموقع (${code}): ${res.error || 'لم تؤكد قاعدة البيانات تحديث السجل'}`);
             }
             return res;
           }}

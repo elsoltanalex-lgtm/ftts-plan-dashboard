@@ -619,12 +619,17 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
     if (isDocRequired) {
       const doc = String(formData['المستند'] || '').trim();
       if (!doc) {
-        newErrors['المستند'] = 'إرفاق مستند إثبات وتوثيق الموقف الحالي إلزامي لهذه الحالة (* مطلوب)';
+        newErrors['المستند'] = `إرفاق مستند إثبات وتوثيق الموقف الحالي إلزامي لحالة "${normClassification || 'المختارة'}" (* مطلوب)`;
       }
     }
 
+    const fieldErrorMessages = Object.values(newErrors).filter(Boolean);
+    if (fieldErrorMessages.length > 0) {
+      newErrors._general = `تعذر حفظ بيانات الموقع — يرجى استكمال المطلوب أولاً: ${fieldErrorMessages.join(' | ')}`;
+    }
+
     setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+    return fieldErrorMessages.length === 0;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -696,14 +701,19 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
       };
 
       const res = await onSave(payload);
-      if (res.success && (res as any).cloudSaved !== false) {
+      if (res.success && (res as any).cloudSaved === true) {
         setSuccessMessage(res.message || `تم الحفظ في قاعدة بيانات فودافون بنجاح (${code}) ✅`);
         setTimeout(() => {
           onClose();
           setSuccessMessage('');
         }, 1200);
       } else {
-        setErrors({ _general: res.error || 'فشل الحفظ في قاعدة بيانات فودافون السحابية — لم يتم تسجيل الموقع.' });
+        setSuccessMessage('');
+        setErrors({
+          _general:
+            res.error ||
+            `تعذر حفظ تعديل الموقع (${code}) في قاعدة بيانات فودافون السحابية — لم تؤكد قاعدة البيانات تحديث السجل.`,
+        });
       }
     } catch (err: any) {
       setErrors({ _general: err?.message || 'حدث خطأ أثناء حفظ البيانات' });
@@ -1347,6 +1357,14 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
                       </p>
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Inline Error Summary directly above Save button so users always see why Save was blocked */}
+              {errors._general && (
+                <div className="p-3.5 bg-rose-50 border-2 border-rose-300 rounded-xl text-rose-800 text-xs font-bold flex items-start gap-2.5 shadow-xs">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div className="leading-relaxed">{errors._general}</div>
                 </div>
               )}
 

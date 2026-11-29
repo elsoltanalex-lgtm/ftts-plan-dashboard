@@ -16,6 +16,7 @@ export function normalizeCodeKey(code: unknown): string {
     .trim()
     .toUpperCase()
     .replace(/^(VDF-|VODAFONE-)/i, '')
+    .replace(/[\s\-_]+/g, '')
     .trim();
   if (!cleaned) return '';
   if (/^\d+$/.test(cleaned)) {
@@ -110,8 +111,14 @@ export function normalizeVodafoneRecord(raw: any): VodafoneRecord {
     base['التصنيف'] ?? base.general_status ?? base.status ?? base.classification ?? base['Site Status'] ?? ''
   ).trim();
 
+  const rawId =
+    raw && typeof raw === 'object' && typeof raw.id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw.id.trim())
+      ? raw.id.trim()
+      : base._id;
+
   return {
     ...base,
+    ...(rawId ? { _id: rawId } : {}),
     company: 'Vodafone',
     site_code: siteCode,
     'Site code': siteCode,

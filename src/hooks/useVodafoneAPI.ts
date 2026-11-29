@@ -355,9 +355,11 @@ export function useVodafoneAPI() {
       const docUrl = String(record.documentUrl || record.attachmentUrl || '').trim();
       const isInlineDataUrl = docUrl.startsWith('data:');
       const actor = getActiveActor();
-      const recordUuid =
+      const existingRowUuid =
         (record._id && isUUID(record._id) ? record._id : null) ||
-        (oldRec?._id && isUUID(oldRec._id) ? oldRec._id : null) ||
+        (oldRec?._id && isUUID(oldRec._id) ? oldRec._id : null);
+      const recordUuid =
+        existingRowUuid ||
         (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : undefined);
@@ -372,14 +374,14 @@ export function useVodafoneAPI() {
         canonVdfTasneef.includes('معوق');
       const unifiedVdfReason = isVdfObstacleOrStalled
         ? String(
-            record['اسباب التعذر'] ||
-            record['اسباب التعّذر'] ||
-            (record as any)['أسباب التعذر'] ||
-            record['اسباب المعوق'] ||
-            (record as any)['أسباب المعوق'] ||
-            (record as any).obstacleReason ||
-            ''
-          ).trim()
+          record['اسباب التعذر'] ||
+          record['اسباب التعّذر'] ||
+          (record as any)['أسباب التعذر'] ||
+          record['اسباب المعوق'] ||
+          (record as any)['أسباب المعوق'] ||
+          (record as any).obstacleReason ||
+          ''
+        ).trim()
         : '';
 
       const enriched: VodafoneRecord = normalizeVodafoneSector({
@@ -492,47 +494,86 @@ export function useVodafoneAPI() {
 
       // Persist directly into Supabase (`vodafone_records` if present, otherwise `we_records` with company='Vodafone')
       let cloudSaved = false;
-      let confirmedRowId: string | undefined = recordUuid;
+      let confirmedRowId: string | undefined = existingRowUuid || recordUuid;
       let lastCloudError: any = null;
-      const physicalCodesToTry = [code, `VDF-${code}`];
+      const compactCode = code.replace(/[\s\-_]+/g, '');
+      const physicalCodesToTry = Array.from(
+        new Set(
+          [
+            oldRec ? extractVodafoneSiteCode(oldRec).toUpperCase() : '',
+            code,
+            compactCode,
+            `VDF-${code}`,
+            `VDF-${compactCode}`,
+          ].filter(Boolean)
+        )
+      );
 
       clientLoop: for (const client of supabaseClients) {
         for (const table of VODAFONE_TABLE_CANDIDATES) {
+          // A. First, if we already have a verified Supabase UUID for this row, UPDATE directly by primary key `id`
+          //    (never include `id` inside the UPDATE payload so Postgres primary key is never mutated).
+          if (existingRowUuid) {
+            const primaryCodeForUuid = physicalCodesToTry[0] || code;
+            const fullPayload = buildCloudPayload(cloudDataPrimary, primaryCodeForUuid, table);
+            const { id: _omitId, ...updateOnlyPayload } = fullPayload;
+            try {
+              let uuidQuery = client
+                .from(table)
+                .update(updateOnlyPayload)
+                .eq('id', existingRowUuid);
+              if (table === 'we_records') {
+                uuidQuery = uuidQuery.eq('data->>company', 'Vodafone');
+              }
+              const { data: uuidData, error: uuidErr } = await uuidQuery.select('id, site_code, data');
+              if (!uuidErr && Array.isArray(uuidData) && uuidData.length > 0) {
+                const returnedStatus = String(uuidData[0]?.data?.['التصنيف'] || uuidData[0]?.data?.classification || '').trim();
+                if (!returnedStatus || returnedStatus === canonVdfTasneef) {
+                  cloudSaved = true;
+                  confirmedRowId = uuidData[0]?.id || confirmedRowId;
+                  break clientLoop;
+                }
+              }
+              if (uuidErr?.code === 'PGRST205') {
+                lastCloudError = uuidErr;
+                continue; // Table does not exist — move directly to next table
+              }
+              if (uuidErr) {
+                lastCloudError = uuidErr;
+              }
+            } catch (err: any) {
+              lastCloudError = err;
+            }
+          }
+
           for (const physicalCode of physicalCodesToTry) {
             const safePayload = buildCloudPayload(cloudDataPrimary, physicalCode, table);
+            const { id: _omitId, ...updateOnlyPayload } = safePayload;
             try {
-              // A. Direct UPDATE scoped to Vodafone so we never overwrite a WE/Orange row
+              // B. Direct UPDATE scoped to Vodafone by normalized site_code (without mutating `id`)
               let updateQuery = client
                 .from(table)
-                .update(safePayload)
+                .update(updateOnlyPayload)
                 .eq('site_code', physicalCode);
               if (table === 'we_records') {
                 updateQuery = updateQuery.eq('data->>company', 'Vodafone');
               }
-              const { data: updateData, error: updateErr } = await updateQuery.select('id, site_code');
+              const { data: updateData, error: updateErr } = await updateQuery.select('id, site_code, data');
 
-              if (!updateErr && updateData && updateData.length > 0) {
-                cloudSaved = true;
-                confirmedRowId = updateData[0]?.id || confirmedRowId;
-                break clientLoop;
+              if (!updateErr && Array.isArray(updateData) && updateData.length > 0) {
+                const returnedStatus = String(updateData[0]?.data?.['التصنيف'] || updateData[0]?.data?.classification || '').trim();
+                if (!returnedStatus || returnedStatus === canonVdfTasneef) {
+                  cloudSaved = true;
+                  confirmedRowId = updateData[0]?.id || confirmedRowId;
+                  break clientLoop;
+                }
               }
               if (updateErr?.code === 'PGRST205') {
                 lastCloudError = updateErr;
                 break; // Table does not exist — skip directly to next table
               }
-
-              // B. Try UPDATE by exact UUID if this record already had a UUID
-              if (recordUuid) {
-                const { data: uuidData, error: uuidErr } = await client
-                  .from(table)
-                  .update(safePayload)
-                  .eq('id', recordUuid)
-                  .select('id, site_code');
-                if (!uuidErr && uuidData && uuidData.length > 0) {
-                  cloudSaved = true;
-                  confirmedRowId = uuidData[0]?.id || confirmedRowId;
-                  break clientLoop;
-                }
+              if (updateErr) {
+                lastCloudError = updateErr;
               }
 
               // C. INSERT / UPSERT new row and require returned row confirmation
@@ -544,7 +585,7 @@ export function useVodafoneAPI() {
               let { data: insertData, error: insertErr } = await client
                 .from(table)
                 .upsert([insertPayload], { onConflict: 'id' })
-                .select('id, site_code');
+                .select('id, site_code, data');
 
               // Retry with metadata-only payload if large inline Base64 caused a payload error
               if (insertErr && isInlineDataUrl && insertErr.code !== 'PGRST205' && insertErr.code !== '23505') {
@@ -555,12 +596,12 @@ export function useVodafoneAPI() {
                 const retryRes = await client
                   .from(table)
                   .upsert([retryPayload], { onConflict: 'id' })
-                  .select('id, site_code');
+                  .select('id, site_code, data');
                 insertData = retryRes.data;
                 insertErr = retryRes.error;
               }
 
-              if (!insertErr && insertData && insertData.length > 0) {
+              if (!insertErr && Array.isArray(insertData) && insertData.length > 0) {
                 cloudSaved = true;
                 confirmedRowId = insertData[0]?.id || confirmedRowId;
                 break clientLoop;
@@ -585,21 +626,21 @@ export function useVodafoneAPI() {
         saveStoredVodafoneRecords(current);
         setVodafoneRecords(current);
         console.error(`[Vodafone Supabase] Failed to persist site ${code}:`, lastCloudError);
+        const explicitError = lastCloudError
+          ? formatSupabaseSaveError(lastCloudError, code)
+          : `تعذر حفظ تعديل الموقع (${code}) في قاعدة البيانات: لم يتم العثور على صف مطابق أو لم تؤكد قاعدة البيانات تحديث السجل (0 صفوف محدّثة). يرجى التحقق من كود الموقع أو صلاحيات التحديث.`;
         return {
           success: false,
           cloudSaved: false,
-          error: formatSupabaseSaveError(
-            lastCloudError || { message: 'لم تؤكد قاعدة البيانات حفظ السجل' },
-            code
-          ),
+          error: explicitError,
         };
       }
 
       // Sync confirmed UUID back into local cache & state so future edits match directly by UUID
       if (confirmedRowId && isUUID(confirmedRowId)) {
         const synced = updated.map((r) => {
-          const c = String(r[' Site code'] || r['Site code'] || r['site code'] || r.site_code || '').trim().toUpperCase();
-          return c === code ? { ...r, _id: confirmedRowId } : r;
+          const rKey = normalizeCodeKey(extractVodafoneSiteCode(r));
+          return rKey === codeKey ? { ...r, _id: confirmedRowId } : r;
         });
         saveStoredVodafoneRecords(synced);
         setVodafoneRecords(synced);
