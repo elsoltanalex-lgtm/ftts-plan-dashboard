@@ -1293,6 +1293,48 @@ export const Dashboard: React.FC = () => {
     return kpiScopeSites.filter((s) => getSiteClassification(s) === 'معوقات');
   }, [activeScope, filters.company, kpiScopeSites]);
 
+  // WE-only: keep all classification rows visible in "جدول حصر الموقف والمسارات" & overall Pie Chart
+  // when clicking a status row (scoped to active Sector/Admin/Search filters via kpiScopeSites, without hiding sibling rows)
+  const weFullStatusSummaries = useMemo(() => {
+    if (activeScope !== 'FTTS' || filters.company !== 'WE') return null;
+    const totalSites = kpiScopeSites.length || 1;
+    const countMap = new Map<string, { count: number; links: number }>();
+    kpiScopeSites.forEach((site) => {
+      let category = getSiteClassification(site);
+      if (!category || category === 'غير محدد') return;
+      if (category === 'تم مدني') {
+        category = 'جاري كهربي';
+      } else if (category === 'جاري العمل') {
+        const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
+        const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+        category = rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب') ? 'جاري كهربي' : 'جاري مدني';
+      }
+      const entry = countMap.get(category) || { count: 0, links: 0 };
+      entry.count += 1;
+      entry.links += (site.linksCount || 1);
+      countMap.set(category, entry);
+    });
+    const sorted = Array.from(countMap.entries()).sort((a, b) => {
+      const pDiff = getStatusDisplayPriority(a[0]) - getStatusDisplayPriority(b[0]);
+      if (pDiff !== 0) return pDiff;
+      return b[1].count - a[1].count;
+    });
+    return sorted.map(([category, data], index) => {
+      const percentage = Number(((data.count / totalSites) * 100).toFixed(1));
+      const config = getDynamicStatusConfig(category, index);
+      return {
+        status: category,
+        statusEn: config.en,
+        sitesCount: data.count,
+        linksCount: data.links,
+        percentage,
+        color: config.color,
+        badgeBg: config.bgLight,
+        borderColor: config.border,
+      };
+    });
+  }, [activeScope, filters.company, kpiScopeSites]);
+
   // 3-Level Interactive Pie Chart Drill-Down for WE "متعذر" & "معوقات" (Reason/Category -> Sector -> Area/Region)
   const weCustomPieBreakdownMode = useMemo<CustomPieBreakdownMode | null>(() => {
     if (activeScope !== 'FTTS' || filters.company !== 'WE' || !wePieDrill) return null;
@@ -2289,11 +2331,11 @@ export const Dashboard: React.FC = () => {
                     {/* Larger Donut Chart with Hierarchical Drill-down & Separated Stalled/Obstacles */}
                     <div className="lg:col-span-5 xl:col-span-5 lg:pl-5 lg:border-l lg:border-slate-200/80">
                       <DonutChart
-                        data={statusSummaries}
-                        totalSites={filteredSites.length}
+                        data={weFullStatusSummaries ?? statusSummaries}
+                        totalSites={weFullStatusSummaries ? kpiScopeSites.length : filteredSites.length}
                         activeStatusFilter={filters.status}
                         onSelectStatus={handleStatusSelect}
-                        sitesData={filteredSites}
+                        sitesData={weFullStatusSummaries ? kpiScopeSites : filteredSites}
                         activeSector={filters.sector}
                         onSelectSector={(sec) => handleFilterChange('sector', sec)}
                         onSelectGeneralAdmin={(admin) => handleFilterChange('generalAdmin', admin)}
@@ -2314,14 +2356,21 @@ export const Dashboard: React.FC = () => {
                     {/* Summary Table (جدول حصر الموقف والمسارات) with "عرض تفاصيل المواقع" only */}
                     <div className="lg:col-span-7 xl:col-span-7">
                       <SummaryTable
-                        data={statusSummaries}
-                        totalSites={filteredSites.length}
-                        totalLinks={filteredSites.reduce((sum, s) => sum + (s.linksCount || 1), 0)}
+                        data={weFullStatusSummaries ?? statusSummaries}
+                        totalSites={weFullStatusSummaries ? kpiScopeSites.length : filteredSites.length}
+                        totalLinks={
+                          (weFullStatusSummaries ? kpiScopeSites : filteredSites).reduce(
+                            (sum, s) => sum + (s.linksCount || 1),
+                            0
+                          )
+                        }
                         activeStatusFilter={filters.status}
                         onSelectStatus={(status) => {
                           handleStatusSelect(status);
                           if (activeScope === 'FTTS' && filters.company === 'WE') {
-                            if (status === 'متعذر' || status === 'متعذرات') {
+                            if (!status) {
+                              setWePieDrill(null);
+                            } else if (status === 'متعذر' || status === 'متعذرات') {
                               setWePieDrill({ kind: 'unfeasible' });
                             } else if (status === 'معوقات' || status.includes('معوق')) {
                               setWePieDrill({ kind: 'obstacles' });
@@ -2334,33 +2383,33 @@ export const Dashboard: React.FC = () => {
                         onOpenReasonBreakdown={
                           activeScope === 'FTTS'
                             ? (status) => {
-                                if (filters.company === 'WE') {
-                                  if (status === 'متعذر' || status === 'متعذرات') {
-                                    setWePieDrill({ kind: 'unfeasible' });
-                                  } else if (status === 'معوقات' || status.includes('معوق')) {
-                                    setWePieDrill({ kind: 'obstacles' });
-                                  }
+                              if (filters.company === 'WE') {
+                                if (status === 'متعذر' || status === 'متعذرات') {
+                                  setWePieDrill({ kind: 'unfeasible' });
+                                } else if (status === 'معوقات' || status.includes('معوق')) {
+                                  setWePieDrill({ kind: 'obstacles' });
                                 }
-                                setReasonBreakdownStatus(status);
                               }
+                              setReasonBreakdownStatus(status);
+                            }
                             : undefined
                         }
                         onOpenSupportEntities={
                           activeScope === 'FTTS' && filters.company === 'WE'
                             ? (status) => {
-                                setWeSupportEntitiesCategory(
-                                  status === 'معوقات' || status.includes('معوق') ? 'obstacles' : 'unfeasible'
-                                );
-                              }
+                              setWeSupportEntitiesCategory(
+                                status === 'معوقات' || status.includes('معوق') ? 'obstacles' : 'unfeasible'
+                              );
+                            }
                             : undefined
                         }
                         onOpenSectorAreaBreakdown={
                           activeScope === 'FTTS' && filters.company === 'WE'
                             ? (status) => {
-                                setWeSectorAreaCategory(
-                                  status === 'معوقات' || status.includes('معوق') ? 'obstacles' : 'unfeasible'
-                                );
-                              }
+                              setWeSectorAreaCategory(
+                                status === 'معوقات' || status.includes('معوق') ? 'obstacles' : 'unfeasible'
+                              );
+                            }
                             : undefined
                         }
                         companyVariant={

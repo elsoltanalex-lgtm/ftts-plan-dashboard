@@ -197,23 +197,23 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                     id={`table-row-${row.status.replace(/\s+/g, '-')}`}
                     onClick={() => onSelectStatus(isSelected ? '' : row.status)}
                     className={`cursor-pointer transition-colors duration-150 group ${isSelected
-                      ? 'bg-sky-50/90 font-semibold text-sky-950 ring-1 ring-inset ring-sky-300'
+                      ? 'bg-sky-100/90 font-semibold text-sky-950 ring-2 ring-inset ring-sky-400 shadow-2xs'
                       : 'hover:bg-slate-50/80 text-slate-700'
                       }`}
                   >
                     {/* Status Column */}
                     <td className="py-2 px-3">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2">
+                      <div className="flex items-center justify-between gap-2 flex-nowrap min-w-0">
+                        <div className="flex items-center gap-2 min-w-0 shrink">
                           <span
                             className="w-2.5 h-2.5 rounded-full flex-shrink-0"
                             style={{ backgroundColor: row.color }}
                           />
-                          <div>
-                            <span className="font-semibold block text-slate-800">
+                          <div className="min-w-0">
+                            <span className="font-semibold block text-slate-800 truncate">
                               {row.status}
                             </span>
-                            <span className="text-[10px] text-slate-400 block font-sans">
+                            <span className="text-[10px] text-slate-400 block font-sans truncate">
                               {row.statusEn}
                             </span>
                           </div>
@@ -221,7 +221,7 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
 
                         {companyVariant === 'we' &&
                           (getBreakdownKind(row.status) === 'unfeasible' || getBreakdownKind(row.status) === 'obstacles') && (
-                            <div className="flex items-center gap-1.5 flex-wrap">
+                            <div className="flex items-center gap-1 shrink-0">
                               {onOpenSupportEntities && (
                                 <button
                                   type="button"
@@ -230,14 +230,18 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                                     onOpenSupportEntities(row.status);
                                   }}
                                   title={`عرض الجهات المطلوب الدعم منها لمواقع (${row.status}) في WE`}
-                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold transition-all cursor-pointer shadow-2xs whitespace-nowrap ${
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[9.5px] font-extrabold leading-[1.15] transition-all cursor-pointer shadow-2xs min-w-0 ${
                                     getBreakdownKind(row.status) === 'obstacles'
                                       ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 hover:border-amber-400'
                                       : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200 hover:border-indigo-400'
                                   }`}
                                 >
                                   <Building2 className="w-3 h-3 shrink-0" />
-                                  <span>الجهات المطلوب الدعم منها</span>
+                                  <span className="text-center">
+                                    الجهات المطلوب
+                                    <br />
+                                    الدعم منها
+                                  </span>
                                 </button>
                               )}
                               {onOpenSectorAreaBreakdown && (
@@ -248,14 +252,18 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                                     onOpenSectorAreaBreakdown(row.status);
                                   }}
                                   title={`عرض توزيع القطاعات والمناطق لمواقع (${row.status}) في WE`}
-                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold transition-all cursor-pointer shadow-2xs whitespace-nowrap ${
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[9.5px] font-extrabold leading-[1.15] transition-all cursor-pointer shadow-2xs min-w-0 ${
                                     getBreakdownKind(row.status) === 'obstacles'
                                       ? 'bg-orange-50 hover:bg-orange-100 text-orange-800 border-orange-200 hover:border-orange-400'
                                       : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 hover:border-rose-400'
                                   }`}
                                 >
                                   <MapPin className="w-3 h-3 shrink-0" />
-                                  <span>توزيع القطاعات والمناطق</span>
+                                  <span className="text-center">
+                                    توزيع القطاعات
+                                    <br />
+                                    والمناطق
+                                  </span>
                                 </button>
                               )}
                             </div>
