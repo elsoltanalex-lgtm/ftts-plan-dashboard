@@ -961,19 +961,23 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         delivery_date: delDate || (delVal === 'تم التسليم' ? new Date().toISOString().slice(0, 10) : ''),
         Code: code,
         المشروع: 'اتاحة',
-        _id: `ETAHA-${code}`,
+        ...(masterRecord?._id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(masterRecord._id))
+          ? { _id: masterRecord._id }
+          : formData._id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(formData._id))
+            ? { _id: formData._id }
+            : {}),
         _updatedAt: new Date().toISOString(),
         _createdBy: 'Availability Form UI',
       };
 
       const res = await onSave(payload);
-      if (res.success) {
-        setSuccessMessage(`تم حفظ وتحديث بيانات المشروع ${code} بنجاح في قاعدة بيانات Availability سحابياً ✅`);
+      if (res.success && (res as any).cloudSaved !== false) {
+        setSuccessMessage((res as any).message || `تم الحفظ في قاعدة بيانات الإتاحة السحابية بنجاح (${code}) ✅`);
         setTimeout(() => {
           onClose();
         }, 1200);
       } else {
-        setErrors({ general: res.error || 'حدث خطأ أثناء حفظ المشروع' });
+        setErrors({ general: res.error || 'فشل الحفظ في قاعدة بيانات الإتاحة السحابية — لم يتم تسجيل التعديل.' });
       }
     } catch (err: any) {
       setErrors({ general: err?.message || 'حدث خطأ في الاتصال بقاعدة البيانات' });

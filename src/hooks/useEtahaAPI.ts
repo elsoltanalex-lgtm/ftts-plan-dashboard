@@ -4,7 +4,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import type { SiteRecord } from '../types/dashboard';
 import { ETAHA_RAW_RECORDS, type EtahaRecord } from '../data/etahaSites';
-import { supabase, supabaseFallback, supabaseClients } from '../lib/supabase';
+import { supabase, supabaseFallback, supabaseClients, isUUID } from '../lib/supabase';
 import { parseToDateInputValue } from '../utils/filterUtils';
 import {
   normalizeEtahaInternalPath,
@@ -20,8 +20,10 @@ import {
   SYNC_DELETED_CODES_SITE_CODE,
 } from '../utils/deletedSitesSync';
 import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/auditService';
+import { formatSupabaseSaveError } from '../utils/siteValidation';
 
 const STORAGE_KEY = 'availability_etaha_records_v7_368';
+const ETAHA_TABLE_CANDIDATES = ['etaha_records', 'etaha', 'availability', 'we_records'] as const;
 
 let inMemoryEtahaRecords: EtahaRecord[] = [];
 
@@ -252,40 +254,76 @@ export function useEtahaAPI() {
     try {
       const deletedCodes = await fetchCloudDeletedCodes();
 
-      // Attempt live fetch from Supabase availability tables across all clients
+      // Fetch live from Supabase across dedicated `etaha_records` (if created) AND live `we_records` (company='Availability')
+      const fetchedRows: { row: any; source: string }[] = [];
       for (const client of supabaseClients) {
-        for (const table of ['etaha_records', 'etaha', 'availability']) {
+        let clientFoundAny = false;
+        for (const table of ETAHA_TABLE_CANDIDATES) {
           try {
-            const { data, error: sbError } = await client.from(table).select('*').limit(5000);
-            if (!sbError && data && data.length > 0) {
-              const baseMap = new Map<string, EtahaRecord>();
-              loadStoredEtahaRecords().forEach((r) => {
-                const c = String(r.Code || r.code || '').trim().toUpperCase();
-                if (c && !deletedCodes.has(c)) baseMap.set(c, r);
-              });
-              data.forEach((row: any) => {
-                const rowData = row.data && typeof row.data === 'object' ? row.data : row;
-                const code = String(row.Code || row.code || row.id || rowData.Code || rowData.code || '').trim().toUpperCase();
-                if (code && code !== SYNC_DELETED_CODES_SITE_CODE && !deletedCodes.has(code)) {
-                  const prev = baseMap.get(code) || {};
-                  baseMap.set(code, normalizeEtahaRecordFields({ ...prev, ...rowData, ...row, Code: code }));
-                }
-              });
-              const merged = Array.from(baseMap.values()).filter((r) => {
-                const c = String(r.Code || r.code || '').trim().toUpperCase();
-                return !deletedCodes.has(c);
-              });
-              saveStoredEtahaRecords(merged);
-              setEtahaRecords(merged);
-              return;
+            let query = client.from(table).select('*').limit(5000);
+            if (table === 'we_records') {
+              query = query.eq('data->>company', 'Availability');
+            }
+            const { data, error: sbError } = await query;
+            if (!sbError && Array.isArray(data) && data.length > 0) {
+              data.forEach((row: any) => fetchedRows.push({ row, source: table }));
+              clientFoundAny = true;
             }
           } catch { }
         }
+        if (clientFoundAny) break;
+      }
+
+      if (fetchedRows.length > 0) {
+        const baseMap = new Map<string, EtahaRecord>();
+        loadStoredEtahaRecords().forEach((r) => {
+          const c = String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
+          if (c && !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`)) {
+            baseMap.set(c, r);
+          }
+        });
+        fetchedRows.forEach(({ row }) => {
+          const rowData = row.data && typeof row.data === 'object' ? row.data : row;
+          const rawCode =
+            rowData.Code ||
+            rowData.code ||
+            row.Code ||
+            row.code ||
+            row.site_code ||
+            row.id ||
+            '';
+          const code = String(rawCode).trim().toUpperCase().replace(/^ETAH-/, '');
+          if (
+            code &&
+            code !== SYNC_DELETED_CODES_SITE_CODE &&
+            !deletedCodes.has(code) &&
+            !deletedCodes.has(`ETAH-${code}`)
+          ) {
+            const prev = baseMap.get(code) || {};
+            const cleaned: any = { ...prev, ...rowData };
+            delete cleaned.data;
+            const mergedRow = normalizeEtahaRecordFields({
+              ...cleaned,
+              Code: code,
+              code,
+              _id: isUUID(row.id) ? row.id : (rowData._id || prev._id),
+              ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
+            });
+            baseMap.set(code, mergedRow);
+          }
+        });
+        const merged = Array.from(baseMap.values()).filter((r) => {
+          const c = String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
+          return !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`);
+        });
+        saveStoredEtahaRecords(merged);
+        setEtahaRecords(merged);
+        return;
       }
 
       const records = loadStoredEtahaRecords().filter((r) => {
-        const c = String(r.Code || r.code || '').trim().toUpperCase();
-        return !deletedCodes.has(c);
+        const c = String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
+        return !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`);
       });
       setEtahaRecords(records);
     } catch (err: any) {
@@ -298,9 +336,16 @@ export function useEtahaAPI() {
   useEffect(() => {
     refetchEtahaRecords();
 
-    // Supabase Realtime channel for instant cross-device updates
+    // Supabase Realtime channel for instant cross-user updates on both `etaha_records` and `we_records`
     const channel = supabaseFallback
       .channel('etaha_realtime_sync')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'etaha_records' },
+        () => {
+          refetchEtahaRecords();
+        }
+      )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'we_records' },
@@ -308,8 +353,18 @@ export function useEtahaAPI() {
           const newRow = payload.new as any;
           const oldRow = payload.old as any;
           if (
-            (newRow && (newRow.id === SYNC_DELETED_CODES_ID || newRow.site_code === SYNC_DELETED_CODES_SITE_CODE)) ||
-            (oldRow && (oldRow.id === SYNC_DELETED_CODES_ID || oldRow.site_code === SYNC_DELETED_CODES_SITE_CODE))
+            (newRow && (
+              newRow.data?.company === 'Availability' ||
+              String(newRow.site_code || '').startsWith('ETAH-') ||
+              newRow.id === SYNC_DELETED_CODES_ID ||
+              newRow.site_code === SYNC_DELETED_CODES_SITE_CODE
+            )) ||
+            (oldRow && (
+              oldRow.data?.company === 'Availability' ||
+              String(oldRow.site_code || '').startsWith('ETAH-') ||
+              oldRow.id === SYNC_DELETED_CODES_ID ||
+              oldRow.site_code === SYNC_DELETED_CODES_SITE_CODE
+            ))
           ) {
             refetchEtahaRecords();
           }
@@ -317,7 +372,13 @@ export function useEtahaAPI() {
       )
       .subscribe();
 
-    // Force real-time refresh whenever mobile/desktop user switches back to the tab or unlocks screen
+    // Periodic background refresh every 45s + immediate refresh on focus/visibility
+    const pollInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        refetchEtahaRecords();
+      }
+    }, 45_000);
+
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         refetchEtahaRecords();
@@ -330,19 +391,23 @@ export function useEtahaAPI() {
     window.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('focus', handleFocus);
     return () => {
+      window.clearInterval(pollInterval);
       supabaseFallback.removeChannel(channel);
       window.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);
     };
   }, [refetchEtahaRecords]);
 
-  const saveEtahaRecord = useCallback(async (record: EtahaRecord): Promise<{ success: boolean; error?: string }> => {
+  const saveEtahaRecord = useCallback(async (record: EtahaRecord): Promise<{ success: boolean; cloudSaved?: boolean; message?: string; error?: string }> => {
     try {
-      const code = String(record.Code || record.code || '').trim().toUpperCase();
-      if (!code) return { success: false, error: 'كود المشروع مطلوب' };
+      const code = String(record.Code || record.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
+      if (!code) return { success: false, error: 'يرجى إدخال كود المشروع قبل الحفظ (Code)' };
 
       const current = loadStoredEtahaRecords();
-      const idx = current.findIndex((r) => String(r.Code || r.code || '').trim().toUpperCase() === code);
+      const idx = current.findIndex(
+        (r) => String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '') === code
+      );
+      const oldRec = idx >= 0 ? current[idx] : null;
       let updated: EtahaRecord[];
 
       const now = new Date().toISOString();
@@ -359,15 +424,25 @@ export function useEtahaAPI() {
       }
       const delDate = String(record['تاريخ التسليم'] || record['تاريخ التسليم '] || record.deliveryDate || record.delivery_date || '').trim();
 
+      const recordUuid =
+        (record._id && isUUID(record._id) ? record._id : null) ||
+        (oldRec?._id && isUUID(oldRec._id) ? oldRec._id : null) ||
+        (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : undefined);
+
       const actor = getActiveActor();
       const enriched: EtahaRecord = {
         ...record,
+        ...(recordUuid ? { _id: recordUuid } : {}),
+        company: 'Availability',
         Code: code,
+        code,
+        _createdAt: oldRec?._createdAt || record._createdAt || now,
         _updatedAt: now,
         _lastModifiedBy: actor.displayName,
         _lastModifiedAt: now,
       };
-      const oldRec = idx >= 0 ? current[idx] : null;
 
       if (intVal) {
         enriched['المسار الداخلي'] = intVal;
@@ -401,16 +476,152 @@ export function useEtahaAPI() {
         enriched.delivery_date = today;
       }
 
+      // 1. Purge any deleted-code variants before saving
+      await removeCloudDeletedCode(code);
+      await removeCloudDeletedCode(`ETAH-${code}`);
+
+      // 2. Optimistic local update (will roll back strictly if Supabase rejects write)
       if (idx >= 0) {
         updated = [...current];
         updated[idx] = { ...updated[idx], ...enriched };
       } else {
-        enriched._createdAt = now;
         updated = [enriched, ...current];
       }
-
       saveStoredEtahaRecords(updated);
       setEtahaRecords(updated);
+
+      const toNullableText = (v: any): string | null => {
+        const s = String(v ?? '').trim();
+        return s ? s : null;
+      };
+
+      const physicalEtahaCode = `ETAH-${code}`;
+      const buildCloudPayload = (table: string): Record<string, any> => {
+        if (table === 'we_records') {
+          const p: Record<string, any> = {
+            site_code: physicalEtahaCode,
+            'site code': physicalEtahaCode,
+            'Exc Sectores': enriched['قطاع التنفيذ'] || enriched['القطاعات'] || '',
+            'Sectores': enriched['القطاعات'] || enriched['قطاع التنفيذ'] || '',
+            'Exc sector': enriched['قطاع التنفيذ'] || '',
+            'Sectore': enriched['القطاعات'] || '',
+            'Site Status': clsVal || delVal || 'جاري العمل',
+            data: enriched,
+            updated_at: now,
+          };
+          if (recordUuid) p.id = recordUuid;
+          return p;
+        }
+
+        // Dedicated `etaha_records` schema
+        const p: Record<string, any> = {
+          code,
+          client_name: toNullableText(enriched['اسم العميل'] || enriched['الجهة']),
+          sector: toNullableText(enriched['القطاعات'] || enriched['قطاع التنفيذ']),
+          execution_sector: toNullableText(enriched['قطاع التنفيذ']),
+          governorate: toNullableText(enriched['المحافظة'] || enriched['المحافظه']),
+          central: toNullableText(enriched['سنترال الربط']),
+          status: toNullableText(clsVal || enriched['التصنيف']) || 'جاري العمل',
+          delivery_status: toNullableText(delVal || enriched['موقف التسليم']) || 'لم يتم',
+          data: enriched,
+          updated_at: now,
+        };
+        if (recordUuid) p.id = recordUuid;
+        return p;
+      };
+
+      let cloudSaved = false;
+      let confirmedRowId: string | undefined = recordUuid;
+      let lastCloudError: any = null;
+
+      clientLoop: for (const client of supabaseClients) {
+        for (const table of ETAHA_TABLE_CANDIDATES) {
+          const safePayload = buildCloudPayload(table);
+          try {
+            // A. Direct UPDATE scoped to Availability / exact code
+            let updateQuery =
+              table === 'we_records'
+                ? client
+                    .from(table)
+                    .update(safePayload)
+                    .eq('site_code', physicalEtahaCode)
+                    .eq('data->>company', 'Availability')
+                : client.from(table).update(safePayload).eq('code', code);
+
+            const { data: updateData, error: updateErr } = await updateQuery.select('id');
+            if (!updateErr && updateData && updateData.length > 0) {
+              cloudSaved = true;
+              confirmedRowId = updateData[0]?.id || confirmedRowId;
+              break clientLoop;
+            }
+            if (updateErr?.code === 'PGRST205') {
+              lastCloudError = updateErr;
+              continue; // Table not created — try next candidate (e.g. live `we_records`)
+            }
+
+            // B. Try UPDATE by exact UUID
+            if (recordUuid) {
+              const { data: uuidData, error: uuidErr } = await client
+                .from(table)
+                .update(safePayload)
+                .eq('id', recordUuid)
+                .select('id');
+              if (!uuidErr && uuidData && uuidData.length > 0) {
+                cloudSaved = true;
+                confirmedRowId = uuidData[0]?.id || confirmedRowId;
+                break clientLoop;
+              }
+            }
+
+            // C. UPSERT new row and require returned row confirmation
+            const insertPayload: Record<string, any> = {
+              ...safePayload,
+              created_at: enriched._createdAt || now,
+            };
+            const { data: insertData, error: insertErr } = await client
+              .from(table)
+              .upsert([insertPayload], { onConflict: 'id' })
+              .select('id');
+
+            if (!insertErr && insertData && insertData.length > 0) {
+              cloudSaved = true;
+              confirmedRowId = insertData[0]?.id || confirmedRowId;
+              break clientLoop;
+            }
+            if (insertErr) {
+              lastCloudError = insertErr;
+            }
+          } catch (err: any) {
+            lastCloudError = err;
+          }
+        }
+      }
+
+      if (!cloudSaved) {
+        // Strict rollback: never show false success or leave unsynced local-only changes
+        saveStoredEtahaRecords(current);
+        setEtahaRecords(current);
+        console.error(`[Etaha Supabase] Failed to persist project ${code}:`, lastCloudError);
+        return {
+          success: false,
+          cloudSaved: false,
+          error: formatSupabaseSaveError(
+            lastCloudError || { message: 'لم تؤكد قاعدة البيانات حفظ مشروع الإتاحة' },
+            code
+          ),
+        };
+      }
+
+      // Sync confirmed UUID back into local cache & state
+      if (confirmedRowId && isUUID(confirmedRowId)) {
+        const synced = updated.map((r) =>
+          String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '') === code
+            ? { ...r, _id: confirmedRowId }
+            : r
+        );
+        saveStoredEtahaRecords(synced);
+        setEtahaRecords(synced);
+      }
 
       logActivity({
         actionType: oldRec ? 'تعديل موقع' : 'إضافة موقع',
@@ -419,70 +630,11 @@ export function useEtahaAPI() {
         details: buildRecordDiffSummary(oldRec, enriched),
       });
 
-      const paymentDate = enriched['تاريخ السداد والبدء في التنفيذ'] || enriched['تاريخ السداد و البدء فى التنفيذ'] || enriched.paymentAndStartDate || enriched.payment_and_start_date || '';
-      const finalDelDate = enriched['تاريخ التسليم'] || enriched.deliveryDate || '';
-      const isSpecial = Boolean(enriched.specialTarget || enriched['سبيشال تارجت'] || enriched['سبيشال_تارجت']);
-
-      // Persist directly into Supabase availability / etaha tables
-      for (const client of supabaseClients) {
-        for (const table of ['etaha_records', 'etaha', 'availability']) {
-          try {
-            const payload: any = {
-              id: code,
-              code: code,
-              Code: code,
-              'المشروع': enriched['المشروع'] || enriched.project || 'اتاحة',
-              'التصنيف': clsVal || enriched['التصنيف'] || enriched.classification || '',
-              'موقف التسليم': delVal || enriched['موقف التسليم'] || enriched.deliveryStatus || '',
-              'المسار الداخلي': intVal || enriched['المسار الداخلي'] || enriched['المسار الداخلى'] || '',
-              'المسار الداخلى': intVal || enriched['المسار الداخلي'] || enriched['المسار الداخلى'] || '',
-              'المسار الخارجي': extVal || enriched['المسار الخارجي'] || enriched.externalPath || '',
-              'موقف اللحامات': spliceVal || enriched['موقف اللحامات'] || enriched.splicingStatus || '',
-              'الجهة': enriched['الجهة'] || enriched['اسم العميل'] || '',
-              'السنترال': enriched['سنترال الربط'] || enriched.central || '',
-              'القطاع': enriched['القطاعات'] || enriched['رئاسة قطاعات التنفيذ'] || enriched.sector || '',
-              'قطاع التنفيذ': enriched['قطاع التنفيذ'] || enriched.executionSector || '',
-              'الادارة العامة المنفذة': enriched['الادارة العامة المنفذة'] || enriched.generalAdmin || '',
-              'ادارة التنفيذ': enriched['ادارة التنفيذ'] || enriched.competentAdmin || '',
-              'مسئوليه التنفيذ': enriched['مسئوليه التنفيذ'] || enriched['مسؤولية التنفيذ'] || enriched.responsibility || '',
-              'مسؤولية التنفيذ': enriched['مسؤولية التنفيذ'] || enriched['مسئوليه التنفيذ'] || enriched.responsibility || '',
-              'المحافظة': enriched['المحافظه'] || enriched['المحافظة'] || enriched.governorate || '',
-              'الملاحظات': enriched['الملاحظات'] || enriched.notes || '',
-              'تاريخ السداد والبدء في التنفيذ': paymentDate,
-              'تاريخ السداد و البدء فى التنفيذ': paymentDate,
-              payment_and_start_date: paymentDate,
-              'تاريخ التسليم': finalDelDate,
-              deliveryDate: finalDelDate,
-              delivery_date: finalDelDate,
-              specialTarget: isSpecial,
-              'سبيشال تارجت': isSpecial,
-              'سبيشال_تارجت': isSpecial,
-              data: enriched,
-              updated_at: now,
-            };
-
-            if (idx >= 0) {
-              const { data: updateData, error: updateErr } = await client
-                .from(table)
-                .update(payload)
-                .or(`Code.eq."${code}",code.eq."${code}",id.eq."${code}"`)
-                .select();
-              if (!updateErr && updateData && updateData.length > 0) break;
-            }
-
-            const { data: insertData, error: insertErr } = await client
-              .from(table)
-              .insert([payload])
-              .select();
-            if (!insertErr && insertData && insertData.length > 0) break;
-
-            await client.from(table).upsert(payload, { onConflict: 'id' });
-          } catch { }
-        }
-      }
-
-      await removeCloudDeletedCode(code);
-      return { success: true };
+      return {
+        success: true,
+        cloudSaved: true,
+        message: `تم الحفظ في قاعدة بيانات الإتاحة السحابية بنجاح (${code}) ✅`,
+      };
     } catch (err: any) {
       return { success: false, error: err?.message || 'فشل حفظ بيانات المشروع' };
     }
@@ -514,13 +666,16 @@ export function useEtahaAPI() {
         details: `حذف مشروع إتاحة (${norm})`,
       });
 
-      // Attempt deletion in Supabase if etaha table exists across all clients
+      // Delete from both dedicated `etaha_records` (if created) and live `we_records` (ETAH-*)
+      const weTargets = targetList.map((c) => (c.startsWith('ETAH-') ? c : `ETAH-${c}`));
       for (const client of supabaseClients) {
-        for (const table of ['etaha', 'etaha_records', 'availability']) {
+        for (const table of ETAHA_TABLE_CANDIDATES) {
           try {
-            await client.from(table).delete().in('Code', targetList);
-            await client.from(table).delete().in('code', targetList);
-            await client.from(table).delete().in('id', targetList);
+            if (table === 'we_records') {
+              await client.from(table).delete().in('site_code', weTargets).eq('data->>company', 'Availability');
+            } else {
+              await client.from(table).delete().in('code', targetList);
+            }
           } catch { }
         }
       }

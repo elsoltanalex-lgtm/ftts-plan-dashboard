@@ -229,6 +229,7 @@ export async function checkDuplicateSiteInSupabase(
         }
       }
     } else if (module === 'الإتاحة') {
+      // 1. Check dedicated `etaha_records` if created
       const { data, error } = await supabaseFallback
         .from('etaha_records')
         .select('*')
@@ -237,9 +238,30 @@ export async function checkDuplicateSiteInSupabase(
       if (!error && Array.isArray(data) && data.length > 0) {
         const row: any = data[0];
         const d = row.data && typeof row.data === 'object' ? row.data : row;
-        const sector = String(d['قطاع التنفيذ'] || d['القطاع'] || 'غير محدد').trim();
+        const sector = String(d['قطاع التنفيذ'] || d['القطاع'] || row.sector || 'غير محدد').trim();
+        const central = String(d['سنترال الربط'] || d['السنترال'] || row.central || 'غير محدد').trim();
+        const status = String(d['التصنيف'] || d['موقف التسليم'] || row.status || 'غير محدد').trim();
+        return {
+          siteCode: norm,
+          sector,
+          central,
+          status,
+          message: buildDuplicateSiteMessage(norm, sector, status),
+        };
+      }
+      // 2. Check live `we_records` (Availability rows stored with ETAH- prefix)
+      const { data: weEtaha, error: weEtahaErr } = await supabaseFallback
+        .from('we_records')
+        .select('id, site_code, data, "Site Status", "Sectores"')
+        .eq('site_code', `ETAH-${norm}`)
+        .eq('data->>company', 'Availability')
+        .limit(1);
+      if (!weEtahaErr && Array.isArray(weEtaha) && weEtaha.length > 0) {
+        const row: any = weEtaha[0];
+        const d = row.data && typeof row.data === 'object' ? row.data : row;
+        const sector = String(d['قطاع التنفيذ'] || d['القطاع'] || row['Sectores'] || 'غير محدد').trim();
         const central = String(d['سنترال الربط'] || d['السنترال'] || 'غير محدد').trim();
-        const status = String(d['التصنيف'] || d['موقف التسليم'] || 'غير محدد').trim();
+        const status = String(d['التصنيف'] || d['موقف التسليم'] || row['Site Status'] || 'غير محدد').trim();
         return {
           siteCode: norm,
           sector,
