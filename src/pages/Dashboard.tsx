@@ -307,7 +307,7 @@ export const Dashboard: React.FC = () => {
   const [reasonBreakdownStatus, setReasonBreakdownStatus] = useState<string | null>(null);
   const [customDetailsModal, setCustomDetailsModal] = useState<{ title: string; sites: SiteRecord[] } | null>(null);
   const [wePieDrill, setWePieDrill] = useState<{
-    kind: 'unfeasible' | 'obstacles';
+    status: string;
     selectedReason?: string;
     selectedSector?: string;
   } | null>(null);
@@ -1335,54 +1335,186 @@ export const Dashboard: React.FC = () => {
     });
   }, [activeScope, filters.company, kpiScopeSites]);
 
-  // 3-Level Interactive Pie Chart Drill-Down for WE "متعذر" & "معوقات" (Reason/Category -> Sector -> Area/Region)
+  // Interactive Pie Chart Drill-Down for EVERY WE Status:
+  // - "متعذر" & "معوقات": Reason/Category -> Sector -> Area/Region
+  // - All other statuses ("تم الانتهاء", "تم التشغيل فايبر", "جاري مدني", "جاري كهربي", "جاري تصريح", "جاري المعاينة", etc.): Sector -> Area/Region
   const weCustomPieBreakdownMode = useMemo<CustomPieBreakdownMode | null>(() => {
     if (activeScope !== 'FTTS' || filters.company !== 'WE' || !wePieDrill) return null;
 
-    const isObs = wePieDrill.kind === 'obstacles';
-    const breakdown = isObs ? weObstaclesReasonsBreakdown : weStalledReasonsBreakdown;
-    const kindTitle = isObs ? 'معوقات WE' : 'متعذرات WE';
+    const targetStatus = wePieDrill.status;
+    const isUnfeasible = targetStatus === 'متعذر' || targetStatus === 'متعذرات';
+    const isObs = targetStatus === 'معوقات' || targetStatus.includes('معوق');
+
+    const activeSectorsList = toFilterArray(filters.sector);
+    const scopeCenterLabel =
+      activeSectorsList.length > 0
+        ? `إجمالي: ${activeSectorsList.join(' • ')}`
+        : user && user.role !== 'admin' && user.sector && user.sector !== 'ALL'
+          ? `إجمالي: ${user.sector}`
+          : 'إجمالي كافة القطاعات';
+
+    const resetToOverall = () => {
+      setWePieDrill(null);
+      setFilters((prev) => ({ ...prev, status: '' }));
+    };
+
     const palette = isObs
       ? ['#d97706', '#ea580c', '#6366f1', '#0284c7', '#10b981', '#8b5cf6', '#e11d48', '#64748b']
-      : ['#e11d48', '#f59e0b', '#6366f1', '#0ea5e9', '#10b981', '#8b5cf6', '#f97316', '#64748b'];
+      : isUnfeasible
+        ? ['#e11d48', '#f59e0b', '#6366f1', '#0ea5e9', '#10b981', '#8b5cf6', '#f97316', '#64748b']
+        : ['#10b981', '#0284c7', '#6366f1', '#f59e0b', '#8b5cf6', '#14b8a6', '#e11d48', '#64748b'];
 
-    const resetToOverall = () => setWePieDrill(null);
-    const goToCategories = () => setWePieDrill({ kind: wePieDrill.kind });
+    // ── Branch A: "متعذر" & "معوقات" (3-Level: Reason/Category -> Sector -> Area) ──
+    if (isUnfeasible || isObs) {
+      const breakdown = isObs ? weObstaclesReasonsBreakdown : weStalledReasonsBreakdown;
+      const kindTitle = isObs ? 'معوقات WE' : 'متعذرات WE';
+      const goToCategories = () => setWePieDrill({ status: targetStatus });
 
-    // Level 1: Category / Reason Distribution
-    if (!wePieDrill.selectedReason) {
+      // Level 1: Category / Reason Distribution
+      if (!wePieDrill.selectedReason) {
+        return {
+          title: isObs ? 'توزيع أسباب المعوقات (معوقات WE)' : 'توزيع أسباب التعذر (متعذرات WE)',
+          subtitle: isObs
+            ? 'انقر على أي سبب معوق للتدرج إلى القطاعات ثم المناطق'
+            : 'انقر على أي سبب تعذر للتدرج إلى القطاعات ثم المناطق',
+          totalCount: breakdown.totalCount,
+          centerSubtitle: scopeCenterLabel,
+          centerHint: 'انقر على تصنيف للتدرج للقطاعات 🔍',
+          slices: breakdown.items.map((item, idx) => ({
+            id: item.reason,
+            label: item.reason,
+            count: item.count,
+            percentage: item.percentage,
+            color: palette[idx % palette.length],
+            sites: item.sites,
+          })),
+          onReset: resetToOverall,
+          breadcrumbs: [
+            { label: 'الموقف العام', onClick: resetToOverall },
+            { label: `${kindTitle} (التصنيفات)` },
+          ],
+          onSelectSlice: (slice) => {
+            setWePieDrill({ status: targetStatus, selectedReason: slice.label });
+          },
+        };
+      }
+
+      const matchedReasonItem = breakdown.items.find((it) => it.reason === wePieDrill.selectedReason);
+      const reasonSites = matchedReasonItem ? matchedReasonItem.sites : [];
+
+      const sectorGroups = new Map<string, SiteRecord[]>();
+      reasonSites.forEach((s) => {
+        const sec = extractWeSectorLabel(s);
+        const arr = sectorGroups.get(sec) || [];
+        arr.push(s);
+        sectorGroups.set(sec, arr);
+      });
+      const sortedSectors = Array.from(sectorGroups.entries()).sort((a, b) => b[1].length - a[1].length);
+
+      // Level 2: Sectors Distribution for selected Reason/Category
+      if (!wePieDrill.selectedSector) {
+        const totalReasonSites = reasonSites.length;
+        return {
+          title: `توزيع القطاعات — ${wePieDrill.selectedReason}`,
+          subtitle: `${kindTitle} • انقر على أي قطاع للتدرج إلى المناطق`,
+          totalCount: totalReasonSites,
+          centerSubtitle: wePieDrill.selectedReason,
+          centerHint: 'انقر على قطاع للتدرج للمناطق 🔍',
+          slices: sortedSectors.map(([secName, secSites], idx) => ({
+            id: secName,
+            label: secName,
+            count: secSites.length,
+            percentage: totalReasonSites > 0 ? Number(((secSites.length / totalReasonSites) * 100).toFixed(1)) : 0,
+            color: palette[idx % palette.length],
+            sites: secSites,
+          })),
+          onReset: resetToOverall,
+          backActions: [{ label: '◀ رجوع للتصنيفات', onClick: goToCategories }],
+          breadcrumbs: [
+            { label: 'الموقف العام', onClick: resetToOverall },
+            { label: kindTitle, onClick: goToCategories },
+            { label: `${wePieDrill.selectedReason} (القطاعات)` },
+          ],
+          onSelectSlice: (slice) => {
+            setWePieDrill({
+              status: targetStatus,
+              selectedReason: wePieDrill.selectedReason,
+              selectedSector: slice.label,
+            });
+          },
+        };
+      }
+
+      // Level 3: Areas / Regions Distribution for selected Reason + Sector
+      const sectorSites = sectorGroups.get(wePieDrill.selectedSector) || [];
+      const areaGroups = new Map<string, SiteRecord[]>();
+      sectorSites.forEach((s) => {
+        const area = extractWeAreaLabel(s);
+        const arr = areaGroups.get(area) || [];
+        arr.push(s);
+        areaGroups.set(area, arr);
+      });
+      const sortedAreas = Array.from(areaGroups.entries()).sort((a, b) => b[1].length - a[1].length);
+      const totalSectorSites = sectorSites.length;
+      const goToSectors = () =>
+        setWePieDrill({ status: targetStatus, selectedReason: wePieDrill.selectedReason });
+
       return {
-        title: isObs ? 'توزيع أسباب المعوقات (معوقات WE)' : 'توزيع أسباب التعذر (متعذرات WE)',
-        subtitle: isObs
-          ? 'انقر على أي سبب معوق للتدرج إلى القطاعات ثم المناطق'
-          : 'انقر على أي سبب تعذر للتدرج إلى القطاعات ثم المناطق',
-        totalCount: breakdown.totalCount,
-        centerHint: 'انقر على تصنيف للتدرج للقطاعات 🔍',
-        slices: breakdown.items.map((item, idx) => ({
-          id: item.reason,
-          label: item.reason,
-          count: item.count,
-          percentage: item.percentage,
+        title: `توزيع المناطق — ${wePieDrill.selectedSector}`,
+        subtitle: `${kindTitle} • ${wePieDrill.selectedReason} • انقر على أي منطقة لعرض المواقع`,
+        totalCount: totalSectorSites,
+        centerSubtitle: wePieDrill.selectedSector,
+        centerHint: 'انقر على منطقة لعرض المواقع 🔍',
+        slices: sortedAreas.map(([areaName, areaSites], idx) => ({
+          id: areaName,
+          label: areaName,
+          count: areaSites.length,
+          percentage: totalSectorSites > 0 ? Number(((areaSites.length / totalSectorSites) * 100).toFixed(1)) : 0,
           color: palette[idx % palette.length],
-          sites: item.sites,
+          sites: areaSites,
         })),
         onReset: resetToOverall,
+        backActions: [
+          { label: '◀ رجوع للقطاعات', onClick: goToSectors },
+          { label: 'رجوع للتصنيفات', onClick: goToCategories },
+        ],
         breadcrumbs: [
           { label: 'الموقف العام', onClick: resetToOverall },
-          { label: `${kindTitle} (التصنيفات)` },
+          { label: kindTitle, onClick: goToCategories },
+          { label: wePieDrill.selectedReason, onClick: goToSectors },
+          { label: `${wePieDrill.selectedSector} (المناطق)` },
         ],
         onSelectSlice: (slice) => {
-          setWePieDrill({ kind: wePieDrill.kind, selectedReason: slice.label });
+          setCustomDetailsModal({
+            title: `${kindTitle} — ${wePieDrill.selectedReason} — ${wePieDrill.selectedSector} — ${slice.label}`,
+            sites: slice.sites,
+          });
+          setIsDetailsModalOpen(true);
         },
       };
     }
 
-    const matchedReasonItem = breakdown.items.find((it) => it.reason === wePieDrill.selectedReason);
-    const reasonSites = matchedReasonItem ? matchedReasonItem.sites : [];
+    // ── Branch B: All Other WE Statuses (2-Level: Sectors -> Areas/Regions) ──
+    const statusSites = kpiScopeSites.filter((s) => {
+      const cat = getSiteClassification(s);
+      if (targetStatus === 'جاري كهربي') {
+        if (cat === 'تم مدني') return true;
+        if (cat !== 'جاري العمل') return false;
+        const rawCls = String(s.classification || s.status || s.rawRecord?.['التصنيف'] || '').trim();
+        const elecCls = String(s.electricalClassification || s.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+        return rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب');
+      }
+      if (targetStatus === 'جاري مدني') {
+        if (cat !== 'جاري العمل') return false;
+        const rawCls = String(s.classification || s.status || s.rawRecord?.['التصنيف'] || '').trim();
+        const elecCls = String(s.electricalClassification || s.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+        return !(rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب'));
+      }
+      return cat === targetStatus;
+    });
 
-    // Group reasonSites by Sector
     const sectorGroups = new Map<string, SiteRecord[]>();
-    reasonSites.forEach((s) => {
+    statusSites.forEach((s) => {
       const sec = extractWeSectorLabel(s);
       const arr = sectorGroups.get(sec) || [];
       arr.push(s);
@@ -1390,41 +1522,35 @@ export const Dashboard: React.FC = () => {
     });
     const sortedSectors = Array.from(sectorGroups.entries()).sort((a, b) => b[1].length - a[1].length);
 
-    // Level 2: Sectors Distribution for selected Reason/Category
+    // Level 1: Sectors Distribution for selected Status
     if (!wePieDrill.selectedSector) {
-      const totalReasonSites = reasonSites.length;
+      const totalStatusSites = statusSites.length;
       return {
-        title: `توزيع القطاعات — ${wePieDrill.selectedReason}`,
-        subtitle: `${kindTitle} • انقر على أي قطاع للتدرج إلى المناطق`,
-        totalCount: totalReasonSites,
-        centerSubtitle: wePieDrill.selectedReason,
+        title: `توزيع القطاعات — ${targetStatus}`,
+        subtitle: `مواقع (${targetStatus}) حسب القطاعات • انقر على أي قطاع للتدرج إلى المناطق`,
+        totalCount: totalStatusSites,
+        centerSubtitle: `${targetStatus} • ${scopeCenterLabel}`,
         centerHint: 'انقر على قطاع للتدرج للمناطق 🔍',
         slices: sortedSectors.map(([secName, secSites], idx) => ({
           id: secName,
           label: secName,
           count: secSites.length,
-          percentage: totalReasonSites > 0 ? Number(((secSites.length / totalReasonSites) * 100).toFixed(1)) : 0,
+          percentage: totalStatusSites > 0 ? Number(((secSites.length / totalStatusSites) * 100).toFixed(1)) : 0,
           color: palette[idx % palette.length],
           sites: secSites,
         })),
         onReset: resetToOverall,
-        backActions: [{ label: '◀ رجوع للتصنيفات', onClick: goToCategories }],
         breadcrumbs: [
           { label: 'الموقف العام', onClick: resetToOverall },
-          { label: kindTitle, onClick: goToCategories },
-          { label: `${wePieDrill.selectedReason} (القطاعات)` },
+          { label: `${targetStatus} (القطاعات)` },
         ],
         onSelectSlice: (slice) => {
-          setWePieDrill({
-            kind: wePieDrill.kind,
-            selectedReason: wePieDrill.selectedReason,
-            selectedSector: slice.label,
-          });
+          setWePieDrill({ status: targetStatus, selectedSector: slice.label });
         },
       };
     }
 
-    // Level 3: Areas / Regions Distribution for selected Reason + Sector
+    // Level 2: Areas / Regions Distribution for selected Status + Sector
     const sectorSites = sectorGroups.get(wePieDrill.selectedSector) || [];
     const areaGroups = new Map<string, SiteRecord[]>();
     sectorSites.forEach((s) => {
@@ -1435,12 +1561,11 @@ export const Dashboard: React.FC = () => {
     });
     const sortedAreas = Array.from(areaGroups.entries()).sort((a, b) => b[1].length - a[1].length);
     const totalSectorSites = sectorSites.length;
-    const goToSectors = () =>
-      setWePieDrill({ kind: wePieDrill.kind, selectedReason: wePieDrill.selectedReason });
+    const goToStatusSectors = () => setWePieDrill({ status: targetStatus });
 
     return {
       title: `توزيع المناطق — ${wePieDrill.selectedSector}`,
-      subtitle: `${kindTitle} • ${wePieDrill.selectedReason} • انقر على أي منطقة لعرض المواقع`,
+      subtitle: `${targetStatus} • انقر على أي منطقة لعرض المواقع`,
       totalCount: totalSectorSites,
       centerSubtitle: `${wePieDrill.selectedSector}`,
       centerHint: 'انقر على منطقة لعرض المواقع 🔍',
@@ -1453,25 +1578,21 @@ export const Dashboard: React.FC = () => {
         sites: areaSites,
       })),
       onReset: resetToOverall,
-      backActions: [
-        { label: '◀ رجوع للقطاعات', onClick: goToSectors },
-        { label: 'رجوع للتصنيفات', onClick: goToCategories },
-      ],
+      backActions: [{ label: '◀ رجوع للقطاعات', onClick: goToStatusSectors }],
       breadcrumbs: [
         { label: 'الموقف العام', onClick: resetToOverall },
-        { label: kindTitle, onClick: goToCategories },
-        { label: wePieDrill.selectedReason, onClick: goToSectors },
+        { label: targetStatus, onClick: goToStatusSectors },
         { label: `${wePieDrill.selectedSector} (المناطق)` },
       ],
       onSelectSlice: (slice) => {
         setCustomDetailsModal({
-          title: `${kindTitle} — ${wePieDrill.selectedReason} — ${wePieDrill.selectedSector} — ${slice.label}`,
+          title: `${targetStatus} — ${wePieDrill.selectedSector} — ${slice.label}`,
           sites: slice.sites,
         });
         setIsDetailsModalOpen(true);
       },
     };
-  }, [activeScope, filters.company, wePieDrill, weObstaclesReasonsBreakdown, weStalledReasonsBreakdown]);
+  }, [activeScope, filters.company, filters.sector, user, wePieDrill, weObstaclesReasonsBreakdown, weStalledReasonsBreakdown, kpiScopeSites]);
 
   const kpis: KpiData = useMemo(() => {
     const totalSites = kpiScopeSites.length;
@@ -2364,31 +2485,28 @@ export const Dashboard: React.FC = () => {
                             0
                           )
                         }
-                        activeStatusFilter={filters.status}
+                        activeStatusFilter={weFullStatusSummaries ? (wePieDrill?.status ?? '') : filters.status}
                         onSelectStatus={(status) => {
-                          handleStatusSelect(status);
                           if (activeScope === 'FTTS' && filters.company === 'WE') {
-                            if (!status) {
+                            // Strict single-select exclusivity for WE's "جدول حصر الموقف والمسارات"
+                            if (!status || wePieDrill?.status === status) {
                               setWePieDrill(null);
-                            } else if (status === 'متعذر' || status === 'متعذرات') {
-                              setWePieDrill({ kind: 'unfeasible' });
-                            } else if (status === 'معوقات' || status.includes('معوق')) {
-                              setWePieDrill({ kind: 'obstacles' });
+                              setFilters((prev) => ({ ...prev, status: '' }));
                             } else {
-                              setWePieDrill(null);
+                              setWePieDrill({ status });
+                              setFilters((prev) => ({ ...prev, status }));
                             }
+                            return;
                           }
+                          handleStatusSelect(status);
                         }}
                         onOpenDetailsModal={handleOpenDetails}
                         onOpenReasonBreakdown={
                           activeScope === 'FTTS'
                             ? (status) => {
                               if (filters.company === 'WE') {
-                                if (status === 'متعذر' || status === 'متعذرات') {
-                                  setWePieDrill({ kind: 'unfeasible' });
-                                } else if (status === 'معوقات' || status.includes('معوق')) {
-                                  setWePieDrill({ kind: 'obstacles' });
-                                }
+                                setWePieDrill({ status });
+                                setFilters((prev) => ({ ...prev, status }));
                               }
                               setReasonBreakdownStatus(status);
                             }
