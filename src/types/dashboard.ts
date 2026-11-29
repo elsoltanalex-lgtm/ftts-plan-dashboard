@@ -114,6 +114,8 @@ export interface KpiData {
   fiberActiveSites: number;   // تم التشغيل فايبر
   civilDoneSites: number;     // تم مدني
   inProgressSites: number;    // جاري العمل
+  inProgressCivilSites?: number;      // جاري مدني (Vodafone split)
+  inProgressElectricalSites?: number; // جاري كهربي (Vodafone split)
   surveySites: number;        // جاري المعاينة
   permitsSites: number;       // جاري تصريح
   stalledSites: number;       // متعذر

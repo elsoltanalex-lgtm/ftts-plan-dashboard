@@ -919,6 +919,18 @@ export const Dashboard: React.FC = () => {
               return isDigitalTransformationOverallDone(site);
             }
           }
+          if (fs === 'جاري كهربي') {
+            if (siteCat !== 'جاري العمل') return false;
+            const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
+            const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+            return rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب');
+          }
+          if (fs === 'جاري مدني') {
+            if (siteCat !== 'جاري العمل') return false;
+            const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
+            const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+            return !(rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب'));
+          }
           if (siteCat === fs || siteStatus === fs || siteCls === fs) return true;
           if (fs === 'المكتمل' || fs === 'Completed') return isClassificationCompleted(siteCat);
           if (fs === 'متعذر / معوقات' || fs === 'Blocked / On Hold') return isClassificationBlocked(siteCat);
@@ -1196,7 +1208,15 @@ export const Dashboard: React.FC = () => {
     const completedSites = kpiScopeSites.filter((s) => getSiteClassification(s) === 'تم الانتهاء').length;
     const fiberActiveSites = kpiScopeSites.filter((s) => getSiteClassification(s) === 'تم التشغيل فايبر').length;
     const civilDoneSites = kpiScopeSites.filter((s) => getSiteClassification(s) === 'تم مدني').length;
-    const inProgressSites = kpiScopeSites.filter((s) => getSiteClassification(s) === 'جاري العمل').length;
+    const inProgressList = kpiScopeSites.filter((s) => getSiteClassification(s) === 'جاري العمل');
+    const inProgressSites = inProgressList.length;
+    const isElectricalSite = (s: SiteRecord) => {
+      const rawCls = String(s.classification || s.status || s.rawRecord?.['التصنيف'] || '').trim();
+      const elecCls = String(s.electricalClassification || s.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+      return rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب');
+    };
+    const inProgressElectricalSites = inProgressList.filter(isElectricalSite).length;
+    const inProgressCivilSites = inProgressSites - inProgressElectricalSites;
     const surveySites = kpiScopeSites.filter((s) => getSiteClassification(s) === 'جاري المعاينة').length;
     const permitsSites = kpiScopeSites.filter((s) => getSiteClassification(s) === 'جاري تصريح').length;
     const stalledSites = kpiScopeSites.filter((s) => getSiteClassification(s) === 'متعذر').length;
@@ -1214,6 +1234,8 @@ export const Dashboard: React.FC = () => {
       fiberActiveSites,
       civilDoneSites,
       inProgressSites,
+      inProgressCivilSites,
+      inProgressElectricalSites,
       surveySites,
       permitsSites,
       stalledSites,
@@ -1616,6 +1638,7 @@ export const Dashboard: React.FC = () => {
                   kpis={kpis}
                   activeStatusFilter={filters.status}
                   onSelectStatusFilter={handleStatusSelect}
+                  companyVariant={filters.company}
                 />
               )}
             </div>

@@ -21,6 +21,7 @@ interface KpiCardsProps {
   activeStatusFilter: string | string[];
   onSelectStatusFilter: (status: string) => void;
   onClearStatusFilters?: () => void;
+  companyVariant?: string;
 }
 
 export const KpiCards: React.FC<KpiCardsProps> = ({
@@ -28,7 +29,9 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
   activeStatusFilter,
   onSelectStatusFilter,
   onClearStatusFilters,
+  companyVariant,
 }) => {
+  const isVodafone = companyVariant === 'Vodafone';
   const total = kpis.totalSites || 1;
   const activeList = useMemo(() => toFilterArray(activeStatusFilter), [activeStatusFilter]);
   const isAllActive = activeList.length === 0 || activeList.includes('All');
@@ -64,51 +67,86 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
       filterTarget: 'تم الانتهاء',
       isActive: activeList.includes('تم الانتهاء'),
     },
-    {
-      id: 'kpi-fiber-active',
-      title: 'تم التشغيل فايبر',
-      titleEn: 'Fiber Active',
-      value: kpis.fiberActiveSites ?? 0,
-      subValue: `${(((kpis.fiberActiveSites ?? 0) / total) * 100).toFixed(1)}% من الإجمالي`,
-      icon: Zap,
-      color: 'from-cyan-500 to-blue-600',
-      textColor: 'text-cyan-700',
-      bgColor: 'bg-cyan-50/80',
-      borderColor: 'border-cyan-200',
-      ringColor: 'ring-cyan-500',
-      filterTarget: 'تم التشغيل فايبر',
-      isActive: activeList.includes('تم التشغيل فايبر'),
-    },
-    {
-      id: 'kpi-civil-done',
-      title: 'تم مدني',
-      titleEn: 'Civil Done',
-      value: kpis.civilDoneSites ?? 0,
-      subValue: `${(((kpis.civilDoneSites ?? 0) / total) * 100).toFixed(1)}% من الإجمالي`,
-      icon: HardHat,
-      color: 'from-teal-500 to-emerald-600',
-      textColor: 'text-teal-700',
-      bgColor: 'bg-teal-50/80',
-      borderColor: 'border-teal-200',
-      ringColor: 'ring-teal-500',
-      filterTarget: 'تم مدني',
-      isActive: activeList.includes('تم مدني'),
-    },
-    {
-      id: 'kpi-in-progress',
-      title: 'جاري العمل',
-      titleEn: 'In Progress',
-      value: kpis.inProgressSites,
-      subValue: `${((kpis.inProgressSites / total) * 100).toFixed(1)}% من الإجمالي`,
-      icon: Clock,
-      color: 'from-amber-500 to-orange-600',
-      textColor: 'text-amber-700',
-      bgColor: 'bg-amber-50/80',
-      borderColor: 'border-amber-200',
-      ringColor: 'ring-amber-500',
-      filterTarget: 'جاري العمل',
-      isActive: activeList.includes('جاري العمل'),
-    },
+    ...(!isVodafone
+      ? [
+          {
+            id: 'kpi-fiber-active',
+            title: 'تم التشغيل فايبر',
+            titleEn: 'Fiber Active',
+            value: kpis.fiberActiveSites ?? 0,
+            subValue: `${(((kpis.fiberActiveSites ?? 0) / total) * 100).toFixed(1)}% من الإجمالي`,
+            icon: Zap,
+            color: 'from-cyan-500 to-blue-600',
+            textColor: 'text-cyan-700',
+            bgColor: 'bg-cyan-50/80',
+            borderColor: 'border-cyan-200',
+            ringColor: 'ring-cyan-500',
+            filterTarget: 'تم التشغيل فايبر',
+            isActive: activeList.includes('تم التشغيل فايبر'),
+          },
+          {
+            id: 'kpi-civil-done',
+            title: 'تم مدني',
+            titleEn: 'Civil Done',
+            value: kpis.civilDoneSites ?? 0,
+            subValue: `${(((kpis.civilDoneSites ?? 0) / total) * 100).toFixed(1)}% من الإجمالي`,
+            icon: HardHat,
+            color: 'from-teal-500 to-emerald-600',
+            textColor: 'text-teal-700',
+            bgColor: 'bg-teal-50/80',
+            borderColor: 'border-teal-200',
+            ringColor: 'ring-teal-500',
+            filterTarget: 'تم مدني',
+            isActive: activeList.includes('تم مدني'),
+          },
+          {
+            id: 'kpi-in-progress',
+            title: 'جاري العمل',
+            titleEn: 'In Progress',
+            value: kpis.inProgressSites,
+            subValue: `${((kpis.inProgressSites / total) * 100).toFixed(1)}% من الإجمالي`,
+            icon: Clock,
+            color: 'from-amber-500 to-orange-600',
+            textColor: 'text-amber-700',
+            bgColor: 'bg-amber-50/80',
+            borderColor: 'border-amber-200',
+            ringColor: 'ring-amber-500',
+            filterTarget: 'جاري العمل',
+            isActive: activeList.includes('جاري العمل'),
+          },
+        ]
+      : [
+          {
+            id: 'kpi-in-progress-civil',
+            title: 'جاري مدني',
+            titleEn: 'Civil In Progress',
+            value: kpis.inProgressCivilSites ?? 0,
+            subValue: `${(((kpis.inProgressCivilSites ?? 0) / total) * 100).toFixed(1)}% من الإجمالي`,
+            icon: HardHat,
+            color: 'from-amber-500 to-orange-600',
+            textColor: 'text-amber-700',
+            bgColor: 'bg-amber-50/80',
+            borderColor: 'border-amber-200',
+            ringColor: 'ring-amber-500',
+            filterTarget: 'جاري مدني',
+            isActive: activeList.includes('جاري مدني'),
+          },
+          {
+            id: 'kpi-in-progress-electrical',
+            title: 'جاري كهربي',
+            titleEn: 'Electrical In Progress',
+            value: kpis.inProgressElectricalSites ?? 0,
+            subValue: `${(((kpis.inProgressElectricalSites ?? 0) / total) * 100).toFixed(1)}% من الإجمالي`,
+            icon: Zap,
+            color: 'from-cyan-500 to-indigo-600',
+            textColor: 'text-cyan-700',
+            bgColor: 'bg-cyan-50/80',
+            borderColor: 'border-cyan-200',
+            ringColor: 'ring-cyan-500',
+            filterTarget: 'جاري كهربي',
+            isActive: activeList.includes('جاري كهربي'),
+          },
+        ]),
     {
       id: 'kpi-survey',
       title: 'جاري المعاينة',
@@ -201,7 +239,7 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
       )}
 
       {/* Grid of Status KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9 gap-2.5">
+      <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 ${isVodafone ? 'lg:grid-cols-8' : 'lg:grid-cols-9'} gap-2.5`}>
         {cards.map((card) => {
           const IconComponent = card.icon;
           const isClickable = Boolean(card.filterTarget);
