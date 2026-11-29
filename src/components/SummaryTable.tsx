@@ -8,7 +8,8 @@ import {
   Eye,
   CheckCircle2,
   BarChart3,
-  Building2
+  Building2,
+  MapPin
 } from 'lucide-react';
 
 import type { StatusSummary } from '../types/dashboard';
@@ -25,6 +26,7 @@ interface SummaryTableProps {
   onOpenDetailsModal?: (status?: string) => void;
   onOpenReasonBreakdown?: (status: string) => void;
   onOpenSupportEntities?: (status: string) => void;
+  onOpenSectorAreaBreakdown?: (status: string) => void;
   companyVariant?: 'orange' | 'vodafone' | 'we' | 'etaha' | 'default';
   embedded?: boolean;
 }
@@ -41,6 +43,7 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
   onOpenDetailsModal,
   onOpenReasonBreakdown,
   onOpenSupportEntities,
+  onOpenSectorAreaBreakdown,
   companyVariant,
   embedded = false,
 }) => {
@@ -217,24 +220,45 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                         </div>
 
                         {companyVariant === 'we' &&
-                          onOpenSupportEntities &&
                           (getBreakdownKind(row.status) === 'unfeasible' || getBreakdownKind(row.status) === 'obstacles') && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onOpenSupportEntities(row.status);
-                              }}
-                              title={`عرض الجهات المطلوب الدعم منها لمواقع (${row.status}) في WE`}
-                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold transition-all cursor-pointer shadow-2xs whitespace-nowrap ${
-                                getBreakdownKind(row.status) === 'obstacles'
-                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 hover:border-amber-400'
-                                  : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200 hover:border-indigo-400'
-                              }`}
-                            >
-                              <Building2 className="w-3 h-3 shrink-0" />
-                              <span>الجهات المطلوب الدعم منها</span>
-                            </button>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {onOpenSupportEntities && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenSupportEntities(row.status);
+                                  }}
+                                  title={`عرض الجهات المطلوب الدعم منها لمواقع (${row.status}) في WE`}
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold transition-all cursor-pointer shadow-2xs whitespace-nowrap ${
+                                    getBreakdownKind(row.status) === 'obstacles'
+                                      ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 hover:border-amber-400'
+                                      : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200 hover:border-indigo-400'
+                                  }`}
+                                >
+                                  <Building2 className="w-3 h-3 shrink-0" />
+                                  <span>الجهات المطلوب الدعم منها</span>
+                                </button>
+                              )}
+                              {onOpenSectorAreaBreakdown && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onOpenSectorAreaBreakdown(row.status);
+                                  }}
+                                  title={`عرض توزيع القطاعات والمناطق لمواقع (${row.status}) في WE`}
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold transition-all cursor-pointer shadow-2xs whitespace-nowrap ${
+                                    getBreakdownKind(row.status) === 'obstacles'
+                                      ? 'bg-orange-50 hover:bg-orange-100 text-orange-800 border-orange-200 hover:border-orange-400'
+                                      : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 hover:border-rose-400'
+                                  }`}
+                                >
+                                  <MapPin className="w-3 h-3 shrink-0" />
+                                  <span>توزيع القطاعات والمناطق</span>
+                                </button>
+                              )}
+                            </div>
                           )}
                       </div>
                     </td>
