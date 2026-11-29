@@ -31,7 +31,7 @@ import { ActivitySessionsModal } from '../components/ActivitySessionsModal';
 import { logActivity } from '../utils/auditService';
 import { useAuth } from '../context/AuthContext';
 import { ShieldCheck, Building2, Eye, LogIn, Lock, LogOut, Globe, Trash2, PlusCircle, Edit3, X, Search, AlertTriangle, Landmark, Mail, PieChart, ChevronRight, Download, Loader2, Database } from 'lucide-react';
-import { isRecordInSector, toCanonicalSector, normalizeSectorName } from '../utils/sectorPermissions';
+import { isRecordInSector, isRecordInAllowedSectors, toCanonicalSector, normalizeSectorName } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { toFilterArray } from '../utils/filterUtils';
 import { matchesSiteSearchQuery } from '../utils/vodafoneNormalizer';
@@ -239,7 +239,18 @@ function persistDeletedSiteCodes(set: Set<string>) {
 }
 
 export const Dashboard: React.FC = () => {
-  const { user, isViewer, isLoginModalOpen, closeLoginModal, openLoginModal, logout } = useAuth();
+  const {
+    user,
+    isViewer,
+    canAddSite,
+    canEditAny,
+    canDeleteAny,
+    checkMutationPermission,
+    isLoginModalOpen,
+    closeLoginModal,
+    openLoginModal,
+    logout,
+  } = useAuth();
 
   // Current active project scope: FTTS, ETAHA, TAHAWOL, or UPLOADED
   const [activeScope, setActiveScope] = useState<ActiveProjectScope>('FTTS');
@@ -777,10 +788,13 @@ export const Dashboard: React.FC = () => {
         return !deletedSiteCodes.has(c) && !deletedSiteCodes.has(id);
       });
     }
-    if (user.role === 'admin' || user.sector === 'ALL') {
+    if (user.role === 'admin' || user.sector === 'ALL' || (Array.isArray(user.allowedSectors) && user.allowedSectors.includes('ALL'))) {
       return base;
     }
-    return base.filter((site) => isRecordInSector(user.sector, site));
+    const allowedList = Array.isArray(user.allowedSectors) && user.allowedSectors.length > 0
+      ? user.allowedSectors
+      : [user.sector];
+    return base.filter((site) => isRecordInAllowedSectors(allowedList, site));
   }, [currentScopeData, user, deletedSiteCodes]);
 
   // Keep customDetailsModal rows live-synced with authorizedScopeData so edits made from
@@ -2681,7 +2695,7 @@ export const Dashboard: React.FC = () => {
           }}
           sites={resolvedCustomDetailsSites ?? filteredSites}
           activeStatusFilter={customDetailsModal ? customDetailsModal.title : (modalFilterStatus || filters.status || undefined)}
-          onEditSite={isViewer ? undefined : (siteCode) => {
+          onEditSite={!canEditAny ? undefined : (siteCode) => {
             try {
               const targetCode = String(siteCode || '').trim().toUpperCase();
               if (!targetCode) return;
@@ -2693,6 +2707,11 @@ export const Dashboard: React.FC = () => {
                 const thRec = tahawolRecords.find(
                   (r) => String(r?.['الكود'] || '').trim().toUpperCase() === targetCode
                 ) || (matchedTahawol?.rawRecord as TahawolRecord) || null;
+                const perm = checkMutationPermission('edit', thRec || matchedTahawol);
+                if (!perm.allowed) {
+                  setToastMessage(`⛔ ${perm.reason}`);
+                  return;
+                }
 
                 setTahawolEditingSiteCode(targetCode);
                 setTahawolEditingRecord(thRec);
@@ -2970,6 +2989,11 @@ export const Dashboard: React.FC = () => {
           mode={orangeModalMode}
           sitesData={orangeSites}
           onSave={async (record) => {
+            const perm = checkMutationPermission(orangeModalMode === 'add' ? 'add' : 'edit', record);
+            if (!perm.allowed) {
+              setToastMessage(`⛔ ${perm.reason}`);
+              return { success: false, error: perm.reason };
+            }
             const res = await saveOrangeRecord(record);
             if (res.success) {
               await refetchOrangeRecords();
@@ -3084,6 +3108,11 @@ export const Dashboard: React.FC = () => {
           mode={vodafoneModalMode}
           sitesData={vodafoneSites}
           onSave={async (record) => {
+            const perm = checkMutationPermission(vodafoneModalMode === 'add' ? 'add' : 'edit', record);
+            if (!perm.allowed) {
+              setToastMessage(`⛔ ${perm.reason}`);
+              return { success: false, cloudSaved: false, error: perm.reason };
+            }
             const code = String(record['Site code'] || record['site code'] || (record as any).site_code || '').trim().toUpperCase();
             if (code) {
               setDeletedSiteCodes((prev) => {
@@ -3158,6 +3187,11 @@ export const Dashboard: React.FC = () => {
           mode={etahaModalMode}
           sitesData={etahaSites}
           onSave={async (record) => {
+            const perm = checkMutationPermission(etahaModalMode === 'add' ? 'add' : 'edit', record);
+            if (!perm.allowed) {
+              setToastMessage(`⛔ ${perm.reason}`);
+              return { success: false, error: perm.reason };
+            }
             const res = await saveEtahaRecord(record);
             if (res.success) {
               await refetchEtahaRecords();
@@ -3217,6 +3251,11 @@ export const Dashboard: React.FC = () => {
           mode={tahawolModalMode}
           sitesData={tahawolSites}
           onSave={async (record) => {
+            const perm = checkMutationPermission(tahawolModalMode === 'add' ? 'add' : 'edit', record);
+            if (!perm.allowed) {
+              setToastMessage(`⛔ ${perm.reason}`);
+              return { success: false, error: perm.reason };
+            }
             const res = await saveTahawolRecord(record);
             if (res.success) {
               await refetchTahawolRecords();

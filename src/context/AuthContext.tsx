@@ -3,7 +3,13 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import type { AuthUser, DemoAccount, ManagedUser, UserRole } from '../types/auth';
-import { isSectorMatch, extractRecordSector, isRecordInSector } from '../utils/sectorPermissions';
+import {
+  isSectorMatch,
+  extractRecordSector,
+  isRecordInSector,
+  isSectorAllowed,
+  isRecordInAllowedSectors,
+} from '../utils/sectorPermissions';
 import { supabaseClients, supabaseFallback } from '../lib/supabase';
 import { startUserSession, heartbeatUserSession, endUserSession } from '../utils/auditService';
 import { SYNC_APP_USERS_ID, SYNC_APP_USERS_SITE_CODE } from '../utils/deletedSitesSync';
@@ -41,10 +47,26 @@ function buildInitialAdminUser(): ManagedUser {
     password: INITIAL_ADMIN_CREDENTIALS.password,
     role: 'admin',
     sector: 'ALL',
+    allowedSectors: ['ALL'],
+    canAdd: true,
+    canEdit: true,
+    canDelete: true,
     isActive: true,
     createdAt: now,
     updatedAt: now,
   };
+}
+
+function normalizeUserAllowedSectors(u: Partial<ManagedUser>, role: UserRole): string[] {
+  if (role === 'admin') return ['ALL'];
+  if (Array.isArray(u.allowedSectors) && u.allowedSectors.length > 0) {
+    const cleaned = Array.from(new Set(u.allowedSectors.map((s) => String(s || '').trim()).filter(Boolean)));
+    if (cleaned.some((s) => s.toUpperCase() === 'ALL')) return ['ALL'];
+    if (cleaned.length > 0) return cleaned;
+  }
+  const fallback = String(u.sector || '').trim();
+  if (fallback && fallback.toUpperCase() !== 'ALL') return [fallback];
+  return ['ALL'];
 }
 
 function normalizeIdentifier(val: string): string {
@@ -56,13 +78,23 @@ function ensureAdminPresent(users: ManagedUser[]): ManagedUser[] {
   for (const u of users) {
     if (!u || !u.username) continue;
     const key = normalizeIdentifier(u.username);
+    const role = (['admin', 'editor', 'viewer'].includes(u.role) ? u.role : 'viewer') as UserRole;
+    const allowedSectors = normalizeUserAllowedSectors(u, role);
+    const primarySector = allowedSectors.includes('ALL') ? 'ALL' : (allowedSectors[0] || u.sector || 'ALL');
+    const canAdd = role === 'admin' ? true : typeof u.canAdd === 'boolean' ? u.canAdd : role === 'editor';
+    const canEdit = role === 'admin' ? true : typeof u.canEdit === 'boolean' ? u.canEdit : role === 'editor';
+    const canDelete = role === 'admin' ? true : typeof u.canDelete === 'boolean' ? u.canDelete : false;
     map.set(key, {
       ...u,
       username: u.username.trim(),
       email: u.email ? u.email.trim() : undefined,
       displayName: u.displayName?.trim() || u.username.trim(),
-      role: (['admin', 'editor', 'viewer'].includes(u.role) ? u.role : 'viewer') as UserRole,
-      sector: u.sector || 'ALL',
+      role,
+      sector: primarySector,
+      allowedSectors,
+      canAdd,
+      canEdit,
+      canDelete,
       isActive: u.isActive !== false,
     });
   }
@@ -71,7 +103,16 @@ function ensureAdminPresent(users: ManagedUser[]): ManagedUser[] {
   if (!hasActiveAdmin) {
     const existingAdmin = map.get('admin');
     if (existingAdmin) {
-      map.set('admin', { ...existingAdmin, role: 'admin', isActive: true, sector: 'ALL' });
+      map.set('admin', {
+        ...existingAdmin,
+        role: 'admin',
+        isActive: true,
+        sector: 'ALL',
+        allowedSectors: ['ALL'],
+        canAdd: true,
+        canEdit: true,
+        canDelete: true,
+      });
     } else {
       map.set('admin', buildInitialAdminUser());
     }
@@ -104,21 +145,32 @@ function saveLocalUsers(users: ManagedUser[]): void {
   }
 }
 
-function buildPermissionsForRole(role: UserRole): string[] {
-  if (role === 'admin') return ['view_all', 'edit_all', 'delete_all', 'manage_users'];
-  if (role === 'editor') return ['view_all', 'edit_records'];
-  return ['view_all'];
+function buildPermissionsForUser(u: ManagedUser): string[] {
+  if (u.role === 'admin') return ['view_all', 'add_records', 'edit_all', 'delete_all', 'manage_users'];
+  const perms = ['view_all'];
+  if (u.canAdd) perms.push('add_records');
+  if (u.canEdit) perms.push('edit_records');
+  if (u.canDelete) perms.push('delete_records');
+  return perms;
 }
 
 function toAuthUser(u: ManagedUser): AuthUser {
+  const allowedSectors = normalizeUserAllowedSectors(u, u.role);
+  const canAdd = u.role === 'admin' ? true : Boolean(u.canAdd);
+  const canEdit = u.role === 'admin' ? true : Boolean(u.canEdit);
+  const canDelete = u.role === 'admin' ? true : Boolean(u.canDelete);
   return {
     id: u.id,
     username: u.username,
     email: u.email,
     displayName: u.displayName,
-    sector: u.sector || 'ALL',
+    sector: allowedSectors.includes('ALL') ? 'ALL' : (allowedSectors[0] || u.sector || 'ALL'),
+    allowedSectors,
+    canAdd,
+    canEdit,
+    canDelete,
     role: u.role,
-    permissions: buildPermissionsForRole(u.role),
+    permissions: buildPermissionsForUser({ ...u, allowedSectors, canAdd, canEdit, canDelete }),
     loginTime: new Date().toISOString(),
   };
 }
@@ -138,13 +190,26 @@ export interface CreateUserInput {
   password: string;
   role: UserRole;
   sector?: string;
+  allowedSectors?: string[];
+  canAdd?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
 }
 
 export interface UpdateUserInput {
   displayName?: string;
   role?: UserRole;
   sector?: string;
+  allowedSectors?: string[];
+  canAdd?: boolean;
+  canEdit?: boolean;
+  canDelete?: boolean;
   isActive?: boolean;
+}
+
+export interface MutationPermissionResult {
+  allowed: boolean;
+  reason?: string;
 }
 
 interface AuthContextType {
@@ -159,7 +224,10 @@ interface AuthContextType {
   canEditRecord: (record: any) => boolean;
   canDeleteRecord: (record?: any) => boolean;
   canCreateForSector: (targetSector?: string) => boolean;
+  checkMutationPermission: (action: 'add' | 'edit' | 'delete', targetRecordOrSector?: any) => MutationPermissionResult;
   canAddSite: boolean;
+  canEditAny: boolean;
+  canDeleteAny: boolean;
   getSectorPermission: (record: any) => SectorPermissionInfo;
   demoAccounts: DemoAccount[];
   isLoginModalOpen: boolean;
@@ -196,16 +264,28 @@ async function fetchUsersFromSupabase(): Promise<ManagedUser[] | null> {
             const payload = row.data && typeof row.data === 'object' ? row.data : row;
             const username = String(row.username || payload.username || '').trim();
             if (!username) return null;
+            const roleVal = (['admin', 'editor', 'viewer'].includes(row.role || payload.role)
+              ? (row.role || payload.role)
+              : 'viewer') as UserRole;
+            const rawAllowed = row.allowed_sectors ?? payload.allowedSectors ?? payload.allowed_sectors;
+            const allowedSectors = Array.isArray(rawAllowed) && rawAllowed.length > 0
+              ? rawAllowed.map((s: any) => String(s || '').trim()).filter(Boolean)
+              : [String(row.sector || payload.sector || 'ALL')];
+            const canAdd = roleVal === 'admin' ? true : (row.can_add ?? payload.canAdd ?? payload.can_add ?? (roleVal === 'editor'));
+            const canEdit = roleVal === 'admin' ? true : (row.can_edit ?? payload.canEdit ?? payload.can_edit ?? (roleVal === 'editor'));
+            const canDelete = roleVal === 'admin' ? true : (row.can_delete ?? payload.canDelete ?? payload.can_delete ?? false);
             return {
               id: String(row.id || payload.id || `usr-${username}`),
               username,
               email: row.email || payload.email || undefined,
               displayName: String(row.display_name || payload.displayName || username),
               password: String(row.password || payload.password || ''),
-              role: (['admin', 'editor', 'viewer'].includes(row.role || payload.role)
-                ? (row.role || payload.role)
-                : 'viewer') as UserRole,
-              sector: String(row.sector || payload.sector || 'ALL'),
+              role: roleVal,
+              sector: allowedSectors.includes('ALL') ? 'ALL' : (allowedSectors[0] || String(row.sector || payload.sector || 'ALL')),
+              allowedSectors,
+              canAdd: Boolean(canAdd),
+              canEdit: Boolean(canEdit),
+              canDelete: Boolean(canDelete),
               isActive: row.is_active !== undefined ? Boolean(row.is_active) : payload.isActive !== false,
               createdAt: String(row.created_at || payload.createdAt || new Date().toISOString()),
               updatedAt: String(row.updated_at || payload.updatedAt || new Date().toISOString()),
@@ -260,7 +340,23 @@ async function mirrorUsersToCloudSentinel(users: ManagedUser[]): Promise<boolean
 }
 
 async function upsertUserToSupabase(u: ManagedUser, allUsers: ManagedUser[]): Promise<boolean> {
-  const row = {
+  const rowWithPerms = {
+    id: u.id,
+    username: u.username,
+    email: u.email || null,
+    display_name: u.displayName,
+    password: u.password,
+    role: u.role,
+    sector: u.sector || 'ALL',
+    allowed_sectors: u.allowedSectors || [u.sector || 'ALL'],
+    can_add: Boolean(u.canAdd),
+    can_edit: Boolean(u.canEdit),
+    can_delete: Boolean(u.canDelete),
+    is_active: u.isActive,
+    updated_at: u.updatedAt,
+    created_at: u.createdAt,
+  };
+  const rowLegacy = {
     id: u.id,
     username: u.username,
     email: u.email || null,
@@ -275,8 +371,14 @@ async function upsertUserToSupabase(u: ManagedUser, allUsers: ManagedUser[]): Pr
   let tableSynced = false;
   for (const client of supabaseClients) {
     try {
-      const { error } = await client.from(USERS_TABLE_NAME).upsert(row, { onConflict: 'id' });
+      const { error } = await client.from(USERS_TABLE_NAME).upsert(rowWithPerms, { onConflict: 'id' });
       if (!error) {
+        tableSynced = true;
+        break;
+      }
+      // Fallback to legacy columns if new permission columns haven't been migrated on app_users yet
+      const { error: legacyErr } = await client.from(USERS_TABLE_NAME).upsert(rowLegacy, { onConflict: 'id' });
+      if (!legacyErr) {
         tableSynced = true;
         break;
       }
@@ -534,6 +636,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const now = new Date().toISOString();
+    const resolvedAllowedSectors = normalizeUserAllowedSectors(
+      { allowedSectors: input.allowedSectors, sector: input.sector },
+      input.role
+    );
+    const primarySector = resolvedAllowedSectors.includes('ALL')
+      ? 'ALL'
+      : (resolvedAllowedSectors[0] || input.sector || 'ALL');
+    const resolvedCanAdd = input.role === 'admin' ? true : typeof input.canAdd === 'boolean' ? input.canAdd : input.role === 'editor';
+    const resolvedCanEdit = input.role === 'admin' ? true : typeof input.canEdit === 'boolean' ? input.canEdit : input.role === 'editor';
+    const resolvedCanDelete = input.role === 'admin' ? true : typeof input.canDelete === 'boolean' ? input.canDelete : false;
+
     const newUser: ManagedUser = {
       id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       username,
@@ -541,7 +654,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       displayName,
       password,
       role: input.role,
-      sector: input.sector || 'ALL',
+      sector: primarySector,
+      allowedSectors: resolvedAllowedSectors,
+      canAdd: resolvedCanAdd,
+      canEdit: resolvedCanEdit,
+      canDelete: resolvedCanDelete,
       isActive: true,
       createdAt: now,
       updatedAt: now,
@@ -569,15 +686,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { success: false, error: 'لا يمكن تعطيل أو تغيير صلاحية آخر حساب مدير نظام (Admin) نشط.' };
     }
 
+    const nextRole = updates.role ?? target.role;
+    const nextAllowedSectors = normalizeUserAllowedSectors(
+      {
+        allowedSectors: updates.allowedSectors ?? target.allowedSectors,
+        sector: updates.sector ?? target.sector,
+      },
+      nextRole
+    );
+    const nextPrimarySector = nextAllowedSectors.includes('ALL') ? 'ALL' : (nextAllowedSectors[0] || 'ALL');
     const updatedUser: ManagedUser = {
       ...target,
       ...updates,
+      role: nextRole,
+      sector: nextPrimarySector,
+      allowedSectors: nextAllowedSectors,
+      canAdd: nextRole === 'admin' ? true : (updates.canAdd ?? target.canAdd),
+      canEdit: nextRole === 'admin' ? true : (updates.canEdit ?? target.canEdit),
+      canDelete: nextRole === 'admin' ? true : (updates.canDelete ?? target.canDelete),
       updatedAt: new Date().toISOString(),
     };
 
     const next = ensureAdminPresent(current.map((u) => (u.id === userId ? updatedUser : u)));
     saveLocalUsers(next);
     setManagedUsers(next);
+
+    // Keep current logged-in session synced if admin updated their own account
+    setUser((prev) => {
+      if (prev && prev.id === userId) {
+        const syncedAuth = toAuthUser(updatedUser);
+        try {
+          localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(syncedAuth));
+        } catch { }
+        return syncedAuth;
+      }
+      return prev;
+    });
 
     const synced = await upsertUserToSupabase(updatedUser, next);
     if (synced) setCloudUsersSynced(true);
@@ -636,39 +780,89 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [user]);
 
   const isAdmin = useMemo(() => Boolean(user && user.role === 'admin'), [user]);
-  const isViewer = useMemo(() => Boolean(user && user.role === 'viewer'), [user]);
+  const isViewer = useMemo(
+    () => Boolean(user && user.role !== 'admin' && !user.canAdd && !user.canEdit && !user.canDelete),
+    [user]
+  );
   const canManageUsers = isAdmin;
 
-  const canEditRecord = useCallback(
-    (record: any): boolean => {
-      if (!user) return false;
-      if (user.role === 'viewer') return false;
-      if (user.role === 'admin' || user.sector === 'ALL') return true;
-      return isRecordInSector(user.sector, record);
+  const checkMutationPermission = useCallback(
+    (action: 'add' | 'edit' | 'delete', targetRecordOrSector?: any): MutationPermissionResult => {
+      if (!user) {
+        return { allowed: false, reason: 'يرجى تسجيل الدخول أولاً لتنفيذ هذا الإجراء.' };
+      }
+      if (user.role === 'admin') {
+        return { allowed: true };
+      }
+
+      const actionLabels: Record<'add' | 'edit' | 'delete', string> = {
+        add: 'إضافة مواقع',
+        edit: 'تعديل بيانات المواقع',
+        delete: 'حذف المواقع',
+      };
+
+      const hasActionFlag =
+        action === 'add' ? Boolean(user.canAdd) : action === 'edit' ? Boolean(user.canEdit) : Boolean(user.canDelete);
+
+      if (!hasActionFlag) {
+        return {
+          allowed: false,
+          reason: `حسابك غير مصرح له بصلاحية (${actionLabels[action]}). يرجى مراجعة مدير النظام.`,
+        };
+      }
+
+      const userAllowed = Array.isArray(user.allowedSectors) && user.allowedSectors.length > 0
+        ? user.allowedSectors
+        : [user.sector || 'ALL'];
+
+      if (userAllowed.some((s) => String(s || '').trim().toUpperCase() === 'ALL')) {
+        return { allowed: true };
+      }
+
+      const targetSector =
+        typeof targetRecordOrSector === 'string'
+          ? targetRecordOrSector.trim()
+          : extractRecordSector(targetRecordOrSector);
+
+      if (!targetRecordOrSector || !targetSector) {
+        return { allowed: true };
+      }
+
+      const sectorOk =
+        typeof targetRecordOrSector === 'string'
+          ? isSectorAllowed(userAllowed, targetSector)
+          : isRecordInAllowedSectors(userAllowed, targetRecordOrSector);
+
+      if (!sectorOk) {
+        return {
+          allowed: false,
+          reason: `غير مصرح لحسابك بتنفيذ (${actionLabels[action]}) على قطاع "${targetSector}". القطاعات المسموح بها لحسابك: (${userAllowed.join('، ')}).`,
+        };
+      }
+
+      return { allowed: true };
     },
     [user]
+  );
+
+  const canEditRecord = useCallback(
+    (record: any): boolean => checkMutationPermission('edit', record).allowed,
+    [checkMutationPermission]
   );
 
   const canDeleteRecord = useCallback(
-    (_record?: any): boolean => {
-      if (!user) return false;
-      return user.role === 'admin';
-    },
-    [user]
+    (record?: any): boolean => checkMutationPermission('delete', record).allowed,
+    [checkMutationPermission]
   );
 
   const canCreateForSector = useCallback(
-    (targetSector?: string): boolean => {
-      if (!user) return false;
-      if (user.role === 'viewer') return false;
-      if (user.role === 'admin' || user.sector === 'ALL') return true;
-      if (!targetSector) return true;
-      return isSectorMatch(user.sector, targetSector);
-    },
-    [user]
+    (targetSector?: string): boolean => checkMutationPermission('add', targetSector).allowed,
+    [checkMutationPermission]
   );
 
-  const canAddSite = useMemo(() => Boolean(user && (user.role === 'admin' || user.role === 'editor')), [user]);
+  const canAddSite = useMemo(() => Boolean(user && (user.role === 'admin' || user.canAdd)), [user]);
+  const canEditAny = useMemo(() => Boolean(user && (user.role === 'admin' || user.canEdit)), [user]);
+  const canDeleteAny = useMemo(() => Boolean(user && (user.role === 'admin' || user.canDelete)), [user]);
 
   const getSectorPermission = useCallback(
     (record: any): SectorPermissionInfo => {
@@ -694,35 +888,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         };
       }
 
-      if (user.role === 'viewer') {
-        return {
-          canEdit: false,
-          isOwnSector: false,
-          recordSector,
-          userSector: 'مشاهدة فقط',
-          reason: 'حسابك يحمل صلاحية المشاهدة فقط (Viewer - Read-Only)',
-        };
-      }
-
-      if (user.sector === 'ALL' || isRecordInSector(user.sector, record)) {
-        return {
-          canEdit: true,
-          isOwnSector: true,
-          recordSector,
-          userSector: user.sector === 'ALL' ? 'كافة القطاعات (Editor)' : user.sector,
-          reason: 'لديك صلاحية الإضافة والتعديل لهذا الموقع (Editor)',
-        };
-      }
+      const userAllowed = Array.isArray(user.allowedSectors) && user.allowedSectors.length > 0
+        ? user.allowedSectors
+        : [user.sector || 'ALL'];
+      const userSectorLabel = userAllowed.includes('ALL') ? 'كافة القطاعات' : userAllowed.join('، ');
+      const editCheck = checkMutationPermission('edit', record);
+      const inOwnSector = userAllowed.includes('ALL') || isRecordInAllowedSectors(userAllowed, record);
 
       return {
-        canEdit: false,
-        isOwnSector: false,
+        canEdit: editCheck.allowed,
+        isOwnSector: inOwnSector,
         recordSector,
-        userSector: user.sector,
-        reason: `هذا الموقع يتبع قطاع (${recordSector || 'آخر'}). حسابك مصرح له بإدارة مواقع قطاع (${user.sector}) فقط.`,
+        userSector: userSectorLabel,
+        reason: editCheck.allowed
+          ? `لديك صلاحية التعديل على قطاع (${userSectorLabel})`
+          : (editCheck.reason || 'غير مصرح بالتعديل'),
       };
     },
-    [user]
+    [user, checkMutationPermission]
   );
 
   const value = useMemo<AuthContextType>(
@@ -738,7 +921,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       canEditRecord,
       canDeleteRecord,
       canCreateForSector,
+      checkMutationPermission,
       canAddSite,
+      canEditAny,
+      canDeleteAny,
       getSectorPermission,
       demoAccounts: PRESET_ACCOUNTS,
       isLoginModalOpen,
@@ -770,7 +956,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       canEditRecord,
       canDeleteRecord,
       canCreateForSector,
+      checkMutationPermission,
       canAddSite,
+      canEditAny,
+      canDeleteAny,
       getSectorPermission,
       isLoginModalOpen,
       managedUsers,

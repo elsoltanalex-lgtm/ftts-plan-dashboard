@@ -13,6 +13,18 @@ export const CANONICAL_SECTORS = [
   'قطاع مناطق الصعيد',
 ] as const;
 
+export const EXECUTION_SECTOR_OPTIONS = [
+  'إسكندرية و الساحل',
+  'قطاع الشرقية',
+  'قطاع الغربية',
+  'القاهرة الكبرى',
+  'قطاع مناطق الجيزة وأكتوبر',
+  'المنطقة الجنوبية',
+  'قطاع مناطق وسط الدلتا',
+  'قطاع مناطق السويس',
+  'قطاع مناطق الإسماعيلية',
+] as const;
+
 export type CanonicalSector = typeof CANONICAL_SECTORS[number];
 
 /**
@@ -359,4 +371,24 @@ export function isRecordInSector(userSector?: string | null, record?: any): bool
   }
 
   return isSectorMatch(userSector, extractRecordSector(record));
+}
+
+/**
+ * Checks whether a target sector string is included in a user's allowedSectors array.
+ */
+export function isSectorAllowed(allowedSectors?: string[] | null, targetSector?: string | null): boolean {
+  if (!Array.isArray(allowedSectors) || allowedSectors.length === 0) return false;
+  if (allowedSectors.some((s) => String(s || '').trim().toUpperCase() === 'ALL')) return true;
+  if (!targetSector || !String(targetSector).trim()) return false;
+  return allowedSectors.some((allowed) => isSectorMatch(allowed, targetSector));
+}
+
+/**
+ * Checks whether a site/record belongs to any of the user's allowed execution sectors.
+ */
+export function isRecordInAllowedSectors(allowedSectors?: string[] | null, record?: any): boolean {
+  if (!Array.isArray(allowedSectors) || allowedSectors.length === 0) return false;
+  if (allowedSectors.some((s) => String(s || '').trim().toUpperCase() === 'ALL')) return true;
+  if (!record) return false;
+  return allowedSectors.some((allowed) => isRecordInSector(allowed, record));
 }

@@ -10,7 +10,11 @@ export interface ManagedUser {
   displayName: string;
   password: string;
   role: UserRole;
-  sector: string; // 'ALL' or specific geographic sector
+  sector: string; // 'ALL' or primary geographic sector (backward compatibility)
+  allowedSectors: string[]; // ['ALL'] or specific execution sectors assigned to this user
+  canAdd: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -21,7 +25,11 @@ export interface AuthUser {
   username: string;
   email?: string;
   displayName: string;
-  sector: string; // e.g., 'ALL' or specific sector
+  sector: string; // e.g., 'ALL' or primary sector
+  allowedSectors: string[]; // ['ALL'] or assigned execution sectors
+  canAdd: boolean;
+  canEdit: boolean;
+  canDelete: boolean;
   role: UserRole;
   permissions: string[];
   plainPassword?: string;
