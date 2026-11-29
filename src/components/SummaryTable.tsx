@@ -24,7 +24,7 @@ interface SummaryTableProps {
   onSelectStatus: (status: string) => void;
   onOpenDetailsModal?: (status?: string) => void;
   onOpenReasonBreakdown?: (status: string) => void;
-  onOpenSupportEntities?: () => void;
+  onOpenSupportEntities?: (status: string) => void;
   companyVariant?: 'orange' | 'vodafone' | 'we' | 'etaha' | 'default';
   embedded?: boolean;
 }
@@ -218,15 +218,19 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
 
                         {companyVariant === 'we' &&
                           onOpenSupportEntities &&
-                          getBreakdownKind(row.status) === 'unfeasible' && (
+                          (getBreakdownKind(row.status) === 'unfeasible' || getBreakdownKind(row.status) === 'obstacles') && (
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                onOpenSupportEntities();
+                                onOpenSupportEntities(row.status);
                               }}
-                              title="عرض الجهات المطلوب الدعم منها لمواقع متعذرات WE"
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 hover:border-indigo-400 text-[10px] font-extrabold transition-all cursor-pointer shadow-2xs whitespace-nowrap"
+                              title={`عرض الجهات المطلوب الدعم منها لمواقع (${row.status}) في WE`}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[10px] font-extrabold transition-all cursor-pointer shadow-2xs whitespace-nowrap ${
+                                getBreakdownKind(row.status) === 'obstacles'
+                                  ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 hover:border-amber-400'
+                                  : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200 hover:border-indigo-400'
+                              }`}
                             >
                               <Building2 className="w-3 h-3 shrink-0" />
                               <span>الجهات المطلوب الدعم منها</span>

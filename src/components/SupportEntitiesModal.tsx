@@ -10,6 +10,7 @@ export interface SupportEntitiesModalProps {
   onClose: () => void;
   sites: SiteRecord[];
   activeSectorLabel?: string;
+  categoryKind?: 'unfeasible' | 'obstacles';
   onSelectEntitySites: (entityLabel: string, entitySites: SiteRecord[]) => void;
 }
 
@@ -54,8 +55,10 @@ export const SupportEntitiesModal: React.FC<SupportEntitiesModalProps> = ({
   onClose,
   sites,
   activeSectorLabel,
+  categoryKind = 'unfeasible',
   onSelectEntitySites,
 }) => {
+  const isObstacles = categoryKind === 'obstacles';
   const grouped = useMemo(() => {
     const map = new Map<string, { label: string; sites: SiteRecord[] }>();
     sites.forEach((site) => {
@@ -102,17 +105,24 @@ export const SupportEntitiesModal: React.FC<SupportEntitiesModalProps> = ({
         dir="rtl"
       >
         {/* Header */}
-        <div className="px-5 py-4 bg-gradient-to-r from-indigo-700 via-violet-700 to-purple-700 text-white flex items-center justify-between gap-3 shrink-0">
+        <div
+          className={`px-5 py-4 text-white flex items-center justify-between gap-3 shrink-0 ${
+            isObstacles
+              ? 'bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700'
+              : 'bg-gradient-to-r from-indigo-700 via-violet-700 to-purple-700'
+          }`}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
               <Building2 className="w-5 h-5 text-white" />
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-extrabold leading-tight truncate">
-                الجهات المطلوب الدعم منها — متعذرات WE
+                الجهات المطلوب الدعم منها — {isObstacles ? 'معوقات WE' : 'متعذرات WE'}
               </h3>
-              <p className="text-[11px] text-indigo-100 mt-0.5 truncate">
-                {activeSectorLabel ? `النطاق: ${activeSectorLabel}` : 'إجمالي كافة القطاعات'} • إجمالي المتعذرات:{' '}
+              <p className={`text-[11px] mt-0.5 truncate ${isObstacles ? 'text-amber-100' : 'text-indigo-100'}`}>
+                {activeSectorLabel ? `النطاق: ${activeSectorLabel}` : 'إجمالي كافة القطاعات'} •{' '}
+                {isObstacles ? 'إجمالي المعوقات' : 'إجمالي المتعذرات'}:{' '}
                 <strong className="font-mono text-white">{totalCount}</strong> موقع
               </p>
             </div>
@@ -132,7 +142,7 @@ export const SupportEntitiesModal: React.FC<SupportEntitiesModalProps> = ({
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 bg-slate-50/70 space-y-2.5">
           {grouped.length === 0 ? (
             <div className="text-center py-10 text-slate-500 text-sm font-semibold">
-              لا توجد مواقع متعذرة ضمن الفلتر الحالي.
+              {isObstacles ? 'لا توجد مواقع بها معوقات ضمن الفلتر الحالي.' : 'لا توجد مواقع متعذرة ضمن الفلتر الحالي.'}
             </div>
           ) : (
             grouped.map((item) => {
@@ -200,7 +210,11 @@ export const SupportEntitiesModal: React.FC<SupportEntitiesModalProps> = ({
 
         {/* Footer */}
         <div className="px-5 py-3 bg-white border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
-          <span>انقر على أي جهة لعرض قائمة المواقع المتعذرة التابعة لها</span>
+          <span>
+            {isObstacles
+              ? 'انقر على أي جهة لعرض قائمة مواقع المعوقات التابعة لها'
+              : 'انقر على أي جهة لعرض قائمة المواقع المتعذرة التابعة لها'}
+          </span>
           <button
             type="button"
             onClick={onClose}
