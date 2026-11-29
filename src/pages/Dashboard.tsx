@@ -2112,7 +2112,12 @@ export const Dashboard: React.FC = () => {
                         resetTrigger={donutResetKey}
                         onResetAll={handleResetFilters}
                         embedded={true}
-                        hideStatusLegend={activeScope === 'FTTS'}
+                        hideStatusLegend={
+                          activeScope === 'FTTS' ||
+                          activeScope === 'ETAHA' ||
+                          activeScope === 'AVAILABILITY' ||
+                          activeScope === 'TAHAWOL'
+                        }
                       />
                     </div>
 
