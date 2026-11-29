@@ -683,8 +683,16 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
             ? formData._id
             : undefined;
 
+      const { data: _stripStaleNestedData, ...cleanFormData } = formData as any;
+      const chosenClassification = String(formData['التصنيف'] || '').replace(/\s+/g, ' ').trim();
+
       const payload: VodafoneRecord = {
-        ...formData,
+        ...cleanFormData,
+        'التصنيف': chosenClassification,
+        classification: chosenClassification,
+        general_status: chosenClassification,
+        status: chosenClassification,
+        'Site Status': chosenClassification,
         documentUrl: docUrl,
         specialTarget: isSpecial,
         special_target: isSpecial,

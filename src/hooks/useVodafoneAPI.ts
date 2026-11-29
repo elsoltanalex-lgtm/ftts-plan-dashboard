@@ -237,6 +237,7 @@ export function useVodafoneAPI() {
             baseMap.set(key, normRec);
           }
         });
+        const cloudTimestampMap = new Map<string, number>();
         fetchedRows.forEach(({ row }) => {
           const normCloud = normalizeVodafoneRecord(row);
           const code = extractVodafoneSiteCode(normCloud);
@@ -248,6 +249,13 @@ export function useVodafoneAPI() {
             !deletedCodes.has(key) &&
             !deletedCodes.has(`VDF-${key}`)
           ) {
+            const rowTs = Date.parse(String(row.updated_at || normCloud._lastModifiedAt || normCloud._updatedAt || '')) || 0;
+            const prevCloudTs = cloudTimestampMap.get(key) ?? -1;
+            if (prevCloudTs > rowTs) {
+              // Skip older duplicate cloud row so it never overwrites a newer saved row
+              return;
+            }
+            cloudTimestampMap.set(key, rowTs);
             const prev = baseMap.get(key) || {};
             const mergedRow: VodafoneRecord = normalizeVodafoneRecord({
               ...prev,
@@ -384,8 +392,15 @@ export function useVodafoneAPI() {
         ).trim()
         : '';
 
+      const { data: _stripIncomingNestedData, ...cleanIncomingRecord } = record as any;
+      const isCompletedTasneef =
+        canonVdfTasneef.includes('انتهاء') ||
+        canonVdfTasneef.includes('تسليم') ||
+        canonVdfTasneef.includes('تشغيل فايبر') ||
+        canonVdfTasneef.includes('مكتمل');
+
       const enriched: VodafoneRecord = normalizeVodafoneSector({
-        ...record,
+        ...cleanIncomingRecord,
         ...(recordUuid ? { _id: recordUuid } : {}),
         company: 'Vodafone',
         ' Site code': code,
@@ -398,6 +413,14 @@ export function useVodafoneAPI() {
         } : {}),
         'التصنيف': canonVdfTasneef,
         classification: canonVdfTasneef,
+        general_status: canonVdfTasneef,
+        status: canonVdfTasneef,
+        'Site Status': canonVdfTasneef,
+        ...(isCompletedTasneef ? {
+          'التصنيف (مدني)': canonVdfTasneef,
+          'التصنيف (كهربي)': canonVdfTasneef,
+          'المرحله الكهربيه': canonVdfTasneef,
+        } : {}),
         'اسباب التعذر': unifiedVdfReason,
         'اسباب التعّذر': unifiedVdfReason,
         'أسباب التعذر': unifiedVdfReason,
@@ -511,8 +534,47 @@ export function useVodafoneAPI() {
 
       clientLoop: for (const client of supabaseClients) {
         for (const table of VODAFONE_TABLE_CANDIDATES) {
-          // A. First, if we already have a verified Supabase UUID for this row, UPDATE directly by primary key `id`
-          //    (never include `id` inside the UPDATE payload so Postgres primary key is never mutated).
+          let tableNotFound = false;
+
+          // A. First, UPDATE by normalized site_code scoped to Vodafone so ALL matching rows
+          //    (even if duplicate rows exist for the same site_code in `we_records`) are updated together!
+          for (const physicalCode of physicalCodesToTry) {
+            const safePayload = buildCloudPayload(cloudDataPrimary, physicalCode, table);
+            const { id: _omitId, ...updateOnlyPayload } = safePayload;
+            try {
+              let updateQuery = client
+                .from(table)
+                .update(updateOnlyPayload)
+                .eq('site_code', physicalCode);
+              if (table === 'we_records') {
+                updateQuery = updateQuery.eq('data->>company', 'Vodafone');
+              }
+              const { data: updateData, error: updateErr } = await updateQuery.select('id, site_code, data');
+
+              if (!updateErr && Array.isArray(updateData) && updateData.length > 0) {
+                const returnedStatus = String(updateData[0]?.data?.['التصنيف'] || updateData[0]?.data?.classification || '').trim();
+                if (!returnedStatus || returnedStatus === canonVdfTasneef) {
+                  cloudSaved = true;
+                  confirmedRowId = updateData[0]?.id || confirmedRowId;
+                  break clientLoop;
+                }
+              }
+              if (updateErr?.code === 'PGRST205') {
+                lastCloudError = updateErr;
+                tableNotFound = true;
+                break; // Table does not exist — skip directly to next table
+              }
+              if (updateErr) {
+                lastCloudError = updateErr;
+              }
+            } catch (err: any) {
+              lastCloudError = err;
+            }
+          }
+
+          if (tableNotFound) continue;
+
+          // B. Fallback: if site_code didn't match, UPDATE directly by verified Supabase UUID (without mutating `id`)
           if (existingRowUuid) {
             const primaryCodeForUuid = physicalCodesToTry[0] || code;
             const fullPayload = buildCloudPayload(cloudDataPrimary, primaryCodeForUuid, table);
@@ -536,7 +598,7 @@ export function useVodafoneAPI() {
               }
               if (uuidErr?.code === 'PGRST205') {
                 lastCloudError = uuidErr;
-                continue; // Table does not exist — move directly to next table
+                continue;
               }
               if (uuidErr) {
                 lastCloudError = uuidErr;
@@ -546,37 +608,10 @@ export function useVodafoneAPI() {
             }
           }
 
+          // C. INSERT / UPSERT new row and require returned row confirmation
           for (const physicalCode of physicalCodesToTry) {
             const safePayload = buildCloudPayload(cloudDataPrimary, physicalCode, table);
-            const { id: _omitId, ...updateOnlyPayload } = safePayload;
             try {
-              // B. Direct UPDATE scoped to Vodafone by normalized site_code (without mutating `id`)
-              let updateQuery = client
-                .from(table)
-                .update(updateOnlyPayload)
-                .eq('site_code', physicalCode);
-              if (table === 'we_records') {
-                updateQuery = updateQuery.eq('data->>company', 'Vodafone');
-              }
-              const { data: updateData, error: updateErr } = await updateQuery.select('id, site_code, data');
-
-              if (!updateErr && Array.isArray(updateData) && updateData.length > 0) {
-                const returnedStatus = String(updateData[0]?.data?.['التصنيف'] || updateData[0]?.data?.classification || '').trim();
-                if (!returnedStatus || returnedStatus === canonVdfTasneef) {
-                  cloudSaved = true;
-                  confirmedRowId = updateData[0]?.id || confirmedRowId;
-                  break clientLoop;
-                }
-              }
-              if (updateErr?.code === 'PGRST205') {
-                lastCloudError = updateErr;
-                break; // Table does not exist — skip directly to next table
-              }
-              if (updateErr) {
-                lastCloudError = updateErr;
-              }
-
-              // C. INSERT / UPSERT new row and require returned row confirmation
               const insertPayload: Record<string, any> = {
                 ...safePayload,
                 created_at: enriched._createdAt || now,
@@ -609,9 +644,7 @@ export function useVodafoneAPI() {
 
               if (insertErr) {
                 lastCloudError = insertErr;
-                // If table doesn't exist (PGRST205), move immediately to next table
                 if (insertErr.code === 'PGRST205') break;
-                // If unique site_code collision (23505) with another operator, loop tries `VDF-${code}` next!
                 if (insertErr.code === '23505') continue;
               }
             } catch (err: any) {

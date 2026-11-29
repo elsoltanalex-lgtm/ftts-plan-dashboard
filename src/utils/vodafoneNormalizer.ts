@@ -85,12 +85,32 @@ export function extractVodafoneSiteName(raw: any): string {
  * Single canonical normalizer for EVERY Vodafone record on load, search, display, and save.
  */
 export function normalizeVodafoneRecord(raw: any): VodafoneRecord {
-  const base: Record<string, any> =
-    raw && typeof raw === 'object'
-      ? raw.data && typeof raw.data === 'object'
-        ? { ...raw, ...raw.data }
-        : { ...raw }
-      : {};
+  const rawObj: Record<string, any> = raw && typeof raw === 'object' ? raw : {};
+  const { data: rawNestedData, ...topWithoutData } = rawObj;
+
+  // Unwrap nested `data` safely WITHOUT letting a stale nested `data` object overwrite
+  // freshly edited top-level fields (such as 'التصنيف', 'classification', '_updatedAt').
+  let unwrappedNested: Record<string, any> | null = null;
+  if (rawNestedData && typeof rawNestedData === 'object') {
+    const { data: _deepNested, ...cleanNested } = rawNestedData as Record<string, any>;
+    unwrappedNested = cleanNested;
+  }
+
+  const isSupabaseRowWrapper =
+    Boolean(unwrappedNested) &&
+    !('التصنيف' in topWithoutData) &&
+    !('classification' in topWithoutData) &&
+    !('general_status' in topWithoutData) &&
+    !('_lastModifiedAt' in topWithoutData);
+
+  const base: Record<string, any> = isSupabaseRowWrapper
+    ? { ...topWithoutData, ...unwrappedNested }
+    : unwrappedNested
+      ? { ...unwrappedNested, ...topWithoutData }
+      : { ...topWithoutData };
+
+  // Never retain a nested `data` property on a normalized VodafoneRecord (prevents stale overwrite loops)
+  delete base.data;
 
   const siteCode = extractVodafoneSiteCode(base);
   const siteName = extractVodafoneSiteName(base);
@@ -116,6 +136,12 @@ export function normalizeVodafoneRecord(raw: any): VodafoneRecord {
       ? raw.id.trim()
       : base._id;
 
+  const isExplicitCompleted =
+    status.includes('انتهاء') ||
+    status.includes('تسليم') ||
+    status.includes('تشغيل فايبر') ||
+    status.includes('مكتمل');
+
   return {
     ...base,
     ...(rawId ? { _id: rawId } : {}),
@@ -131,7 +157,22 @@ export function normalizeVodafoneRecord(raw: any): VodafoneRecord {
     ...(canonExecSector ? { 'قطاع التنفيذ': canonExecSector, execution_sector: canonExecSector } : {}),
     ...(central ? { 'سنترال الربط': central, central } : {}),
     ...(governorate ? { 'المحافظه': governorate, governorate } : {}),
-    ...(status ? { 'التصنيف': status, general_status: status, classification: status } : {}),
+    ...(status
+      ? {
+          'التصنيف': status,
+          general_status: status,
+          status,
+          classification: status,
+          'Site Status': status,
+          ...(isExplicitCompleted
+            ? {
+                'التصنيف (مدني)': status,
+                'التصنيف (كهربي)': status,
+                'المرحله الكهربيه': status,
+              }
+            : {}),
+        }
+      : {}),
   };
 }
 
