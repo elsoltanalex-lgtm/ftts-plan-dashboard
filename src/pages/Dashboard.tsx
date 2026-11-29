@@ -6,6 +6,8 @@ import { EtahaKpiCards } from '../components/EtahaKpiCards';
 import { DonutChart } from '../components/DonutChart';
 import { SummaryTable } from '../components/SummaryTable';
 import { ReasonBreakdownModal } from '../components/ReasonBreakdownModal';
+import { SupportEntitiesModal } from '../components/SupportEntitiesModal';
+import { buildReasonBreakdown } from '../utils/reasonBreakdown';
 import { Filters } from '../components/Filters';
 import { SiteDetailsModal } from '../components/SiteDetailsModal';
 import { BulkDeleteModal } from '../components/BulkDeleteModal';
@@ -298,6 +300,8 @@ export const Dashboard: React.FC = () => {
   const [vodafoneModalMode, setVodafoneModalMode] = useState<'add' | 'edit'>('edit');
   const [reasonBreakdownStatus, setReasonBreakdownStatus] = useState<string | null>(null);
   const [customDetailsModal, setCustomDetailsModal] = useState<{ title: string; sites: SiteRecord[] } | null>(null);
+  const [wePieBreakdownMode, setWePieBreakdownMode] = useState<'overall' | 'stalled-reasons'>('overall');
+  const [isWeSupportEntitiesOpen, setIsWeSupportEntitiesOpen] = useState(false);
 
   // Availability / Etaha specific UI states & live dataset
   const {
@@ -1245,6 +1249,26 @@ export const Dashboard: React.FC = () => {
   }, [kpiScopeSites]);
 
   // Compute live KPIs reflecting the exact 8 Excel classifications dynamically
+  // WE pilot: live unfeasible ("متعذر") reasons breakdown & sites scoped to active WE filters
+  useEffect(() => {
+    if (activeScope !== 'FTTS' || filters.company !== 'WE') {
+      setWePieBreakdownMode('overall');
+      setIsWeSupportEntitiesOpen(false);
+    }
+  }, [activeScope, filters.company]);
+
+  const weStalledReasonsBreakdown = useMemo(() => {
+    if (activeScope !== 'FTTS' || filters.company !== 'WE') {
+      return { statusLabel: 'متعذر', kind: 'unfeasible' as const, totalCount: 0, items: [] };
+    }
+    return buildReasonBreakdown(kpiScopeSites, 'متعذر');
+  }, [activeScope, filters.company, kpiScopeSites]);
+
+  const weStalledSitesList = useMemo(() => {
+    if (activeScope !== 'FTTS' || filters.company !== 'WE') return [];
+    return kpiScopeSites.filter((s) => getSiteClassification(s) === 'متعذر');
+  }, [activeScope, filters.company, kpiScopeSites]);
+
   const kpis: KpiData = useMemo(() => {
     const totalSites = kpiScopeSites.length;
     const totalLinks = kpiScopeSites.reduce((sum, s) => sum + (s.linksCount || 1), 0);
@@ -2121,6 +2145,36 @@ export const Dashboard: React.FC = () => {
                           activeScope === 'AVAILABILITY' ||
                           activeScope === 'TAHAWOL'
                         }
+                        customBreakdownMode={
+                          activeScope === 'FTTS' &&
+                          filters.company === 'WE' &&
+                          wePieBreakdownMode === 'stalled-reasons'
+                            ? {
+                                title: 'توزيع أسباب التعذر (متعذرات WE)',
+                                subtitle: 'توزيع المواقع المتعذرة حسب أسباب التعذر الفعلية في WE',
+                                totalCount: weStalledReasonsBreakdown.totalCount,
+                                slices: weStalledReasonsBreakdown.items.map((item, idx) => {
+                                  const palette = ['#e11d48', '#f59e0b', '#6366f1', '#0ea5e9', '#10b981', '#8b5cf6', '#f97316', '#64748b'];
+                                  return {
+                                    id: item.reason,
+                                    label: item.reason,
+                                    count: item.count,
+                                    percentage: item.percentage,
+                                    color: palette[idx % palette.length],
+                                    sites: item.sites,
+                                  };
+                                }),
+                                onReset: () => setWePieBreakdownMode('overall'),
+                                onSelectSlice: (slice) => {
+                                  setCustomDetailsModal({
+                                    title: `متعذر — ${slice.label}`,
+                                    sites: slice.sites,
+                                  });
+                                  setIsDetailsModalOpen(true);
+                                },
+                              }
+                            : null
+                        }
                       />
                     </div>
 
@@ -2131,11 +2185,30 @@ export const Dashboard: React.FC = () => {
                         totalSites={filteredSites.length}
                         totalLinks={filteredSites.reduce((sum, s) => sum + (s.linksCount || 1), 0)}
                         activeStatusFilter={filters.status}
-                        onSelectStatus={handleStatusSelect}
+                        onSelectStatus={(status) => {
+                          handleStatusSelect(status);
+                          if (activeScope === 'FTTS' && filters.company === 'WE') {
+                            if (status === 'متعذر' || status === 'متعذرات') {
+                              setWePieBreakdownMode('stalled-reasons');
+                            } else {
+                              setWePieBreakdownMode('overall');
+                            }
+                          }
+                        }}
                         onOpenDetailsModal={handleOpenDetails}
                         onOpenReasonBreakdown={
                           activeScope === 'FTTS'
-                            ? (status) => setReasonBreakdownStatus(status)
+                            ? (status) => {
+                                if (filters.company === 'WE' && (status === 'متعذر' || status === 'متعذرات')) {
+                                  setWePieBreakdownMode('stalled-reasons');
+                                }
+                                setReasonBreakdownStatus(status);
+                              }
+                            : undefined
+                        }
+                        onOpenSupportEntities={
+                          activeScope === 'FTTS' && filters.company === 'WE'
+                            ? () => setIsWeSupportEntitiesOpen(true)
                             : undefined
                         }
                         companyVariant={
@@ -2229,6 +2302,27 @@ export const Dashboard: React.FC = () => {
           setCustomDetailsModal({
             title: parentStatus,
             sites: allCategorySites,
+          });
+          setIsDetailsModalOpen(true);
+        }}
+      />
+
+      {/* WE Pilot: Support Entities Breakdown Modal ("الجهات المطلوب الدعم منها") */}
+      <SupportEntitiesModal
+        isOpen={isWeSupportEntitiesOpen}
+        onClose={() => setIsWeSupportEntitiesOpen(false)}
+        sites={weStalledSitesList}
+        activeSectorLabel={(() => {
+          const secs = toFilterArray(filters.sector);
+          if (secs.length > 0) return secs.join(' • ');
+          if (user && user.role !== 'admin' && user.sector && user.sector !== 'ALL') return user.sector;
+          return undefined;
+        })()}
+        onSelectEntitySites={(entityLabel, entitySites) => {
+          setIsWeSupportEntitiesOpen(false);
+          setCustomDetailsModal({
+            title: `متعذرات WE — الجهة المطلوب الدعم منها: ${entityLabel}`,
+            sites: entitySites,
           });
           setIsDetailsModalOpen(true);
         }}

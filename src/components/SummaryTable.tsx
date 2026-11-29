@@ -7,7 +7,8 @@ import {
   Table as TableIcon,
   Eye,
   CheckCircle2,
-  BarChart3
+  BarChart3,
+  Building2
 } from 'lucide-react';
 
 import type { StatusSummary } from '../types/dashboard';
@@ -23,6 +24,7 @@ interface SummaryTableProps {
   onSelectStatus: (status: string) => void;
   onOpenDetailsModal?: (status?: string) => void;
   onOpenReasonBreakdown?: (status: string) => void;
+  onOpenSupportEntities?: () => void;
   companyVariant?: 'orange' | 'vodafone' | 'we' | 'etaha' | 'default';
   embedded?: boolean;
 }
@@ -38,6 +40,7 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
   onSelectStatus,
   onOpenDetailsModal,
   onOpenReasonBreakdown,
+  onOpenSupportEntities,
   companyVariant,
   embedded = false,
 }) => {
@@ -197,19 +200,38 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                   >
                     {/* Status Column */}
                     <td className="py-2 px-3">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                          style={{ backgroundColor: row.color }}
-                        />
-                        <div>
-                          <span className="font-semibold block text-slate-800">
-                            {row.status}
-                          </span>
-                          <span className="text-[10px] text-slate-400 block font-sans">
-                            {row.statusEn}
-                          </span>
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full flex-shrink-0"
+                            style={{ backgroundColor: row.color }}
+                          />
+                          <div>
+                            <span className="font-semibold block text-slate-800">
+                              {row.status}
+                            </span>
+                            <span className="text-[10px] text-slate-400 block font-sans">
+                              {row.statusEn}
+                            </span>
+                          </div>
                         </div>
+
+                        {companyVariant === 'we' &&
+                          onOpenSupportEntities &&
+                          getBreakdownKind(row.status) === 'unfeasible' && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenSupportEntities();
+                              }}
+                              title="عرض الجهات المطلوب الدعم منها لمواقع متعذرات WE"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 hover:border-indigo-400 text-[10px] font-extrabold transition-all cursor-pointer shadow-2xs whitespace-nowrap"
+                            >
+                              <Building2 className="w-3 h-3 shrink-0" />
+                              <span>الجهات المطلوب الدعم منها</span>
+                            </button>
+                          )}
                       </div>
                     </td>
 

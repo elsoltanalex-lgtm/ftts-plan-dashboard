@@ -14,6 +14,24 @@ import { getSiteClassification } from '../data/dashboardData';
 import { isRecordInSector } from '../utils/sectorPermissions';
 import { toFilterArray } from '../utils/filterUtils';
 
+export interface CustomPieBreakdownSlice {
+  id: string;
+  label: string;
+  count: number;
+  percentage: number;
+  color: string;
+  sites: SiteRecord[];
+}
+
+export interface CustomPieBreakdownMode {
+  title: string;
+  subtitle: string;
+  totalCount: number;
+  slices: CustomPieBreakdownSlice[];
+  onReset: () => void;
+  onSelectSlice?: (slice: CustomPieBreakdownSlice) => void;
+}
+
 interface DonutChartProps {
   data: StatusSummary[];
   totalSites: number;
@@ -28,6 +46,7 @@ interface DonutChartProps {
   onResetAll?: () => void;
   embedded?: boolean;
   hideStatusLegend?: boolean;
+  customBreakdownMode?: CustomPieBreakdownMode | null;
 }
 
 const DRILL_COLORS = [
@@ -80,6 +99,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
   onResetAll,
   embedded = false,
   hideStatusLegend = false,
+  customBreakdownMode = null,
 }) => {
   // Hierarchical Drill-down navigation levels:
   // Level 0: Main Status Overview (الموقف العام)
@@ -432,7 +452,30 @@ export const DonutChart: React.FC<DonutChartProps> = ({
   };
 
   const activeDisplay = hoveredSlice || null;
-  const showLegend = !(hideStatusLegend && drillLevel === 0);
+  const isCustomMode = Boolean(customBreakdownMode);
+  const showLegend = isCustomMode ? true : !(hideStatusLegend && drillLevel === 0);
+
+  // Build SVG slices for custom breakdown mode (e.g. WE unfeasible reasons)
+  const customModeSlices = useMemo(() => {
+    if (!customBreakdownMode) return [];
+    const total = customBreakdownMode.totalCount || 1;
+    let cumulativeAngle = -90;
+    return customBreakdownMode.slices.map((item) => {
+      const ratio = item.count / total;
+      const angle = ratio * 360;
+      const startAngle = cumulativeAngle;
+      const endAngle = cumulativeAngle + angle;
+      cumulativeAngle = endAngle;
+      return {
+        ...item,
+        startAngle,
+        endAngle,
+      };
+    });
+  }, [customBreakdownMode]);
+
+  const effectiveSlices = isCustomMode ? customModeSlices : slices;
+  const effectiveTotal = isCustomMode ? (customBreakdownMode?.totalCount ?? 0) : currentTotal;
 
   return (
     <div className={embedded ? 'flex flex-col justify-between h-full' : 'pbi-card p-5 flex flex-col justify-between h-full bg-white/95'}>
@@ -440,15 +483,15 @@ export const DonutChart: React.FC<DonutChartProps> = ({
       <div className="pb-3 mb-3 border-b border-slate-100">
         <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-purple-50 flex items-center justify-center text-purple-700 border border-purple-100">
+            <div className={`w-8 h-8 rounded-lg flex items-center justify-center border ${isCustomMode ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-purple-50 text-purple-700 border-purple-100'}`}>
               <PieChart className="w-4 h-4" />
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base font-bold text-slate-800 leading-tight">
-                  الموقف العام لتنفيذ المواقع (Drill-down Interactive)
+                  {isCustomMode ? customBreakdownMode!.title : 'الموقف العام لتنفيذ المواقع (Drill-down Interactive)'}
                 </h3>
-                {drillLevel > 0 && (
+                {!isCustomMode && drillLevel > 0 && (
                   <span className="text-[10px] bg-purple-100 text-purple-800 border border-purple-300 px-2 py-0.5 rounded-full font-bold flex items-center gap-1">
                     <Layers className="w-3 h-3 text-purple-600" />
                     <span>
@@ -463,14 +506,27 @@ export const DonutChart: React.FC<DonutChartProps> = ({
                 )}
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                توزيع المواقع حسب المراحل مع إمكانية التدرج الهرمي بالنقر
+                {isCustomMode ? customBreakdownMode!.subtitle : 'توزيع المواقع حسب المراحل مع إمكانية التدرج الهرمي بالنقر'}
               </p>
             </div>
           </div>
 
           {/* Drill Reset or Overall Reset Button */}
           <div className="flex items-center gap-2">
-            {drillLevel > 0 ? (
+            {isCustomMode ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setHoveredSlice(null);
+                  customBreakdownMode!.onReset();
+                }}
+                className="flex items-center gap-1 text-xs font-bold px-2.5 py-1 bg-rose-50 text-rose-700 border border-rose-300 rounded-lg hover:bg-rose-100 transition cursor-pointer"
+                title="العودة لعرض الموقف العام لتنفيذ المواقع"
+              >
+                <RotateCcw className="w-3 h-3 text-rose-600" />
+                <span>العودة للموقف العام</span>
+              </button>
+            ) : drillLevel > 0 ? (
               <div className="flex items-center gap-1.5">
                 <button
                   onClick={handleBackStep}
@@ -580,9 +636,9 @@ export const DonutChart: React.FC<DonutChartProps> = ({
             />
 
             {/* Slices */}
-            {slices.map((slice) => {
+            {effectiveSlices.map((slice) => {
               const isHovered = hoveredSlice?.label === slice.label;
-              const isSelected = activeStatusList.includes(slice.label) && drillLevel === 0;
+              const isSelected = !isCustomMode && activeStatusList.includes(slice.label) && drillLevel === 0;
               const outerR = isHovered || isSelected ? 142 : 135;
               const innerR = isHovered || isSelected ? 84 : 88;
 
@@ -606,7 +662,13 @@ export const DonutChart: React.FC<DonutChartProps> = ({
                     })
                   }
                   onMouseLeave={() => setHoveredSlice(null)}
-                  onClick={() => handleSliceClick(slice)}
+                  onClick={() => {
+                    if (isCustomMode) {
+                      customBreakdownMode?.onSelectSlice?.(slice as CustomPieBreakdownSlice);
+                    } else {
+                      handleSliceClick(slice as any);
+                    }
+                  }}
                 />
               );
             })}
@@ -634,30 +696,32 @@ export const DonutChart: React.FC<DonutChartProps> = ({
               </div>
             ) : (
               <div>
-                <span className="text-3xl sm:text-4xl font-extrabold text-slate-800 font-sans tracking-tight block">
-                  {currentTotal}
+                <span className={`text-3xl sm:text-4xl font-extrabold font-sans tracking-tight block ${isCustomMode ? 'text-rose-700' : 'text-slate-800'}`}>
+                  {effectiveTotal}
                 </span>
                 <span className="text-xs font-bold text-slate-500 block mt-0.5">
-                  {drillLevel === 0
-                    ? !isSectorAll ? `إجمالي: ${activeSector}` : 'إجمالي كافة القطاعات'
-                    : drillLevel === 1
-                      ? isSectorAll ? `توزيع قطاعات: ${drilledStatus}` : `إدارات عامة: ${drilledStatus}`
-                      : drillLevel === 2
-                        ? isSectorAll ? `إدارات عامة: ${drilledSector}` : `إدارات التنفيذ المختصة`
-                        : `إدارات التنفيذ المختصة`}
+                  {isCustomMode
+                    ? !isSectorAll ? `إجمالي: ${Array.isArray(activeSector) ? activeSector.join(' • ') : activeSector}` : 'إجمالي كافة القطاعات'
+                    : drillLevel === 0
+                      ? !isSectorAll ? `إجمالي: ${activeSector}` : 'إجمالي كافة القطاعات'
+                      : drillLevel === 1
+                        ? isSectorAll ? `توزيع قطاعات: ${drilledStatus}` : `إدارات عامة: ${drilledStatus}`
+                        : drillLevel === 2
+                          ? isSectorAll ? `إدارات عامة: ${drilledSector}` : `إدارات التنفيذ المختصة`
+                          : `إدارات التنفيذ المختصة`}
                 </span>
-                <span className="text-[10px] text-purple-600 font-medium block">
-                  {drillLevel === 0 ? 'انقر للتدرج الهرمي 🔍' : 'مستوى تدرجي هرمي'}
+                <span className={`text-[10px] font-medium block ${isCustomMode ? 'text-rose-600' : 'text-purple-600'}`}>
+                  {isCustomMode ? 'توزيع أسباب المتعذرات' : drillLevel === 0 ? 'انقر للتدرج الهرمي 🔍' : 'مستوى تدرجي هرمي'}
                 </span>
               </div>
             )}
           </div>
         </div>
 
-        {/* Legend List (hidden at top level in unified FTTS layout to avoid duplicating Summary Table) */}
+        {/* Legend List (hidden at top level in unified FTTS layout to avoid duplicating Summary Table, shown in drill/custom mode) */}
         {showLegend && (
           <div className="flex-1 w-full space-y-1.5 max-w-md max-h-56 overflow-y-auto pr-1">
-            {slices.map((item) => {
+            {effectiveSlices.map((item) => {
               const isHovered = hoveredSlice?.label === item.label;
 
               return (
@@ -672,7 +736,13 @@ export const DonutChart: React.FC<DonutChartProps> = ({
                     })
                   }
                   onMouseLeave={() => setHoveredSlice(null)}
-                  onClick={() => handleSliceClick(item)}
+                  onClick={() => {
+                    if (isCustomMode) {
+                      customBreakdownMode?.onSelectSlice?.(item as CustomPieBreakdownSlice);
+                    } else {
+                      handleSliceClick(item as any);
+                    }
+                  }}
                   className={`flex items-center justify-between p-2 rounded-lg cursor-pointer transition-all text-xs border ${isHovered
                     ? 'bg-purple-50 text-purple-900 border-purple-300 shadow-2xs font-bold'
                     : 'bg-white hover:bg-slate-50 border-slate-200/80 text-slate-700'
