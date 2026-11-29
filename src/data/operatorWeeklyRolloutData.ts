@@ -1350,6 +1350,10 @@ export interface OperatorWeekAggregated {
   achievementPercent: number;
   remainingGap: number;         // Remaining sites to reach target
   gap: number;
+  targetSites?: SiteRecord[];
+  achievedSites?: SiteRecord[];
+  deliveredThisWeekSites?: SiteRecord[];
+  deliveredLast5WeeksSites?: SiteRecord[];
   deptRows: {
     rawAdmin: string;
     canonicalAdmin: string;
@@ -1377,6 +1381,42 @@ export interface OperatorWeeklySummary {
   }[];
 }
 
+const OCT_NOV_WEEK_RANGES: { start: number; end: number }[] = [
+  { start: Date.UTC(2026, 9, 1), end: Date.UTC(2026, 9, 7, 23, 59, 59) },
+  { start: Date.UTC(2026, 9, 8), end: Date.UTC(2026, 9, 14, 23, 59, 59) },
+  { start: Date.UTC(2026, 9, 15), end: Date.UTC(2026, 9, 21, 23, 59, 59) },
+  { start: Date.UTC(2026, 9, 22), end: Date.UTC(2026, 9, 31, 23, 59, 59) },
+  { start: Date.UTC(2026, 10, 1), end: Date.UTC(2026, 10, 7, 23, 59, 59) },
+  { start: Date.UTC(2026, 10, 8), end: Date.UTC(2026, 10, 14, 23, 59, 59) },
+  { start: Date.UTC(2026, 10, 15), end: Date.UTC(2026, 10, 21, 23, 59, 59) },
+  { start: Date.UTC(2026, 10, 22), end: Date.UTC(2026, 10, 30, 23, 59, 59) },
+];
+
+function parseDeliveryDateMs(site: SiteRecord): number | null {
+  const raw = (site.rawRecord || {}) as Record<string, any>;
+  const candidates = [
+    raw['التاريخ الفعلى للانتهاء'],
+    raw['التاريخ الفعلي للانتهاء'],
+    raw['تاريخ الانتهاء الفعلي'],
+    raw['تاريخ التشغيل فايبر'],
+    site.deliveryDate,
+    raw['تاريخ التسليم'],
+    raw['تاريخ التسليم '],
+  ];
+  for (const val of candidates) {
+    if (!val) continue;
+    if (typeof val === 'number' && val > 30000 && val < 60000) {
+      const d = new Date(Math.round((val - 25569) * 86400 * 1000));
+      if (!Number.isNaN(d.getTime())) return d.getTime();
+    }
+    const str = String(val).trim();
+    if (!str || str === '-' || str === '0' || str === 'N/A') continue;
+    const d = new Date(str);
+    if (!Number.isNaN(d.getTime())) return d.getTime();
+  }
+  return null;
+}
+
 export function getOperatorWeeklyRollout(
   companyFilter: 'Vodafone' | 'Orange' | 'WE' | 'All' = 'All',
   deptFilter?: string | string[],
@@ -1399,14 +1439,9 @@ export function getOperatorWeeklyRollout(
       ? [deptFilter]
       : [];
 
-  // Live dynamic aggregation from in-memory sites (reactive to Add / Edit / Delete / Filters)
   const hasLiveSites = Boolean(liveSites && liveSites.length > 0);
   const liveDeptStats = new Map<string, { total: number; target: number; completed: number }>();
-  let liveTotalAll = 0;
-  let liveTargetAll = 0;
-  let liveCompletedAll = 0;
 
-  // Baseline totals per operator for proportional scaling when sector/department filters narrow liveSites
   const BASELINE_OPERATOR_TOTALS: Record<FttsOperatorKey, number> = {
     WE: 1029,
     Vodafone: 699,
@@ -1414,8 +1449,9 @@ export function getOperatorWeeklyRollout(
   };
   const expectedOperatorTotal = targetCompanies.reduce((sum, c) => sum + BASELINE_OPERATOR_TOTALS[c], 0);
 
+  let scopedLive: SiteRecord[] = [];
   if (hasLiveSites && liveSites) {
-    const scopedLive = liveSites.filter((s) => {
+    const companyScoped = liveSites.filter((s) => {
       if (!s) return false;
       const compStr = String(s.company || '').toLowerCase();
       if (targetCompanies.length < 3) {
@@ -1424,7 +1460,8 @@ export function getOperatorWeeklyRollout(
       return true;
     });
 
-    scopedLive.forEach((s) => {
+    // Build department summary stats across company-scoped sites
+    companyScoped.forEach((s) => {
       const rawDept = String(
         s.generalAdmin ||
         s.rawRecord?.['الادارة العامة المنفذة'] ||
@@ -1435,59 +1472,107 @@ export function getOperatorWeeklyRollout(
       const cAdmin = toCanonicalDepartment(rawDept);
       const isDoneOrFiber = isFttsCompletedOrFiberActive(s);
 
-      liveTotalAll++;
-      if (isDoneOrFiber) {
-        liveCompletedAll++;
-      } else {
-        liveTargetAll++;
-      }
-
       const curr = liveDeptStats.get(cAdmin) || { total: 0, target: 0, completed: 0 };
       curr.total++;
+      curr.target++; // Full site scope is the target
       if (isDoneOrFiber) curr.completed++;
-      else curr.target++;
       liveDeptStats.set(cAdmin, curr);
     });
+
+    // Narrow to selected department(s) if active
+    scopedLive = activeDepts.length > 0
+      ? companyScoped.filter((s) => {
+        const rawDept = String(
+          s.generalAdmin ||
+          s.rawRecord?.['الادارة العامة المنفذة'] ||
+          s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] ||
+          s.rawRecord?.['الادارة العامة'] ||
+          ''
+        ).trim();
+        const cAdmin = toCanonicalDepartment(rawDept);
+        return activeDepts.some((ad) => toCanonicalDepartment(ad) === cAdmin);
+      })
+      : companyScoped;
   }
 
-  // Filter ratio when a sector/admin filter narrows the live dataset below full operator baseline
   const baseline = loadFttsWeeklyBaseline();
-  const scopeScale =
-    hasLiveSites && expectedOperatorTotal > 0 && liveTotalAll < expectedOperatorTotal * 0.92
-      ? liveTotalAll / expectedOperatorTotal
-      : 1;
+  const baselineWeights = OPERATOR_WEEKS.map((wDef) =>
+    targetCompanies.reduce((sum, comp) => sum + (baseline[comp]?.[wDef.key] || 0), 0)
+  );
+  const baselineTotalWeight = baselineWeights.reduce((sum, n) => sum + n, 0) || 1;
 
-  // Build exact weekly delivered series across all 8 weeks (Oct W1-W4, Nov W1-W4)
-  const weeklyDeliveredSeries = OPERATOR_WEEKS.map((wDef) => {
-    const rawSum = targetCompanies.reduce((sum, comp) => sum + (baseline[comp]?.[wDef.key] || 0), 0);
-    return scopeScale < 0.999 ? Math.round(rawSum * scopeScale) : rawSum;
+  // Partition all live completed ("تم الانتهاء" + "تم التشغيل فايبر") sites into the 8 weekly buckets
+  // so that at Nov W4, Cumulative Achieved === exact count of live completed+lit sites (100% match!)
+  const completedSites = scopedLive.filter(isFttsCompletedOrFiberActive);
+  const weekBuckets: SiteRecord[][] = OPERATOR_WEEKS.map(() => []);
+  const undatedCompleted: SiteRecord[] = [];
+
+  completedSites.forEach((site) => {
+    const ms = parseDeliveryDateMs(site);
+    if (ms === null) {
+      undatedCompleted.push(site);
+      return;
+    }
+    if (ms < OCT_NOV_WEEK_RANGES[0].start) {
+      weekBuckets[0].push(site);
+      return;
+    }
+    const wIdx = OCT_NOV_WEEK_RANGES.findIndex((r) => ms >= r.start && ms <= r.end);
+    if (wIdx >= 0) {
+      weekBuckets[wIdx].push(site);
+    } else {
+      weekBuckets[OPERATOR_WEEKS.length - 1].push(site);
+    }
   });
 
-  // Fallback target if liveSites is empty (sum of non-completed baseline targets)
-  const FALLBACK_OPERATOR_TARGETS: Record<FttsOperatorKey, number> = {
-    WE: 843,
-    Vodafone: 691,
-    Orange: 290,
-  };
-  const fallbackTarget = targetCompanies.reduce((sum, c) => sum + FALLBACK_OPERATOR_TARGETS[c], 0);
-  const effectiveTarget = hasLiveSites ? liveTargetAll : fallbackTarget;
-  const effectiveTotalSites = hasLiveSites ? liveTotalAll : expectedOperatorTotal;
+  // Reconcile undated completed sites smoothly along the historical Oct-Nov weekly baseline weights
+  if (undatedCompleted.length > 0) {
+    const desiredPerWeek = baselineWeights.map((w) =>
+      Math.floor((w / baselineTotalWeight) * undatedCompleted.length)
+    );
+    let assignedCount = desiredPerWeek.reduce((s, n) => s + n, 0);
+    // Distribute any rounding remainder starting from W1-Oct (prior baseline anchor)
+    let remIdx = 0;
+    while (assignedCount < undatedCompleted.length) {
+      desiredPerWeek[remIdx % desiredPerWeek.length] += 1;
+      assignedCount += 1;
+      remIdx += 1;
+    }
+    let cursor = 0;
+    for (let wIdx = 0; wIdx < OPERATOR_WEEKS.length; wIdx++) {
+      const take = desiredPerWeek[wIdx];
+      for (let k = 0; k < take && cursor < undatedCompleted.length; k++) {
+        weekBuckets[wIdx].push(undatedCompleted[cursor++]);
+      }
+    }
+  }
 
-  let runningDelivered = 0;
+  // Cumulative Target = ALL live sites in scope (constant across all weeks)
+  const effectiveTotalSites = hasLiveSites ? scopedLive.length : expectedOperatorTotal;
+  const effectiveTarget = effectiveTotalSites;
+
+  const runningAchievedSites: SiteRecord[] = [];
 
   const weeksAgg: OperatorWeekAggregated[] = OPERATOR_WEEKS.map((wDef, wIdx) => {
-    const deliveredThisWeek = weeklyDeliveredSeries[wIdx] || 0;
-    runningDelivered += deliveredThisWeek;
+    const thisWeekSites = weekBuckets[wIdx];
+    runningAchievedSites.push(...thisWeekSites);
+    const achievedUpToWeek = [...runningAchievedSites];
 
-    // Rolling last 5 weeks sum: [max(0, wIdx - 4) .. wIdx]
     const windowStart = Math.max(0, wIdx - 4);
-    let deliveredLast5Weeks = 0;
+    const last5Sites: SiteRecord[] = [];
     for (let j = windowStart; j <= wIdx; j++) {
-      deliveredLast5Weeks += weeklyDeliveredSeries[j] || 0;
+      last5Sites.push(...weekBuckets[j]);
     }
 
+    const deliveredThisWeek = hasLiveSites ? thisWeekSites.length : (baselineWeights[wIdx] || 0);
+    const cumAchieved = hasLiveSites
+      ? achievedUpToWeek.length
+      : baselineWeights.slice(0, wIdx + 1).reduce((s, n) => s + n, 0);
+    const deliveredLast5Weeks = hasLiveSites
+      ? last5Sites.length
+      : baselineWeights.slice(windowStart, wIdx + 1).reduce((s, n) => s + n, 0);
+
     const cumTarget = effectiveTarget;
-    const cumAchieved = runningDelivered;
     const achievementPercent =
       cumTarget > 0 ? Math.min(100, Math.round((cumAchieved / cumTarget) * 100)) : cumAchieved > 0 ? 100 : 0;
     const remainingGap = Math.max(0, cumTarget - cumAchieved);
@@ -1519,6 +1604,10 @@ export function getOperatorWeeklyRollout(
       achievementPercent,
       remainingGap,
       gap: Number((cumAchieved - cumTarget).toFixed(1)),
+      targetSites: scopedLive,
+      achievedSites: achievedUpToWeek,
+      deliveredThisWeekSites: thisWeekSites,
+      deliveredLast5WeeksSites: last5Sites,
       deptRows,
     };
   });

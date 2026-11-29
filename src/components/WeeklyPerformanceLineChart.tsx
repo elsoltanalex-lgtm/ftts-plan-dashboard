@@ -48,6 +48,7 @@ export interface WeeklyPerformanceLineChartProps {
   filters: FilterState;
   currentWeek?: number;
   activeScope?: string;
+  onInspectSites?: (title: string, sites: SiteRecord[]) => void;
 }
 
 export interface OverdueBreakdown {
@@ -236,6 +237,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
   filters,
   currentWeek = 47,
   activeScope,
+  onInspectSites,
 }) => {
   // Chart Display Mode: 'cumulative' | 'weekly'
   const [viewMode, setViewMode] = useState<'cumulative' | 'weekly'>('cumulative');
@@ -262,6 +264,15 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
       weekNumber,
       sites: sitesList,
     });
+  };
+
+  // Opens the full SiteDetailsModal (with Search, Edit, Delete & Proof Document Preview) when wired from Dashboard
+  const openSiteDetailsDrilldown = (title: string, sitesList: SiteRecord[], weekNum = 8, subtitle = '') => {
+    if (onInspectSites) {
+      onInspectSites(title, sitesList);
+      return;
+    }
+    openInspection(title, subtitle || title, weekNum, sitesList);
   };
 
   const closeInspection = () => {
@@ -979,22 +990,25 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
     return ticks;
   }, [maxY]);
 
-  // Hovered Data
-  const hoveredAvailabilityWeek = isAvailability && hoveredWeekIndex !== null
-    ? availabilityStats.weeklyPoints[hoveredWeekIndex]
+  // Active Tooltip Index: hover takes priority, or pinned click keeps the tooltip open and interactive
+  const activeTooltipIndex = hoveredWeekIndex !== null ? hoveredWeekIndex : selectedWeekIndex;
+
+  // Hovered or Pinned Data
+  const hoveredAvailabilityWeek = isAvailability && activeTooltipIndex !== null
+    ? availabilityStats.weeklyPoints[activeTooltipIndex]
     : null;
 
-  const hoveredOperatorWeek = !isAvailability && hoveredWeekIndex !== null
-    ? operatorRollout.weeks[hoveredWeekIndex]
+  const hoveredOperatorWeek = !isAvailability && activeTooltipIndex !== null
+    ? operatorRollout.weeks[activeTooltipIndex]
     : null;
 
   const hoveredPoint = useMemo(() => {
-    if (hoveredWeekIndex === null) return null;
+    if (activeTooltipIndex === null) return null;
     if (isAvailability) {
-      return availabilityAchievedPoints[hoveredWeekIndex + 1] || availabilityTargetPoints[hoveredWeekIndex + 1] || null;
+      return availabilityAchievedPoints[activeTooltipIndex + 1] || availabilityTargetPoints[activeTooltipIndex + 1] || null;
     }
-    return operatorDeliveredPoints[hoveredWeekIndex + 1] || operatorTargetPoints[hoveredWeekIndex + 1] || null;
-  }, [hoveredWeekIndex, isAvailability, availabilityAchievedPoints, availabilityTargetPoints, operatorDeliveredPoints, operatorTargetPoints]);
+    return operatorDeliveredPoints[activeTooltipIndex + 1] || operatorTargetPoints[activeTooltipIndex + 1] || null;
+  }, [activeTooltipIndex, isAvailability, availabilityAchievedPoints, availabilityTargetPoints, operatorDeliveredPoints, operatorTargetPoints]);
 
   // Standardized English Company / Operator Label
   const companyLabelEn = useMemo(() => {
@@ -1535,7 +1549,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                 height={chartHeight + 10}
                 fill="transparent"
                 className="cursor-pointer"
-                onClick={() => setSelectedWeekIndex(idx)}
+                onClick={() => setSelectedWeekIndex((prev) => (prev === idx ? null : idx))}
                 onMouseEnter={() => {
                   if (leaveTimeoutRef.current) clearTimeout(leaveTimeoutRef.current);
                   setHoveredWeekIndex(idx);
@@ -1543,7 +1557,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                 onMouseLeave={() => {
                   leaveTimeoutRef.current = setTimeout(() => {
                     setHoveredWeekIndex(null);
-                  }, 200);
+                  }, 350);
                 }}
               />
             );
@@ -1591,9 +1605,25 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                       : hoveredOperatorWeek?.weekDef.fullEn}
                   </span>
                 </span>
-                <span className="text-[10px] text-slate-300 font-mono">
-                  {isAvailability ? hoveredAvailabilityWeek?.dateRange : hoveredOperatorWeek?.weekDef.dateRangeAr}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[10px] text-slate-300 font-mono">
+                    {isAvailability ? hoveredAvailabilityWeek?.dateRange : hoveredOperatorWeek?.weekDef.dateRangeAr}
+                  </span>
+                  {selectedWeekIndex !== null && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedWeekIndex(null);
+                        setHoveredWeekIndex(null);
+                      }}
+                      title="إغلاق البطاقة المثبتة"
+                      className="p-0.5 rounded hover:bg-slate-800 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Tooltip Content for Availability */}
@@ -2019,22 +2049,47 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                 </div>
               ) : hoveredOperatorWeek ? (
                 <div className="space-y-2 text-xs">
-                  {/* 1. المستهدف التراكمي */}
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-sky-500/30">
-                    <span className="flex items-center gap-1.5 text-slate-200">
-                      <span className="w-2.5 h-2.5 rounded-full bg-sky-400 shrink-0"></span>
+                  {/* 1. المستهدف التراكمي (Clickable -> Full Site Details Modal) */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSiteDetailsDrilldown(
+                        `المستهدف التراكمي — ${hoveredOperatorWeek.weekDef.fullEn}`,
+                        hoveredOperatorWeek.targetSites || sites,
+                        hoveredOperatorWeek.weekDef.weekIndex
+                      )
+                    }
+                    className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-sky-500/30 hover:border-sky-400 hover:bg-sky-950/40 cursor-pointer transition-all duration-150 group"
+                    title="انقر لعرض قائمة كافة المواقع المستهدفة"
+                  >
+                    <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-sky-200">
+                      <span className="w-2.5 h-2.5 rounded-full bg-sky-400 shrink-0 group-hover:scale-110 transition-transform"></span>
                       <span className="font-bold">المستهدف التراكمي:</span>
                     </span>
-                    <span className="font-mono font-black text-sky-300 text-sm">
-                      {hoveredOperatorWeek.targetRate}{' '}
-                      <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
-                    </span>
-                  </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-black text-sky-300 text-sm">
+                        {hoveredOperatorWeek.targetRate}{' '}
+                        <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
+                      </span>
+                      <Eye className="w-3.5 h-3.5 text-sky-400/70 group-hover:text-sky-300 shrink-0" />
+                    </div>
+                  </button>
 
-                  {/* 2. المحقق التراكمي */}
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-emerald-500/30">
-                    <span className="flex items-center gap-1.5 text-slate-200">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0"></span>
+                  {/* 2. المحقق التراكمي (Clickable -> Exact Completed + Fiber-Lit Sites) */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSiteDetailsDrilldown(
+                        `المحقق التراكمي — ${hoveredOperatorWeek.weekDef.fullEn}`,
+                        hoveredOperatorWeek.achievedSites || [],
+                        hoveredOperatorWeek.weekDef.weekIndex
+                      )
+                    }
+                    className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-emerald-500/30 hover:border-emerald-400 hover:bg-emerald-950/40 cursor-pointer transition-all duration-150 group"
+                    title="انقر لعرض قائمة المواقع المحققة (تم الانتهاء / تم التشغيل فايبر)"
+                  >
+                    <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-emerald-200">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0 group-hover:scale-110 transition-transform"></span>
                       <span className="font-bold">المحقق التراكمي:</span>
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -2045,34 +2100,63 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                       <span className="text-[10px] font-mono bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-bold">
                         +{hoveredOperatorWeek.deliveredThisWeek} أسبوعي
                       </span>
+                      <Eye className="w-3.5 h-3.5 text-emerald-400/70 group-hover:text-emerald-300 shrink-0" />
                     </div>
-                  </div>
+                  </button>
 
-                  {/* 3. المواقع المسلمة هذا الأسبوع */}
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-cyan-500/30">
-                    <span className="flex items-center gap-1.5 text-slate-200">
-                      <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 shrink-0"></span>
+                  {/* 3. المواقع المسلمة هذا الأسبوع (Clickable) */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSiteDetailsDrilldown(
+                        `المواقع المسلمة — ${hoveredOperatorWeek.weekDef.fullEn}`,
+                        hoveredOperatorWeek.deliveredThisWeekSites || [],
+                        hoveredOperatorWeek.weekDef.weekIndex
+                      )
+                    }
+                    className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-cyan-500/30 hover:border-cyan-400 hover:bg-cyan-950/40 cursor-pointer transition-all duration-150 group"
+                    title="انقر لعرض المواقع المسلمة في هذا الأسبوع"
+                  >
+                    <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-cyan-200">
+                      <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 shrink-0 group-hover:scale-110 transition-transform"></span>
                       <span className="font-bold">المواقع المسلمة هذا الأسبوع:</span>
                     </span>
-                    <span className="font-mono font-black text-cyan-300 text-sm">
-                      {hoveredOperatorWeek.deliveredThisWeek}{' '}
-                      <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
-                    </span>
-                  </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-black text-cyan-300 text-sm">
+                        {hoveredOperatorWeek.deliveredThisWeek}{' '}
+                        <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
+                      </span>
+                      <Eye className="w-3.5 h-3.5 text-cyan-400/70 group-hover:text-cyan-300 shrink-0" />
+                    </div>
+                  </button>
 
-                  {/* 4. المواقع المسلمة آخر 5 أسابيع */}
-                  <div className="flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-teal-500/30">
-                    <span className="flex items-center gap-1.5 text-slate-200">
-                      <span className="w-2.5 h-2.5 rounded-full bg-teal-400 shrink-0"></span>
+                  {/* 4. المواقع المسلمة آخر 5 أسابيع (Clickable) */}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openSiteDetailsDrilldown(
+                        `المواقع المسلمة آخر 5 أسابيع — ${hoveredOperatorWeek.weekDef.fullEn}`,
+                        hoveredOperatorWeek.deliveredLast5WeeksSites || [],
+                        hoveredOperatorWeek.weekDef.weekIndex
+                      )
+                    }
+                    className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-teal-500/30 hover:border-teal-400 hover:bg-teal-950/40 cursor-pointer transition-all duration-150 group"
+                    title="انقر لعرض المواقع المسلمة خلال آخر 5 أسابيع"
+                  >
+                    <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-teal-200">
+                      <span className="w-2.5 h-2.5 rounded-full bg-teal-400 shrink-0 group-hover:scale-110 transition-transform"></span>
                       <span className="font-bold">المواقع المسلمة آخر 5 أسابيع:</span>
                     </span>
-                    <span className="font-mono font-black text-teal-300 text-sm">
-                      {hoveredOperatorWeek.deliveredLast5Weeks}{' '}
-                      <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
-                    </span>
-                  </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-black text-teal-300 text-sm">
+                        {hoveredOperatorWeek.deliveredLast5Weeks}{' '}
+                        <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
+                      </span>
+                      <Eye className="w-3.5 h-3.5 text-teal-400/70 group-hover:text-teal-300 shrink-0" />
+                    </div>
+                  </button>
 
-                  {/* 5. نسبة الإنجاز والفجوة المتبقية */}
+                  {/* 5. نسبة الإنجاز والفجوة المتبقية + Hint */}
                   <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-[11px]">
                     <span className="text-slate-300 font-bold">
                       نسبة الإنجاز: <strong className="font-mono text-amber-300">{hoveredOperatorWeek.achievementPercent}%</strong>
@@ -2080,6 +2164,9 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                     <span className="text-slate-300 font-bold">
                       المتبقي: <strong className="font-mono text-rose-300">{hoveredOperatorWeek.remainingGap}</strong> موقع
                     </span>
+                  </div>
+                  <div className="pt-0.5 text-center text-[10px] text-sky-300/85 font-medium">
+                    💡 انقر على أي رقم لعرض تفاصيل المواقع (تعديل • حذف • مستند الإثبات)
                   </div>
                 </div>
               ) : null}
@@ -2736,33 +2823,72 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-                <div className="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200 text-center space-y-0.5">
-                  <span className="text-[11px] font-bold text-sky-800 block">المستهدف التراكمي</span>
-                  <span className="text-lg sm:text-xl font-black text-sky-800 font-mono">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openSiteDetailsDrilldown(
+                      `المستهدف التراكمي — ${activeOpWeek.weekDef.fullEn}`,
+                      activeOpWeek.targetSites || sites,
+                      activeOpWeek.weekDef.weekIndex
+                    )
+                  }
+                  className="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200 hover:border-sky-400 hover:shadow-md text-center space-y-0.5 cursor-pointer transition-all group"
+                >
+                  <span className="text-[11px] font-bold text-sky-800 flex items-center justify-center gap-1">
+                    <span>المستهدف التراكمي</span>
+                    <Eye className="w-3 h-3 text-sky-500 group-hover:scale-110 transition-transform" />
+                  </span>
+                  <span className="text-lg sm:text-xl font-black text-sky-800 font-mono block">
                     {activeOpWeek.targetRate}
                   </span>
                   <span className="text-[10px] text-sky-600 block font-semibold">
-                    {isDigitalTransformation ? 'إجمالي مستهدف مشروعات التحول الرقمي' : 'غير المنتهي / غير المشغل فايبر'}
+                    {isDigitalTransformation ? 'إجمالي مستهدف مشروعات التحول الرقمي' : 'كافة مواقع النطاق (انقر للتفاصيل)'}
                   </span>
-                </div>
+                </button>
 
-                <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 text-center space-y-0.5">
-                  <span className="text-[11px] font-bold text-emerald-800 block">المحقق التراكمي</span>
-                  <span className="text-lg sm:text-xl font-black text-emerald-700 font-mono">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openSiteDetailsDrilldown(
+                      `المحقق التراكمي — ${activeOpWeek.weekDef.fullEn}`,
+                      activeOpWeek.achievedSites || [],
+                      activeOpWeek.weekDef.weekIndex
+                    )
+                  }
+                  className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 hover:border-emerald-400 hover:shadow-md text-center space-y-0.5 cursor-pointer transition-all group"
+                >
+                  <span className="text-[11px] font-bold text-emerald-800 flex items-center justify-center gap-1">
+                    <span>المحقق التراكمي</span>
+                    <Eye className="w-3 h-3 text-emerald-500 group-hover:scale-110 transition-transform" />
+                  </span>
+                  <span className="text-lg sm:text-xl font-black text-emerald-700 font-mono block">
                     {activeOpWeek.delivered}
                   </span>
                   <span className="text-[10px] text-emerald-600 block font-semibold">
-                    +{activeOpWeek.deliveredThisWeek} موقع هذا الأسبوع
+                    +{activeOpWeek.deliveredThisWeek} أسبوعي • تم الانتهاء / تشغيل فايبر
                   </span>
-                </div>
+                </button>
 
-                <div className="p-3.5 rounded-2xl bg-teal-50/70 border border-teal-200 text-center space-y-0.5">
-                  <span className="text-[11px] font-bold text-teal-800 block">المسلّمة آخر 5 أسابيع</span>
-                  <span className="text-lg sm:text-xl font-black text-teal-700 font-mono">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openSiteDetailsDrilldown(
+                      `المسلّمة آخر 5 أسابيع — ${activeOpWeek.weekDef.fullEn}`,
+                      activeOpWeek.deliveredLast5WeeksSites || [],
+                      activeOpWeek.weekDef.weekIndex
+                    )
+                  }
+                  className="p-3.5 rounded-2xl bg-teal-50/70 border border-teal-200 hover:border-teal-400 hover:shadow-md text-center space-y-0.5 cursor-pointer transition-all group"
+                >
+                  <span className="text-[11px] font-bold text-teal-800 flex items-center justify-center gap-1">
+                    <span>المسلّمة آخر 5 أسابيع</span>
+                    <Eye className="w-3 h-3 text-teal-500 group-hover:scale-110 transition-transform" />
+                  </span>
+                  <span className="text-lg sm:text-xl font-black text-teal-700 font-mono block">
                     {activeOpWeek.deliveredLast5Weeks}
                   </span>
-                  <span className="text-[10px] text-teal-600 block font-semibold">معدل تسليم آخر 5 أسابيع</span>
-                </div>
+                  <span className="text-[10px] text-teal-600 block font-semibold">معدل تسليم آخر 5 أسابيع (انقر للتفاصيل)</span>
+                </button>
 
                 <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-center space-y-0.5">
                   <span className="text-[11px] font-bold text-indigo-800 block">نسبة الإنجاز والمتبقي</span>

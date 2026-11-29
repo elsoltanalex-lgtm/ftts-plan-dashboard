@@ -2049,6 +2049,10 @@ export const Dashboard: React.FC = () => {
                 filters={filters}
                 currentWeek={47}
                 activeScope={activeScope}
+                onInspectSites={(title, inspectSites) => {
+                  setCustomDetailsModal({ title, sites: inspectSites });
+                  setIsDetailsModalOpen(true);
+                }}
               />
             </div>
           </>
