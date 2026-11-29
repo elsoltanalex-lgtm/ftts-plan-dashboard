@@ -219,7 +219,7 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                           </div>
                         </div>
 
-                        {companyVariant === 'we' &&
+                        {(onOpenSupportEntities || onOpenSectorAreaBreakdown) &&
                           (getBreakdownKind(row.status) === 'unfeasible' || getBreakdownKind(row.status) === 'obstacles') && (
                             <div className="flex items-center gap-1 shrink-0">
                               {onOpenSupportEntities && (
@@ -229,7 +229,7 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                                     e.stopPropagation();
                                     onOpenSupportEntities(row.status);
                                   }}
-                                  title={`عرض الجهات المطلوب الدعم منها لمواقع (${row.status}) في WE`}
+                                  title={`عرض الجهات المطلوب الدعم منها لمواقع (${row.status})`}
                                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[9.5px] font-extrabold leading-[1.15] transition-all cursor-pointer shadow-2xs min-w-0 ${
                                     getBreakdownKind(row.status) === 'obstacles'
                                       ? 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 hover:border-amber-400'
@@ -251,7 +251,7 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({
                                     e.stopPropagation();
                                     onOpenSectorAreaBreakdown(row.status);
                                   }}
-                                  title={`عرض توزيع القطاعات والمناطق لمواقع (${row.status}) في WE`}
+                                  title={`عرض توزيع القطاعات والمناطق لمواقع (${row.status})`}
                                   className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-lg border text-[9.5px] font-extrabold leading-[1.15] transition-all cursor-pointer shadow-2xs min-w-0 ${
                                     getBreakdownKind(row.status) === 'obstacles'
                                       ? 'bg-orange-50 hover:bg-orange-100 text-orange-800 border-orange-200 hover:border-orange-400'

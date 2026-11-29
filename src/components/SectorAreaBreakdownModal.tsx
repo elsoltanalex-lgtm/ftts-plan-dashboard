@@ -11,6 +11,7 @@ export interface SectorAreaBreakdownModalProps {
   onClose: () => void;
   sites: SiteRecord[];
   categoryKind?: 'unfeasible' | 'obstacles';
+  moduleLabel?: string;
   activeSectorLabel?: string;
   onSelectSites: (title: string, matchingSites: SiteRecord[]) => void;
 }
@@ -19,8 +20,12 @@ export function extractWeSectorLabel(site: SiteRecord): string {
   const raw = (site.rawRecord && typeof site.rawRecord === 'object' ? site.rawRecord : {}) as Record<string, any>;
   const rawSector = String(
     site.sector ||
+      site.executionSector ||
       raw['رئاسة قطاعات التنفيذ'] ||
+      raw['رئاسة القطاعات '] ||
+      raw['رئاسة القطاعات'] ||
       raw['قطاع التنفيذ'] ||
+      raw['القطاعات'] ||
       raw['Sectore'] ||
       raw['Sectores'] ||
       raw['Exc sector'] ||
@@ -37,12 +42,17 @@ export function extractWeAreaLabel(site: SiteRecord): string {
   const candidates = [
     raw['الادارة العامة للمنطقة'],
     raw['المنطقة'],
+    raw['ادارة التنفيذ'],
     raw['قطاع المناطق'],
+    raw['ادارة التنفيذ الفرعية'],
     raw['Area'],
     raw['region'],
     raw['area'],
     site.subSector,
     site.competentAdmin,
+    raw['المحافظة'],
+    raw['المحافظه'],
+    site.governorate,
   ];
   for (const c of candidates) {
     const cleaned = String(c ?? '')
@@ -72,10 +82,12 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
   onClose,
   sites,
   categoryKind = 'unfeasible',
+  moduleLabel = 'WE',
   activeSectorLabel,
   onSelectSites,
 }) => {
   const isObstacles = categoryKind === 'obstacles';
+  const categoryTitle = isObstacles ? `معوقات ${moduleLabel}` : `متعذرات ${moduleLabel}`;
   const [expandedSectors, setExpandedSectors] = useState<Set<string>>(new Set());
 
   const hierarchy = useMemo(() => {
@@ -190,7 +202,7 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-extrabold leading-tight truncate">
-                توزيع القطاعات والمناطق — {isObstacles ? 'معوقات WE' : 'متعذرات WE'}
+                توزيع القطاعات والمناطق — {categoryTitle}
               </h3>
               <p className={`text-[11px] mt-0.5 truncate ${isObstacles ? 'text-amber-100' : 'text-rose-100'}`}>
                 {activeSectorLabel ? `النطاق: ${activeSectorLabel}` : 'إجمالي كافة القطاعات'} •{' '}
@@ -283,10 +295,7 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            onSelectSites(
-                              `${isObstacles ? 'معوقات WE' : 'متعذرات WE'} — ${sec.sector}`,
-                              sec.sites
-                            );
+                            onSelectSites(`${categoryTitle} — ${sec.sector}`, sec.sites);
                           }}
                           title={`عرض جميع مواقع ${sec.sector}`}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 text-[10px] font-bold transition cursor-pointer"
@@ -316,10 +325,7 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
                         <div
                           key={areaItem.area}
                           onClick={() =>
-                            onSelectSites(
-                              `${isObstacles ? 'معوقات WE' : 'متعذرات WE'} — ${sec.sector} — ${areaItem.area}`,
-                              areaItem.sites
-                            )
+                            onSelectSites(`${categoryTitle} — ${sec.sector} — ${areaItem.area}`, areaItem.sites)
                           }
                           className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white hover:bg-indigo-50/70 border border-slate-200/70 hover:border-indigo-300 cursor-pointer transition group"
                         >

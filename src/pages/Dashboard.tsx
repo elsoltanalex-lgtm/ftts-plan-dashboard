@@ -1259,87 +1259,99 @@ export const Dashboard: React.FC = () => {
     return kpiScopeSites.filter((s) => isWeSpecialTarget(s)).length;
   }, [kpiScopeSites]);
 
-  // Compute live KPIs reflecting the exact 8 Excel classifications dynamically
-  // WE pilot: live unfeasible ("متعذر") & obstacles ("معوقات") breakdowns & sites scoped to active WE filters
+  // Active module label for dynamic modal & Pie Chart drill-down titles across all modules
+  const activeModuleLabel = useMemo(() => {
+    if (activeScope === 'ETAHA' || activeScope === 'AVAILABILITY') return 'الإتاحة المعتمدة';
+    if (activeScope === 'TAHAWOL') return 'التحول الرقمي';
+    if (filters.company === 'WE') return 'WE';
+    if (filters.company === 'Vodafone') return 'Vodafone';
+    if (filters.company === 'Orange') return 'Orange';
+    return 'كافة المشغلين';
+  }, [activeScope, filters.company]);
+
+  // Reset active Pie Chart drill-down & breakdown modals when switching module/operator
   useEffect(() => {
-    if (activeScope !== 'FTTS' || filters.company !== 'WE') {
-      setWePieDrill(null);
-      setWeSupportEntitiesCategory(null);
-      setWeSectorAreaCategory(null);
-    }
+    setWePieDrill(null);
+    setWeSupportEntitiesCategory(null);
+    setWeSectorAreaCategory(null);
   }, [activeScope, filters.company]);
 
   const weStalledReasonsBreakdown = useMemo(() => {
-    if (activeScope !== 'FTTS' || filters.company !== 'WE') {
-      return { statusLabel: 'متعذر', kind: 'unfeasible' as const, totalCount: 0, items: [] };
-    }
-    return buildReasonBreakdown(kpiScopeSites, 'متعذر');
+    const label = activeScope === 'FTTS' && filters.company === 'Orange' ? 'متعذرات' : 'متعذر';
+    return buildReasonBreakdown(kpiScopeSites, label);
   }, [activeScope, filters.company, kpiScopeSites]);
 
   const weObstaclesReasonsBreakdown = useMemo(() => {
-    if (activeScope !== 'FTTS' || filters.company !== 'WE') {
-      return { statusLabel: 'معوقات', kind: 'obstacles' as const, totalCount: 0, items: [] };
-    }
     return buildReasonBreakdown(kpiScopeSites, 'معوقات');
-  }, [activeScope, filters.company, kpiScopeSites]);
+  }, [kpiScopeSites]);
 
   const weStalledSitesList = useMemo(() => {
-    if (activeScope !== 'FTTS' || filters.company !== 'WE') return [];
     return kpiScopeSites.filter((s) => getSiteClassification(s) === 'متعذر');
-  }, [activeScope, filters.company, kpiScopeSites]);
+  }, [kpiScopeSites]);
 
   const weObstaclesSitesList = useMemo(() => {
-    if (activeScope !== 'FTTS' || filters.company !== 'WE') return [];
     return kpiScopeSites.filter((s) => getSiteClassification(s) === 'معوقات');
-  }, [activeScope, filters.company, kpiScopeSites]);
+  }, [kpiScopeSites]);
 
-  // WE-only: keep all classification rows visible in "جدول حصر الموقف والمسارات" & overall Pie Chart
+  // Keep ALL classification rows visible in "جدول حصر الموقف والمسارات" & overall Pie Chart
+  // across WE, Vodafone, Orange, All Operators, Availability (الإتاحة المعتمدة), and Digital Transformation
   // when clicking a status row (scoped to active Sector/Admin/Search filters via kpiScopeSites, without hiding sibling rows)
   const weFullStatusSummaries = useMemo(() => {
-    if (activeScope !== 'FTTS' || filters.company !== 'WE') return null;
-    const totalSites = kpiScopeSites.length || 1;
-    const countMap = new Map<string, { count: number; links: number }>();
-    kpiScopeSites.forEach((site) => {
-      let category = getSiteClassification(site);
-      if (!category || category === 'غير محدد') return;
-      if (category === 'تم مدني') {
-        category = 'جاري كهربي';
-      } else if (category === 'جاري العمل') {
-        const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
-        const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
-        category = rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب') ? 'جاري كهربي' : 'جاري مدني';
-      }
-      const entry = countMap.get(category) || { count: 0, links: 0 };
-      entry.count += 1;
-      entry.links += (site.linksCount || 1);
-      countMap.set(category, entry);
-    });
-    const sorted = Array.from(countMap.entries()).sort((a, b) => {
-      const pDiff = getStatusDisplayPriority(a[0]) - getStatusDisplayPriority(b[0]);
-      if (pDiff !== 0) return pDiff;
-      return b[1].count - a[1].count;
-    });
-    return sorted.map(([category, data], index) => {
-      const percentage = Number(((data.count / totalSites) * 100).toFixed(1));
-      const config = getDynamicStatusConfig(category, index);
-      return {
-        status: category,
-        statusEn: config.en,
-        sitesCount: data.count,
-        linksCount: data.links,
-        percentage,
-        color: config.color,
-        badgeBg: config.bgLight,
-        borderColor: config.border,
-      };
-    });
+    const isWeView = activeScope === 'FTTS' && filters.company === 'WE';
+    const isOrangeView = activeScope === 'FTTS' && filters.company === 'Orange';
+    const isVodafoneView = activeScope === 'FTTS' && filters.company === 'Vodafone';
+
+    if (isWeView || isOrangeView || isVodafoneView) {
+      const totalSites = kpiScopeSites.length || 1;
+      const countMap = new Map<string, { count: number; links: number }>();
+      kpiScopeSites.forEach((site) => {
+        let category = getSiteClassification(site);
+        if (!category || category === 'غير محدد') return;
+        if ((isOrangeView || isVodafoneView) && category === 'تم التشغيل فايبر') {
+          category = 'تم الانتهاء';
+        } else if (category === 'تم مدني') {
+          category = 'جاري كهربي';
+        } else if (category === 'جاري العمل') {
+          const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
+          const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
+          category = rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب') ? 'جاري كهربي' : 'جاري مدني';
+        } else if (isOrangeView && category === 'متعذر') {
+          category = 'متعذرات';
+        }
+        const entry = countMap.get(category) || { count: 0, links: 0 };
+        entry.count += 1;
+        entry.links += (site.linksCount || 1);
+        countMap.set(category, entry);
+      });
+      const sorted = Array.from(countMap.entries()).sort((a, b) => {
+        const pDiff = getStatusDisplayPriority(a[0]) - getStatusDisplayPriority(b[0]);
+        if (pDiff !== 0) return pDiff;
+        return b[1].count - a[1].count;
+      });
+      return sorted.map(([category, data], index) => {
+        const percentage = Number(((data.count / totalSites) * 100).toFixed(1));
+        const config = getDynamicStatusConfig(category, index);
+        return {
+          status: category,
+          statusEn: config.en,
+          sitesCount: data.count,
+          linksCount: data.links,
+          percentage,
+          color: config.color,
+          badgeBg: config.bgLight,
+          borderColor: config.border,
+        };
+      });
+    }
+
+    return calculateStatusSummaries(kpiScopeSites);
   }, [activeScope, filters.company, kpiScopeSites]);
 
-  // Interactive Pie Chart Drill-Down for EVERY WE Status:
-  // - "متعذر" & "معوقات": Reason/Category -> Sector -> Area/Region
-  // - All other statuses ("تم الانتهاء", "تم التشغيل فايبر", "جاري مدني", "جاري كهربي", "جاري تصريح", "جاري المعاينة", etc.): Sector -> Area/Region
+  // Interactive Pie Chart Drill-Down for EVERY Status across WE, Vodafone, Orange, Availability & Digital Transformation:
+  // - "متعذر"/"متعذرات" & "معوقات": Reason/Category -> Sector -> Area/Region
+  // - All other statuses: Sector -> Area/Region
   const weCustomPieBreakdownMode = useMemo<CustomPieBreakdownMode | null>(() => {
-    if (activeScope !== 'FTTS' || filters.company !== 'WE' || !wePieDrill) return null;
+    if (!wePieDrill) return null;
 
     const targetStatus = wePieDrill.status;
     const isUnfeasible = targetStatus === 'متعذر' || targetStatus === 'متعذرات';
@@ -1364,16 +1376,16 @@ export const Dashboard: React.FC = () => {
         ? ['#e11d48', '#f59e0b', '#6366f1', '#0ea5e9', '#10b981', '#8b5cf6', '#f97316', '#64748b']
         : ['#10b981', '#0284c7', '#6366f1', '#f59e0b', '#8b5cf6', '#14b8a6', '#e11d48', '#64748b'];
 
-    // ── Branch A: "متعذر" & "معوقات" (3-Level: Reason/Category -> Sector -> Area) ──
+    // ── Branch A: "متعذر"/"متعذرات" & "معوقات" (3-Level: Reason/Category -> Sector -> Area) ──
     if (isUnfeasible || isObs) {
       const breakdown = isObs ? weObstaclesReasonsBreakdown : weStalledReasonsBreakdown;
-      const kindTitle = isObs ? 'معوقات WE' : 'متعذرات WE';
+      const kindTitle = isObs ? `معوقات ${activeModuleLabel}` : `متعذرات ${activeModuleLabel}`;
       const goToCategories = () => setWePieDrill({ status: targetStatus });
 
       // Level 1: Category / Reason Distribution
       if (!wePieDrill.selectedReason) {
         return {
-          title: isObs ? 'توزيع أسباب المعوقات (معوقات WE)' : 'توزيع أسباب التعذر (متعذرات WE)',
+          title: isObs ? `توزيع أسباب المعوقات (${kindTitle})` : `توزيع أسباب التعذر (${kindTitle})`,
           subtitle: isObs
             ? 'انقر على أي سبب معوق للتدرج إلى القطاعات ثم المناطق'
             : 'انقر على أي سبب تعذر للتدرج إلى القطاعات ثم المناطق',
@@ -1592,7 +1604,7 @@ export const Dashboard: React.FC = () => {
         setIsDetailsModalOpen(true);
       },
     };
-  }, [activeScope, filters.company, filters.sector, user, wePieDrill, weObstaclesReasonsBreakdown, weStalledReasonsBreakdown, kpiScopeSites]);
+  }, [activeModuleLabel, activeScope, filters.company, filters.sector, user, wePieDrill, weObstaclesReasonsBreakdown, weStalledReasonsBreakdown, kpiScopeSites]);
 
   const kpis: KpiData = useMemo(() => {
     const totalSites = kpiScopeSites.length;
@@ -2485,51 +2497,33 @@ export const Dashboard: React.FC = () => {
                             0
                           )
                         }
-                        activeStatusFilter={weFullStatusSummaries ? (wePieDrill?.status ?? '') : filters.status}
+                        activeStatusFilter={wePieDrill?.status ?? ''}
                         onSelectStatus={(status) => {
-                          if (activeScope === 'FTTS' && filters.company === 'WE') {
-                            // Strict single-select exclusivity for WE's "جدول حصر الموقف والمسارات"
-                            if (!status || wePieDrill?.status === status) {
-                              setWePieDrill(null);
-                              setFilters((prev) => ({ ...prev, status: '' }));
-                            } else {
-                              setWePieDrill({ status });
-                              setFilters((prev) => ({ ...prev, status }));
-                            }
-                            return;
+                          // Strict single-select exclusivity in "جدول حصر الموقف والمسارات" across all modules
+                          if (!status || wePieDrill?.status === status) {
+                            setWePieDrill(null);
+                            setFilters((prev) => ({ ...prev, status: '' }));
+                          } else {
+                            setWePieDrill({ status });
+                            setFilters((prev) => ({ ...prev, status }));
                           }
-                          handleStatusSelect(status);
                         }}
                         onOpenDetailsModal={handleOpenDetails}
-                        onOpenReasonBreakdown={
-                          activeScope === 'FTTS'
-                            ? (status) => {
-                              if (filters.company === 'WE') {
-                                setWePieDrill({ status });
-                                setFilters((prev) => ({ ...prev, status }));
-                              }
-                              setReasonBreakdownStatus(status);
-                            }
-                            : undefined
-                        }
-                        onOpenSupportEntities={
-                          activeScope === 'FTTS' && filters.company === 'WE'
-                            ? (status) => {
-                              setWeSupportEntitiesCategory(
-                                status === 'معوقات' || status.includes('معوق') ? 'obstacles' : 'unfeasible'
-                              );
-                            }
-                            : undefined
-                        }
-                        onOpenSectorAreaBreakdown={
-                          activeScope === 'FTTS' && filters.company === 'WE'
-                            ? (status) => {
-                              setWeSectorAreaCategory(
-                                status === 'معوقات' || status.includes('معوق') ? 'obstacles' : 'unfeasible'
-                              );
-                            }
-                            : undefined
-                        }
+                        onOpenReasonBreakdown={(status) => {
+                          setWePieDrill({ status });
+                          setFilters((prev) => ({ ...prev, status }));
+                          setReasonBreakdownStatus(status);
+                        }}
+                        onOpenSupportEntities={(status) => {
+                          setWeSupportEntitiesCategory(
+                            status === 'معوقات' || status.includes('معوق') ? 'obstacles' : 'unfeasible'
+                          );
+                        }}
+                        onOpenSectorAreaBreakdown={(status) => {
+                          setWeSectorAreaCategory(
+                            status === 'معوقات' || status.includes('معوق') ? 'obstacles' : 'unfeasible'
+                          );
+                        }}
                         companyVariant={
                           filters.company === 'Orange' ? 'orange' :
                             filters.company === 'Vodafone' ? 'vodafone' :
@@ -2626,12 +2620,13 @@ export const Dashboard: React.FC = () => {
         }}
       />
 
-      {/* WE Pilot: Support Entities Breakdown Modal ("الجهات المطلوب الدعم منها") for متعذرات & معوقات */}
+      {/* Support Entities Breakdown Modal ("الجهات المطلوب الدعم منها") for متعذرات & معوقات across all modules */}
       <SupportEntitiesModal
         isOpen={Boolean(weSupportEntitiesCategory)}
         onClose={() => setWeSupportEntitiesCategory(null)}
         sites={weSupportEntitiesCategory === 'obstacles' ? weObstaclesSitesList : weStalledSitesList}
         categoryKind={weSupportEntitiesCategory || 'unfeasible'}
+        moduleLabel={activeModuleLabel}
         activeSectorLabel={(() => {
           const secs = toFilterArray(filters.sector);
           if (secs.length > 0) return secs.join(' • ');
@@ -2642,19 +2637,20 @@ export const Dashboard: React.FC = () => {
           const isObs = weSupportEntitiesCategory === 'obstacles';
           setWeSupportEntitiesCategory(null);
           setCustomDetailsModal({
-            title: `${isObs ? 'معوقات WE' : 'متعذرات WE'} — الجهة المطلوب الدعم منها: ${entityLabel}`,
+            title: `${isObs ? `معوقات ${activeModuleLabel}` : `متعذرات ${activeModuleLabel}`} — الجهة المطلوب الدعم منها: ${entityLabel}`,
             sites: entitySites,
           });
           setIsDetailsModalOpen(true);
         }}
       />
 
-      {/* WE Pilot: Hierarchical Sector -> Area Breakdown Modal ("توزيع القطاعات والمناطق") for متعذرات & معوقات */}
+      {/* Hierarchical Sector -> Area Breakdown Modal ("توزيع القطاعات والمناطق") for متعذرات & معوقات across all modules */}
       <SectorAreaBreakdownModal
         isOpen={Boolean(weSectorAreaCategory)}
         onClose={() => setWeSectorAreaCategory(null)}
         sites={weSectorAreaCategory === 'obstacles' ? weObstaclesSitesList : weStalledSitesList}
         categoryKind={weSectorAreaCategory || 'unfeasible'}
+        moduleLabel={activeModuleLabel}
         activeSectorLabel={(() => {
           const secs = toFilterArray(filters.sector);
           if (secs.length > 0) return secs.join(' • ');

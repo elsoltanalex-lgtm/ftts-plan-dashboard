@@ -11,6 +11,7 @@ export interface SupportEntitiesModalProps {
   sites: SiteRecord[];
   activeSectorLabel?: string;
   categoryKind?: 'unfeasible' | 'obstacles';
+  moduleLabel?: string;
   onSelectEntitySites: (entityLabel: string, entitySites: SiteRecord[]) => void;
 }
 
@@ -23,6 +24,7 @@ function extractSupportEntity(site: SiteRecord): string {
     raw['الجهه المطلوب الدعم منها'],
     raw['الجهة الطالبة للدعم'],
     raw['جهة الدعم'],
+    raw['الجهة المعنية'],
     raw.support_entity,
     raw.required_support,
     raw.authority,
@@ -56,6 +58,7 @@ export const SupportEntitiesModal: React.FC<SupportEntitiesModalProps> = ({
   sites,
   activeSectorLabel,
   categoryKind = 'unfeasible',
+  moduleLabel = 'WE',
   onSelectEntitySites,
 }) => {
   const isObstacles = categoryKind === 'obstacles';
@@ -118,7 +121,7 @@ export const SupportEntitiesModal: React.FC<SupportEntitiesModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-extrabold leading-tight truncate">
-                الجهات المطلوب الدعم منها — {isObstacles ? 'معوقات WE' : 'متعذرات WE'}
+                الجهات المطلوب الدعم منها — {isObstacles ? `معوقات ${moduleLabel}` : `متعذرات ${moduleLabel}`}
               </h3>
               <p className={`text-[11px] mt-0.5 truncate ${isObstacles ? 'text-amber-100' : 'text-indigo-100'}`}>
                 {activeSectorLabel ? `النطاق: ${activeSectorLabel}` : 'إجمالي كافة القطاعات'} •{' '}
