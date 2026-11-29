@@ -61,6 +61,23 @@ export const VODAFONE_OFFICIAL_CLASSIFICATIONS = [
   'معوقات',
 ];
 
+export const VODAFONE_OFFICIAL_UNFEASIBLE_REASONS = [
+  'تكلفه مرتفعه',
+  'رفض استخراج تصاريح',
+  'عدم امكانية التنفيذ',
+  'اعتراض اهالي',
+];
+
+const CUSTOM_STALLED_REASON_VALUE = '__CUSTOM__';
+
+const normalizeReasonOptionText = (val: unknown): string => {
+  const cleaned = String(val ?? '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned === '0' || cleaned === '-' || cleaned === 'لا يوجد' || cleaned === 'لا يوجد تعذر') {
+    return '';
+  }
+  return cleaned;
+};
+
 export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
   isOpen,
   onClose,
@@ -103,6 +120,7 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [successMessage, setSuccessMessage] = useState('');
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [isCustomStalledReason, setIsCustomStalledReason] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Master records list for Vodafone (official dataset + any live loaded records)
@@ -223,6 +241,40 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
     return Array.from(set);
   }, [formData['التصنيف'], masterRecord]);
 
+  // 7. أسباب التعذر Options (Vodafone Excel canonical list + any distinct existing stalled reasons in vodafone_records)
+  const stalledReasonOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const options: string[] = [];
+    const addOption = (raw: unknown) => {
+      const cleaned = normalizeReasonOptionText(raw);
+      if (!cleaned) return;
+      const key = cleaned.replace(/\s+/g, ' ').trim();
+      if (!seen.has(key)) {
+        seen.add(key);
+        options.push(cleaned);
+      }
+    };
+
+    VODAFONE_OFFICIAL_UNFEASIBLE_REASONS.forEach(addOption);
+
+    vodafoneMasterList.forEach((r) => {
+      const cls = String(r['التصنيف'] || '').replace(/\s+/g, ' ').trim();
+      if (cls.includes('متعذر') || cls.includes('تعذر') || cls.includes('متعثر')) {
+        addOption(r['اسباب التعذر'] || r['اسباب التعّذر'] || (r as any)['أسباب التعذر']);
+      }
+    });
+
+    // Preserve any legacy/custom value on the currently edited record so it is never wiped out
+    if (masterRecord) {
+      addOption(masterRecord['اسباب التعذر'] || masterRecord['اسباب التعّذر'] || (masterRecord as any)['أسباب التعذر']);
+    }
+    if (!isCustomStalledReason) {
+      addOption(formData['اسباب التعذر'] || formData['اسباب التعّذر'] || (formData as any)['أسباب التعذر']);
+    }
+
+    return options;
+  }, [vodafoneMasterList, masterRecord, formData['اسباب التعذر'], formData['اسباب التعّذر'], isCustomStalledReason]);
+
   // Normalized Classification & Conditional States
   const normClassification = useMemo(() => {
     return String(formData['التصنيف'] || '').replace(/\s+/g, ' ').trim();
@@ -318,6 +370,9 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
       if (initialRecord) {
         setMasterRecord(initialRecord);
         const obstacleVal = initialRecord['اسباب المعوق'] || (initialRecord['التصنيف']?.includes('معوق') ? (initialRecord['اسباب التعذر'] || initialRecord['اسباب التعّذر'] || '') : '');
+        const stalledVal = normalizeReasonOptionText(
+          initialRecord['اسباب التعذر'] || initialRecord['اسباب التعّذر'] || (initialRecord as any)['أسباب التعذر']
+        );
         const isSpecial = Boolean(
           initialRecord.specialTarget ??
           initialRecord.special_target ??
@@ -331,6 +386,8 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
           specialTarget: isSpecial,
           special_target: isSpecial,
           'سبيشال تارجت': isSpecial,
+          'اسباب التعذر': stalledVal,
+          'اسباب التعّذر': stalledVal,
           'اسباب المعوق': obstacleVal,
           documentUrl: docUrl,
           attachmentUrl: docUrl,
@@ -343,6 +400,7 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
         setStep('select-site');
       }
     }
+    setIsCustomStalledReason(false);
     setErrors({});
     setSuccessMessage('');
   }, [isOpen, mode, initialSiteCode, initialRecord]);
@@ -393,18 +451,24 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
     if (raw) {
       setMasterRecord(raw);
       const obstacleVal = raw['اسباب المعوق'] || (raw['التصنيف']?.includes('معوق') ? (raw['اسباب التعذر'] || raw['اسباب التعّذر'] || '') : '');
+      const stalledVal = normalizeReasonOptionText(
+        raw['اسباب التعذر'] || raw['اسباب التعّذر'] || (raw as any)['أسباب التعذر']
+      );
       const docUrl = raw?.documentUrl || (raw as any)?.attachmentUrl || site?.documentUrl || site?.attachmentUrl || '';
       setFormData({
         ...raw,
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
+        'اسباب التعذر': stalledVal,
+        'اسباب التعّذر': stalledVal,
         'اسباب المعوق': obstacleVal,
         documentUrl: docUrl,
         attachmentUrl: docUrl,
         'المستند': raw['المستند'] || site?.documentName || (docUrl ? `Doc-${norm}.pdf` : ''),
       });
     } else {
+      const stalledVal = normalizeReasonOptionText(site?.obstacleReason);
       setFormData((prev) => ({
         ...prev,
         'Site code': code,
@@ -418,11 +482,13 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
         'الادارة العامة لتنفيذ الشبكات': site?.generalAdmin || '',
         'ادارة التنفيذ الفرعية': site?.competentAdmin || '',
         'التصنيف': site?.classification || 'جاري العمل مدني',
-        'اسباب التعذر': site?.obstacleReason || '',
-        'اسباب المعوق': site?.classification?.includes('معوق') ? (site?.obstacleReason || '') : '',
+        'اسباب التعذر': stalledVal,
+        'اسباب التعّذر': stalledVal,
+        'اسباب المعوق': site?.classification?.includes('معوق') ? stalledVal : '',
         'الملاحظات': site?.notes || '',
       }));
     }
+    setIsCustomStalledReason(false);
     setStep('fill-form');
   };
 
@@ -454,6 +520,7 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
       if (!willBeStalled) {
         updated['اسباب التعذر'] = '';
         updated['اسباب التعّذر'] = '';
+        setIsCustomStalledReason(false);
       }
       if (!willBeObstacle) {
         updated['اسباب المعوق'] = '';
@@ -1085,25 +1152,88 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
                     />
                   </div>
 
-                  {/* أسباب التعذر (شرطي: فقط إذا كان التصنيف متعذر) */}
-                  {isStalled && (
-                    <div className="sm:col-span-2">
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        أسباب التعذر <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        type="text"
-                        value={formData['اسباب التعذر'] || formData['اسباب التعّذر'] || ''}
-                        onChange={(e) => handleInputChange('اسباب التعذر', e.target.value)}
-                        placeholder="توضيح تفاصيل وأسباب التعذر الميداني..."
-                        className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-500/20 ${errors['اسباب التعذر'] ? 'border-rose-400 bg-rose-50' : 'border-slate-300'
-                          }`}
-                      />
-                      {errors['اسباب التعذر'] && (
-                        <p className="text-[10px] text-rose-500 mt-1 font-bold">{errors['اسباب التعذر']}</p>
-                      )}
-                    </div>
-                  )}
+                  {/* أسباب التعذر (شرطي: فقط إذا كان التصنيف متعذر — قائمة منسدلة من شيت فودافون) */}
+                  {isStalled && (() => {
+                    const currentStalledReason = normalizeReasonOptionText(
+                      formData['اسباب التعذر'] || formData['اسباب التعّذر']
+                    );
+                    const selectValue = isCustomStalledReason
+                      ? CUSTOM_STALLED_REASON_VALUE
+                      : currentStalledReason;
+
+                    return (
+                      <div className="sm:col-span-2 space-y-2">
+                        <label className="block text-xs font-bold text-slate-700 mb-1">
+                          أسباب التعذر <span className="text-rose-500">*</span>
+                        </label>
+                        <select
+                          value={selectValue}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === CUSTOM_STALLED_REASON_VALUE) {
+                              setIsCustomStalledReason(true);
+                              setFormData((prev) => ({
+                                ...prev,
+                                'اسباب التعذر': '',
+                                'اسباب التعّذر': '',
+                              }));
+                            } else {
+                              setIsCustomStalledReason(false);
+                              setFormData((prev) => ({
+                                ...prev,
+                                'اسباب التعذر': val,
+                                'اسباب التعّذر': val,
+                              }));
+                              setErrors((prev) => {
+                                const next = { ...prev };
+                                delete next['اسباب التعذر'];
+                                delete next._general;
+                                return next;
+                              });
+                            }
+                          }}
+                          className={`w-full px-3 py-2 bg-slate-50 border rounded-xl text-xs font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-500/20 cursor-pointer ${errors['اسباب التعذر'] ? 'border-rose-400 bg-rose-50' : 'border-slate-300'
+                            }`}
+                        >
+                          <option value="">-- اختر سبب التعذر --</option>
+                          {stalledReasonOptions.map((reason) => (
+                            <option key={reason} value={reason}>
+                              {reason}
+                            </option>
+                          ))}
+                          <option value={CUSTOM_STALLED_REASON_VALUE}>أخرى / سبب مخصص...</option>
+                        </select>
+
+                        {isCustomStalledReason && (
+                          <input
+                            type="text"
+                            value={formData['اسباب التعذر'] || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setFormData((prev) => ({
+                                ...prev,
+                                'اسباب التعذر': val,
+                                'اسباب التعّذر': val,
+                              }));
+                              setErrors((prev) => {
+                                const next = { ...prev };
+                                delete next['اسباب التعذر'];
+                                delete next._general;
+                                return next;
+                              });
+                            }}
+                            placeholder="اكتب سبب التعذر المخصص هنا..."
+                            className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-rose-500/20 ${errors['اسباب التعذر'] ? 'border-rose-400 bg-rose-50' : 'border-rose-300'
+                              }`}
+                          />
+                        )}
+
+                        {errors['اسباب التعذر'] && (
+                          <p className="text-[10px] text-rose-500 mt-1 font-bold">{errors['اسباب التعذر']}</p>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {/* أسباب المعوق (شرطي: فقط إذا كان التصنيف معوق أو معوقات) */}
                   {isObstacle && (
