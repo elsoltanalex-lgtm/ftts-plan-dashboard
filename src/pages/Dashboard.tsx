@@ -2026,10 +2026,10 @@ export const Dashboard: React.FC = () => {
                     <div className="lg:col-span-5 xl:col-span-5 lg:pl-5 lg:border-l lg:border-slate-200/80">
                       <DonutChart
                         data={statusSummaries}
-                        totalSites={kpis.totalSites}
+                        totalSites={filteredSites.length}
                         activeStatusFilter={filters.status}
                         onSelectStatus={handleStatusSelect}
-                        sitesData={baseFilterSites}
+                        sitesData={filteredSites}
                         activeSector={filters.sector}
                         onSelectSector={(sec) => handleFilterChange('sector', sec)}
                         onSelectGeneralAdmin={(admin) => handleFilterChange('generalAdmin', admin)}
@@ -2045,8 +2045,8 @@ export const Dashboard: React.FC = () => {
                     <div className="lg:col-span-7 xl:col-span-7">
                       <SummaryTable
                         data={statusSummaries}
-                        totalSites={kpis.totalSites}
-                        totalLinks={kpis.totalLinks}
+                        totalSites={filteredSites.length}
+                        totalLinks={filteredSites.reduce((sum, s) => sum + (s.linksCount || 1), 0)}
                         activeStatusFilter={filters.status}
                         onSelectStatus={handleStatusSelect}
                         onOpenDetailsModal={handleOpenDetails}

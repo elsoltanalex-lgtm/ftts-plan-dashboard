@@ -49,6 +49,13 @@ function normAdmin(text?: string | null): string {
     .toLowerCase();
 }
 
+function matchesDrilledStatus(site: SiteRecord, targetStatus: string): boolean {
+  const cat = getSiteClassification(site);
+  if (cat === targetStatus) return true;
+  if ((targetStatus === 'متعذرات' || targetStatus === 'متعذر') && cat === 'متعذر') return true;
+  return false;
+}
+
 export const DonutChart: React.FC<DonutChartProps> = ({
   data,
   totalSites,
@@ -169,7 +176,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
     if (drillLevel === 1) {
       if (isSectorAll) {
         // Group matching status sites across SECTORS
-        const filtered = sitesData.filter((s) => getSiteClassification(s) === drilledStatus);
+        const filtered = sitesData.filter((s) => matchesDrilledStatus(s, drilledStatus));
         const totalMatching = filtered.length || 1;
         const map: Record<string, number> = {};
 
@@ -191,7 +198,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
       } else {
         // Specific sector already active: drill directly to General Directorates belonging to this Sector
         const filtered = sitesData.filter((s) => {
-          const matchesStatus = getSiteClassification(s) === drilledStatus;
+          const matchesStatus = matchesDrilledStatus(s, drilledStatus);
           const matchesSector = isRecordInSector(activeSector, s);
           return matchesStatus && matchesSector;
         });
@@ -221,7 +228,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
       if (isSectorAll) {
         // In Sector='ALL' mode, Level 2 is General Directorates for the chosen drilledSector
         const filtered = sitesData.filter((s) => {
-          const matchesStatus = getSiteClassification(s) === drilledStatus;
+          const matchesStatus = matchesDrilledStatus(s, drilledStatus);
           const matchesSector = isRecordInSector(drilledSector, s);
           return matchesStatus && matchesSector;
         });
@@ -247,7 +254,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
         // Specific sector: Level 2 is Competent Execution Admins for chosen drilledGeneralAdmin
         const targetGaNorm = normAdmin(drilledGeneralAdmin);
         const filtered = sitesData.filter((s) => {
-          const matchesStatus = getSiteClassification(s) === drilledStatus;
+          const matchesStatus = matchesDrilledStatus(s, drilledStatus);
           const matchesSector = isRecordInSector(activeSector, s);
           const matchesGa = normAdmin(s.generalAdmin) === targetGaNorm || normAdmin(s.generalAdmin).includes(targetGaNorm);
           return matchesStatus && matchesSector && matchesGa;
@@ -277,7 +284,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
     if (drillLevel === 3) {
       const targetGaNorm = normAdmin(drilledGeneralAdmin);
       const filtered = sitesData.filter((s) => {
-        const matchesStatus = getSiteClassification(s) === drilledStatus;
+        const matchesStatus = matchesDrilledStatus(s, drilledStatus);
         const matchesSector = isRecordInSector(drilledSector, s);
         const matchesGa = normAdmin(s.generalAdmin) === targetGaNorm || normAdmin(s.generalAdmin).includes(targetGaNorm);
         return matchesStatus && matchesSector && matchesGa;
