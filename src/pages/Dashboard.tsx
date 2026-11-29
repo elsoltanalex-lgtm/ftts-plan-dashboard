@@ -296,47 +296,6 @@ export const Dashboard: React.FC = () => {
   const [unsyncedLocal, setUnsyncedLocal] = useState<UnsyncedSummary | null>(null);
   const [isSyncingLocalToCloud, setIsSyncingLocalToCloud] = useState(false);
 
-  const refreshUnsyncedCount = useCallback(async () => {
-    try {
-      const res = await detectUnsyncedLocalRecords();
-      setUnsyncedLocal(res.summary);
-    } catch {
-      // non-blocking
-    }
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void refreshUnsyncedCount();
-    }, 1800);
-    return () => window.clearTimeout(timer);
-  }, [refreshUnsyncedCount, activeScope]);
-
-  const handleSyncLocalToCloud = useCallback(async () => {
-    if (isSyncingLocalToCloud) return;
-    setIsSyncingLocalToCloud(true);
-    try {
-      const res = await syncAllLocalCachesToCloud();
-      await Promise.all([
-        refetchEtahaRecords(),
-        refetchVodafoneRecords(),
-        refetchOrangeRecords(),
-      ]);
-      await refreshUnsyncedCount();
-      if (res.pushedCount > 0) {
-        setToastMessage(`تم رفع ${res.pushedCount} موقع/تعديل إلى قاعدة البيانات بنجاح ✅`);
-      } else if (res.failedCount > 0) {
-        setToastMessage(`تعذر رفع ${res.failedCount} سجل للسحابة: ${res.errors[0] || 'يرجى المحاولة مجدداً'}`);
-      } else {
-        setToastMessage('كافة السجلات المحلية متزامنة بالفعل مع قاعدة البيانات السحابية ✅');
-      }
-    } catch (err: any) {
-      setToastMessage(`حدث خطأ أثناء المزامنة السحابية: ${err?.message || 'خطأ غير متوقع'}`);
-    } finally {
-      setIsSyncingLocalToCloud(false);
-    }
-  }, [isSyncingLocalToCloud, refetchEtahaRecords, refetchVodafoneRecords, refetchOrangeRecords, refreshUnsyncedCount]);
-
   // Availability / Etaha specific UI states & live dataset
   const {
     etahaRecords,
@@ -402,6 +361,56 @@ export const Dashboard: React.FC = () => {
     bulkImportOrangeRecords,
     refetchOrangeRecords,
   } = useOrangeAPI();
+
+  // Local-to-Cloud unsynced records detector & one-click recovery push (declared strictly after all API hooks)
+  const refreshUnsyncedCount = useCallback(async () => {
+    try {
+      const res = await detectUnsyncedLocalRecords();
+      setUnsyncedLocal(res.summary);
+    } catch {
+      // non-blocking
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void refreshUnsyncedCount();
+    }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [refreshUnsyncedCount, activeScope]);
+
+  const handleSyncLocalToCloud = useCallback(async () => {
+    if (isSyncingLocalToCloud) return;
+    setIsSyncingLocalToCloud(true);
+    try {
+      const res = await syncAllLocalCachesToCloud();
+      await Promise.all([
+        refetchEtahaRecords(),
+        refetchVodafoneRecords(),
+        refetchOrangeRecords(),
+        refetchTahawolRecords(),
+      ]);
+      await refreshUnsyncedCount();
+      if (res.pushedCount > 0) {
+        setToastMessage(`تم رفع ${res.pushedCount} موقع/تعديل إلى قاعدة البيانات بنجاح ✅`);
+      } else if (res.failedCount > 0) {
+        setToastMessage(`تعذر رفع ${res.failedCount} سجل للسحابة: ${res.errors[0] || 'يرجى المحاولة مجدداً'}`);
+      } else {
+        setToastMessage('كافة السجلات المحلية متزامنة بالفعل مع قاعدة البيانات السحابية ✅');
+      }
+    } catch (err: any) {
+      setToastMessage(`حدث خطأ أثناء المزامنة السحابية: ${err?.message || 'خطأ غير متوقع'}`);
+    } finally {
+      setIsSyncingLocalToCloud(false);
+    }
+  }, [
+    isSyncingLocalToCloud,
+    refetchEtahaRecords,
+    refetchVodafoneRecords,
+    refetchOrangeRecords,
+    refetchTahawolRecords,
+    refreshUnsyncedCount,
+  ]);
 
   // Instant handler for adding/editing records with immediate local state reflection
   const handleWeRecordSaved = useCallback((savedRecord: WeRecord) => {
