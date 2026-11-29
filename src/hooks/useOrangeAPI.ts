@@ -70,6 +70,28 @@ function normalizeOrangeCodeKey(code: unknown): string {
   return normalizeCodeKey(bare);
 }
 
+function normalizeOrangeStalledLabel(val: unknown): string {
+  const s = String(val ?? '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  const norm = s
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي');
+  if (
+    norm === 'متعذر' ||
+    norm === 'متعذرات' ||
+    norm === 'تعذر' ||
+    norm === 'متعثر' ||
+    norm === 'متعثرات' ||
+    norm.includes('متعذر') ||
+    norm.includes('متعثر')
+  ) {
+    return 'متعذرات';
+  }
+  return s;
+}
+
 export function normalizeOrangeRecord(raw: any): OrangeRecord {
   const base: Record<string, any> =
     raw && typeof raw === 'object'
@@ -87,9 +109,10 @@ export function normalizeOrangeRecord(raw: any): OrangeRecord {
   const execSec = normalizeSectorName(base['قطاع التنفيذ'] || base.execution_sector || sec || '');
   const central = String(base['سنترال الربط'] ?? base.central ?? '').trim();
   const governorate = String(base['المحافظه'] ?? base['المحافظة'] ?? base.governorate ?? '').trim();
-  const status = String(
+  const status = normalizeOrangeStalledLabel(
     base['التصنيف'] ?? base['التصنيف (مدني)'] ?? base.general_status ?? base.status ?? base.classification ?? ''
-  ).trim();
+  );
+  const civilStatus = normalizeOrangeStalledLabel(base['التصنيف (مدني)'] ?? status);
 
   return {
     ...base,
@@ -106,7 +129,7 @@ export function normalizeOrangeRecord(raw: any): OrangeRecord {
     ...(execSec ? { 'قطاع التنفيذ': execSec, execution_sector: execSec } : {}),
     ...(central ? { 'سنترال الربط': central, central } : {}),
     ...(governorate ? { 'المحافظه': governorate, governorate } : {}),
-    ...(status ? { 'التصنيف': status, 'التصنيف (مدني)': base['التصنيف (مدني)'] || status, classification: status } : {}),
+    ...(status ? { 'التصنيف': status, 'التصنيف (مدني)': civilStatus || status, classification: status } : {}),
   };
 }
 
@@ -140,7 +163,7 @@ export function mapOrangeRecordToSiteRecord(rawInput: OrangeRecord, index = 0): 
     executionCategory = 'Blocked / On Hold';
     progressPercent = 30;
   } else if (rawTasneef.includes('متعذر') || rawTasneef.includes('تعذر') || rawTasneef.includes('متعثر') || rawTasneef.includes('متعذرات')) {
-    status = 'متعذر';
+    status = 'متعذرات';
     executionCategory = 'Blocked / On Hold';
     progressPercent = 15;
   } else if (rawTasneef.includes('كهرب')) {

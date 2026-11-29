@@ -883,6 +883,9 @@ export const Dashboard: React.FC = () => {
             const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
             return !(rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب'));
           }
+          if (fs === 'متعذرات' || fs === 'متعذر') {
+            return siteCat === 'متعذر' || siteStatus === 'متعذرات' || siteStatus === 'متعذر' || siteCls === 'متعذرات' || siteCls === 'متعذر';
+          }
           if (siteCat === fs || siteStatus === fs || siteCls === fs) return true;
           if (fs === 'المكتمل' || fs === 'Completed') return isClassificationCompleted(siteCat);
           if (fs === 'متعذر / معوقات' || fs === 'Blocked / On Hold') return isClassificationBlocked(siteCat);
@@ -938,7 +941,12 @@ export const Dashboard: React.FC = () => {
       if (activeClassifications.length > 0) {
         const siteCat = getSiteClassification(site);
         const rawCls = String(site.classification || site.rawRecord?.['التصنيف'] || site.rawRecord?.['التصنيف (مدني)'] || '').trim();
-        const matchCls = activeClassifications.some((fc) => siteCat === fc || rawCls === fc);
+        const matchCls = activeClassifications.some((fc) => {
+          if (fc === 'متعذرات' || fc === 'متعذر') {
+            return siteCat === 'متعذر' || rawCls === 'متعذرات' || rawCls === 'متعذر';
+          }
+          return siteCat === fc || rawCls === fc;
+        });
         if (!matchCls) return false;
       }
 
@@ -1008,8 +1016,14 @@ export const Dashboard: React.FC = () => {
 
   // Compute status breakdown table and donut chart data (strictly based on the exact classifications present in the uploaded Excel data)
   const statusSummaries = useMemo(() => {
-    return calculateStatusSummaries(filteredSites);
-  }, [filteredSites]);
+    const base = calculateStatusSummaries(filteredSites);
+    if (filters.company === 'Orange') {
+      return base.map((row) =>
+        row.status === 'متعذر' ? { ...row, status: 'متعذرات' } : row
+      );
+    }
+    return base;
+  }, [filteredSites, filters.company]);
 
   // Scope dataset for KPI cards & Status Tabs (scoped to sector/admin/search, without status filter so tabs reflect active distribution)
   const kpiScopeSites = useMemo(() => {

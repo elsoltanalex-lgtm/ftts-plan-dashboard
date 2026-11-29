@@ -532,6 +532,7 @@ export const Filters: React.FC<FiltersProps> = ({
       return competentScopedSites.filter((s) => {
         const cls = String(s.classification || s.rawRecord?.['التصنيف'] || s.rawRecord?.['التصنيف (مدني)'] || '').trim();
         const siteCat = getSiteClassification(s);
+        if (activeCls.includes('متعذرات') && (siteCat === 'متعذر' || cls === 'متعذر' || cls === 'متعذرات')) return true;
         return activeCls.includes(cls) || activeCls.includes(siteCat);
       });
     }

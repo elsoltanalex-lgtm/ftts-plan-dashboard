@@ -87,40 +87,40 @@ export function extractSiteDetailedReason(site: SiteRecord, kind: BreakdownKind)
   const candidates: unknown[] =
     kind === 'obstacles'
       ? [
-          raw['اسباب المعوق'],
-          raw['أسباب المعوق'],
-          raw['سبب المعوق'],
-          raw['سبب المعوقات'],
-          raw['اسباب المعوقات'],
-          raw['أسباب المعوقات'],
-          raw['سبب المعوق او التعذر'],
-          raw['اسباب التعّذر'],
-          raw['اسباب التعذر'],
-          raw['أسباب التعذر'],
-          raw['سبب التعذر'],
-          raw['الموقف التفصيلي'],
-          raw['الموقف التنفيذي'],
-          site.obstacleReason,
-          (site as any).obstacleType,
-          raw['الملاحظات'],
-          site.notes,
-        ]
+        raw['اسباب المعوق'],
+        raw['أسباب المعوق'],
+        raw['سبب المعوق'],
+        raw['سبب المعوقات'],
+        raw['اسباب المعوقات'],
+        raw['أسباب المعوقات'],
+        raw['سبب المعوق او التعذر'],
+        raw['اسباب التعّذر'],
+        raw['اسباب التعذر'],
+        raw['أسباب التعذر'],
+        raw['سبب التعذر'],
+        raw['الموقف التفصيلي'],
+        raw['الموقف التنفيذي'],
+        site.obstacleReason,
+        (site as any).obstacleType,
+        raw['الملاحظات'],
+        site.notes,
+      ]
       : [
-          raw['اسباب التعّذر'],
-          raw['اسباب التعذر'],
-          raw['أسباب التعذر'],
-          raw['سبب التعذر'],
-          raw['سبب المعوق او التعذر'],
-          raw['اسباب المعوق'],
-          raw['أسباب المعوق'],
-          raw['سبب المعوق'],
-          raw['الموقف التفصيلي'],
-          raw['الموقف التنفيذي'],
-          site.obstacleReason,
-          (site as any).obstacleType,
-          raw['الملاحظات'],
-          site.notes,
-        ];
+        raw['اسباب التعّذر'],
+        raw['اسباب التعذر'],
+        raw['أسباب التعذر'],
+        raw['سبب التعذر'],
+        raw['سبب المعوق او التعذر'],
+        raw['اسباب المعوق'],
+        raw['أسباب المعوق'],
+        raw['سبب المعوق'],
+        raw['الموقف التفصيلي'],
+        raw['الموقف التنفيذي'],
+        site.obstacleReason,
+        (site as any).obstacleType,
+        raw['الملاحظات'],
+        site.notes,
+      ];
 
   for (const c of candidates) {
     const cleaned = cleanReasonText(c);
@@ -142,7 +142,10 @@ export function buildReasonBreakdown(
 
   const matchingSites = sites.filter((site) => {
     if (!site) return false;
-    return getSiteClassification(site) === statusLabel;
+    const cat = getSiteClassification(site);
+    if (cat === statusLabel) return true;
+    if ((statusLabel === 'متعذرات' || statusLabel === 'متعذر') && cat === 'متعذر') return true;
+    return false;
   });
 
   const totalCount = matchingSites.length;

@@ -179,7 +179,7 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
     },
     {
       id: 'kpi-stalled',
-      title: 'متعذر',
+      title: companyVariant === 'Orange' ? 'متعذرات' : 'متعذر',
       titleEn: 'Stalled',
       value: kpis.stalledSites ?? kpis.stalledCount ?? 0,
       subValue: `${((((kpis.stalledSites ?? kpis.stalledCount ?? 0)) / total) * 100).toFixed(1)}% من الإجمالي`,
@@ -189,8 +189,8 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
       bgColor: 'bg-rose-50/80',
       borderColor: 'border-rose-200',
       ringColor: 'ring-rose-500',
-      filterTarget: 'متعذر',
-      isActive: activeList.includes('متعذر'),
+      filterTarget: companyVariant === 'Orange' ? 'متعذرات' : 'متعذر',
+      isActive: activeList.includes('متعذر') || activeList.includes('متعذرات'),
     },
     {
       id: 'kpi-obstacles',

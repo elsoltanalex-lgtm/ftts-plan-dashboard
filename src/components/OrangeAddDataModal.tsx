@@ -173,7 +173,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
     return normalizeOrangeClassification(formData['التصنيف (مدني)']);
   }, [formData]);
 
-  const isStalled = currentClassification === 'متعذر';
+  const isStalled = currentClassification === 'متعذرات' || currentClassification === 'متعذر';
   const isObstacle = currentClassification === 'معوقات';
   const isCompleted =
     currentClassification === 'تم الانتهاء مدني' ||
