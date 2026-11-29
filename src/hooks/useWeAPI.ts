@@ -107,9 +107,18 @@ async function fetchAllRowsFromCandidateTables(): Promise<{ rows: any[]; tableNa
             const sc = String(r.site_code || r['site code'] || '').trim().toUpperCase();
             const id = String(r.id || '').trim().toUpperCase();
             if (isSystemSyncRecord(sc, id)) return false;
-            // Exclude Orange / Vodafone records stored in shared fallback table
+            // Strictly exclude non-WE module records stored in shared `we_records` table
             const rowCompany = String(r.data?.company || r.company || '').trim().toLowerCase();
-            if (rowCompany === 'orange' || rowCompany === 'vodafone') return false;
+            if (rowCompany && rowCompany !== 'we' && rowCompany !== 'telecom egypt') return false;
+            if (
+              sc.startsWith('ETAH-') ||
+              sc.startsWith('DT-') ||
+              sc.startsWith('VDF-') ||
+              sc.startsWith('ORG-') ||
+              sc.startsWith('ORANGE-')
+            ) {
+              return false;
+            }
             return true;
           });
           return { rows: validRows, tableName: table };
