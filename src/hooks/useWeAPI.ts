@@ -612,8 +612,30 @@ export async function saveRecord(
     // Avoid duplicating large Base64 data URLs across two keys in the JSONB payload
     const safeAttachmentUrl = isInlineDataUrl ? '' : docUrl;
     const actor = getActiveActor();
+    const isWeObstacleOrStalled =
+      String(activity || '').includes('متعذر') ||
+      String(activity || '').includes('تعذر') ||
+      String(activity || '').includes('معوق');
+    const unifiedWeReason = isWeObstacleOrStalled
+      ? String(
+          record['اسباب التعذر'] ||
+          (record as any)['اسباب التعّذر'] ||
+          (record as any)['أسباب التعذر'] ||
+          (record as any)['اسباب المعوق'] ||
+          (record as any)['أسباب المعوق'] ||
+          (record as any).obstacleReason ||
+          ''
+        ).trim()
+      : String(record['اسباب التعذر'] || 'لا يوجد تعذر').trim();
     const fullData: WeRecord = {
       ...record,
+      'اسباب التعذر': unifiedWeReason,
+      'اسباب التعّذر': unifiedWeReason,
+      'أسباب التعذر': unifiedWeReason,
+      'اسباب المعوق': isWeObstacleOrStalled ? unifiedWeReason : '',
+      'أسباب المعوق': isWeObstacleOrStalled ? unifiedWeReason : '',
+      'سبب المعوق او التعذر': isWeObstacleOrStalled ? unifiedWeReason : '',
+      obstacleReason: unifiedWeReason,
       documentUrl: docUrl,
       attachmentUrl: safeAttachmentUrl || docUrl,
       'المستند': record['المستند'] || (docUrl ? `Doc-${siteCode}.pdf` : ''),

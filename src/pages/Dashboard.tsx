@@ -758,6 +758,26 @@ export const Dashboard: React.FC = () => {
     return base.filter((site) => isRecordInSector(user.sector, site));
   }, [currentScopeData, user, deletedSiteCodes]);
 
+  // Keep customDetailsModal rows live-synced with authorizedScopeData so edits made from
+  // "جدول حصر الموقف والمسارات" -> "متعذرات" -> Edit immediately update the open SiteDetailsModal.
+  const resolvedCustomDetailsSites = useMemo<SiteRecord[] | null>(() => {
+    if (!customDetailsModal) return null;
+    const liveByKey = new Map<string, SiteRecord>();
+    const liveByCode = new Map<string, SiteRecord>();
+    for (const s of authorizedScopeData) {
+      const code = String(s?.siteCode || '').trim().toUpperCase();
+      if (!code) continue;
+      const comp = String(s?.company || '').trim().toUpperCase();
+      liveByKey.set(`${comp}::${code}`, s);
+      if (!liveByCode.has(code)) liveByCode.set(code, s);
+    }
+    return customDetailsModal.sites.map((snap) => {
+      const code = String(snap?.siteCode || '').trim().toUpperCase();
+      const comp = String(snap?.company || '').trim().toUpperCase();
+      return liveByKey.get(`${comp}::${code}`) || liveByCode.get(code) || snap;
+    });
+  }, [customDetailsModal, authorizedScopeData]);
+
   // Matching sites for Quick Delete Modal
   const matchingDeleteSites = useMemo(() => {
     const q = (quickDeleteSearch || '').toLowerCase().trim();
@@ -2166,7 +2186,7 @@ export const Dashboard: React.FC = () => {
             setIsDetailsModalOpen(false);
             setCustomDetailsModal(null);
           }}
-          sites={customDetailsModal ? customDetailsModal.sites : filteredSites}
+          sites={resolvedCustomDetailsSites ?? filteredSites}
           activeStatusFilter={customDetailsModal ? customDetailsModal.title : (modalFilterStatus || filters.status || undefined)}
           onEditSite={isViewer ? undefined : (siteCode) => {
             try {
@@ -2211,7 +2231,7 @@ export const Dashboard: React.FC = () => {
 
               if (matched?.company === 'Orange') {
                 const orgRec = orangeRecords.find(
-                  (r) => String(r?.['Site code'] || r?.['Site Code'] || r?.siteCode || '').trim().toUpperCase() === targetCode
+                  (r) => String(r?.['Site code'] || r?.['site code'] || r?.[' Site code'] || r?.['Site Code'] || r?.siteCode || r?.HUBID || '').trim().toUpperCase() === targetCode
                 ) || (matched?.rawRecord as OrangeRecord) || null;
                 setOrangeEditingSiteCode(targetCode);
                 setOrangeEditingRecord(orgRec);
@@ -2222,7 +2242,7 @@ export const Dashboard: React.FC = () => {
 
               if (matched?.company === 'Vodafone') {
                 const vdfRec = vodafoneRecords.find(
-                  (r) => String(r?.['Site code'] || r?.['site code'] || r?.siteCode || '').trim().toUpperCase() === targetCode
+                  (r) => String(r?.['Site code'] || r?.['site code'] || r?.[' Site code'] || r?.siteCode || '').trim().toUpperCase() === targetCode
                 ) || (matched?.rawRecord as VodafoneRecord) || null;
                 setVodafoneEditingSiteCode(targetCode);
                 setVodafoneEditingRecord(vdfRec);
@@ -2232,9 +2252,9 @@ export const Dashboard: React.FC = () => {
               }
 
               if (matched) {
-                const weRaw = (matched?.rawRecord as WeRecord) || weCentralRecords.find(
+                const weRaw = weCentralRecords.find(
                   (r) => String(r?.['site code'] || r?.['Site code'] || (r as any)?.site_code || '').trim().toUpperCase() === targetCode
-                );
+                ) || (matched?.rawRecord as WeRecord);
                 const rawSiteStatus = String(weRaw?.['Site Status'] || weRaw?.['حالة الموقع'] || (matched.rawRecord?.['Site Status']) || '').replace(/\s+/g, ' ').trim();
                 const cleanSiteStatus = rawSiteStatus && !isClassificationValue(rawSiteStatus) ? rawSiteStatus : 'ON AIR';
                 const rawTasneef = weRaw?.['التصنيف'] || matched.classification || 'جاري مدني';

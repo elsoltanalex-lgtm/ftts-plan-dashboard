@@ -189,7 +189,16 @@ export function mapOrangeRecordToSiteRecord(rawInput: OrangeRecord, index = 0): 
   const generalAdmin = String(r['الادارة العامة لتنفيذ الشبكات'] || r['الادارة العامة للتنفيذ'] || r['الادارة العامة'] || 'الإدارة العامة لتنفيذ الشبكات').trim();
   const subSector = normalizeSectorName(String(r['قطاع التنفيذ'] || r['قطاع المناطق'] || r['القطاع'] || 'إدارة مختصة').trim()) || 'إدارة مختصة';
   const competentAdmin = String(r['ادارة التنفيذ الفرعية'] || r['الادارة العامة للمنطقة'] || r['المنطقة'] || 'إدارة المنطقة').trim();
-  const obstacleReason = String(r['اسباب المعوق'] || r['اسباب التعّذر'] || r['اسباب التعذر'] || r['نوع المعوق المدني'] || r['الملاحظات'] || 'لا يوجد تعذر').trim();
+  const obstacleReason = String(
+    r['نوع المعوق المدني'] ||
+    r['اسباب التعّذر'] ||
+    r['اسباب التعذر'] ||
+    (r as any)['أسباب التعذر'] ||
+    r['اسباب المعوق'] ||
+    (r as any)['أسباب المعوق'] ||
+    r['الملاحظات'] ||
+    'لا يوجد تعذر'
+  ).trim();
   const expectedDate = r['التاريخ المتوقع للانتهاء'] || (r['خطة'] ? `${r['خطة']}-12-31` : '2026-12-31');
 
   return {
@@ -212,7 +221,8 @@ export function mapOrangeRecordToSiteRecord(rawInput: OrangeRecord, index = 0): 
     responsibility: String(r['مسئولية التنفيذ'] || r['مسئوليه التنفيذ'] || 'التنفيذ').trim(),
     classification: rawTasneef || 'FTTS Rollout',
     obstacleReason,
-    obstacleType: String(r['اسباب التعّذر'] || r['اسباب التعذر'] || '').trim(),
+    obstacleType: String(r['نوع المعوق المدني'] || r['اسباب التعّذر'] || r['اسباب التعذر'] || r['اسباب المعوق'] || '').trim(),
+    obstacleDetails: String(r['توضيح تفاصيل المعوق و المتعذر '] || (r as any).obstacleDetails || '').trim(),
     deliveryArea: String(r['تاكيد التسليم للمنطقه'] || '').trim(),
     electricalClassification: String(r['التصنيف (كهربي)'] || '').trim(),
     electricalStage: String(r['المرحله الكهربيه'] || '').trim(),
@@ -452,6 +462,29 @@ export function useOrangeAPI() {
       const canonSec = normalizeSectorName(
         record['رئاسة قطاعات التنفيذ'] || record['رئاسة القطاعات '] || record['رئاسة القطاعات'] || record['قطاع التنفيذ'] || ''
       );
+      const canonTasneef =
+        normalizeOrangeStalledLabel(record['التصنيف (مدني)'] || record['التصنيف'] || '') || 'جاري المعاينة';
+      const isObstacleOrStalled =
+        canonTasneef.includes('متعذر') ||
+        canonTasneef.includes('تعذر') ||
+        canonTasneef.includes('متعثر') ||
+        canonTasneef.includes('معوق');
+      const unifiedReason = isObstacleOrStalled
+        ? String(
+            record['نوع المعوق المدني'] ||
+            record['اسباب التعّذر'] ||
+            record['اسباب التعذر'] ||
+            (record as any)['أسباب التعذر'] ||
+            record['اسباب المعوق'] ||
+            (record as any)['أسباب المعوق'] ||
+            (record as any).obstacleReason ||
+            ''
+          ).trim()
+        : '';
+      const unifiedDetails = isObstacleOrStalled
+        ? String(record['توضيح تفاصيل المعوق و المتعذر '] || (record as any).obstacleDetails || '').trim()
+        : '';
+
       const actor = getActiveActor();
       const enriched: OrangeRecord = normalizeOrangeRecord({
         ...record,
@@ -468,9 +501,18 @@ export function useOrangeAPI() {
           'رئاسة القطاعات': canonSec,
           'قطاع التنفيذ': canonSec,
         } : {}),
-        'التصنيف': normalizeOrangeStalledLabel(record['التصنيف'] || record['التصنيف (مدني)'] || '') || 'جاري المعاينة',
-        'التصنيف (مدني)': normalizeOrangeStalledLabel(record['التصنيف (مدني)'] || record['التصنيف'] || '') || 'جاري المعاينة',
-        classification: normalizeOrangeStalledLabel(record['التصنيف'] || record['التصنيف (مدني)'] || '') || 'جاري المعاينة',
+        'التصنيف': canonTasneef,
+        'التصنيف (مدني)': canonTasneef,
+        classification: canonTasneef,
+        'نوع المعوق المدني': unifiedReason,
+        'اسباب التعّذر': unifiedReason,
+        'اسباب التعذر': unifiedReason,
+        'أسباب التعذر': unifiedReason,
+        'اسباب المعوق': unifiedReason,
+        'أسباب المعوق': unifiedReason,
+        obstacleReason: unifiedReason,
+        'توضيح تفاصيل المعوق و المتعذر ': unifiedDetails,
+        obstacleDetails: unifiedDetails,
         documentUrl: docUrl,
         attachmentUrl: isInlineDataUrl ? '' : docUrl,
         'المستند': record['المستند'] || (docUrl ? `Doc-Orange-${code}.pdf` : ''),

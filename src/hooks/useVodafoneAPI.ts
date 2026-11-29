@@ -365,6 +365,22 @@ export function useVodafoneAPI() {
       const canonSector = normalizeSectorName(
         record['رئاسة قطاعات التنفيذ'] || record['قطاع التنفيذ'] || ''
       );
+      const canonVdfTasneef = String(record['التصنيف'] || '').trim() || 'جاري العمل مدني';
+      const isVdfObstacleOrStalled =
+        canonVdfTasneef.includes('متعذر') ||
+        canonVdfTasneef.includes('تعذر') ||
+        canonVdfTasneef.includes('معوق');
+      const unifiedVdfReason = isVdfObstacleOrStalled
+        ? String(
+            record['اسباب التعذر'] ||
+            record['اسباب التعّذر'] ||
+            (record as any)['أسباب التعذر'] ||
+            record['اسباب المعوق'] ||
+            (record as any)['أسباب المعوق'] ||
+            (record as any).obstacleReason ||
+            ''
+          ).trim()
+        : '';
 
       const enriched: VodafoneRecord = normalizeVodafoneSector({
         ...record,
@@ -378,8 +394,14 @@ export function useVodafoneAPI() {
           'رئاسة قطاعات التنفيذ': canonSector,
           'قطاع التنفيذ': canonSector,
         } : {}),
-        'التصنيف': String(record['التصنيف'] || '').trim() || 'جاري العمل مدني',
-        classification: String(record['التصنيف'] || '').trim() || 'جاري العمل مدني',
+        'التصنيف': canonVdfTasneef,
+        classification: canonVdfTasneef,
+        'اسباب التعذر': unifiedVdfReason,
+        'اسباب التعّذر': unifiedVdfReason,
+        'أسباب التعذر': unifiedVdfReason,
+        'اسباب المعوق': unifiedVdfReason,
+        'أسباب المعوق': unifiedVdfReason,
+        obstacleReason: unifiedVdfReason,
         documentUrl: docUrl,
         attachmentUrl: isInlineDataUrl ? '' : docUrl,
         'المستند': record['المستند'] || (docUrl ? `Doc-${code}.pdf` : ''),

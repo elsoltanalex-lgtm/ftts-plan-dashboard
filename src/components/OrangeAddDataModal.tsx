@@ -249,7 +249,30 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       );
 
       const canonSec = normalizeSectorName(matchedSite.sector || matchedSite.executionSector || '');
+      const rawRec = (matchedSite.rawRecord || {}) as Record<string, any>;
+      const rawId = rawRec._id;
+      const validRawUuid =
+        typeof rawId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId)
+          ? rawId
+          : undefined;
+      const hydratedReason = String(
+        rawRec['نوع المعوق المدني'] ||
+        rawRec['اسباب التعّذر'] ||
+        rawRec['اسباب التعذر'] ||
+        rawRec['أسباب التعذر'] ||
+        rawRec['اسباب المعوق'] ||
+        rawRec['أسباب المعوق'] ||
+        (matchedSite.obstacleReason && matchedSite.obstacleReason !== 'لا يوجد تعذر' ? matchedSite.obstacleReason : '') ||
+        ''
+      ).trim();
+      const hydratedDetails = String(
+        rawRec['توضيح تفاصيل المعوق و المتعذر '] ||
+        rawRec.obstacleDetails ||
+        matchedSite.obstacleDetails ||
+        ''
+      ).trim();
       const rec: OrangeRecord = {
+        ...rawRec,
         'Site code': matchedSite.siteCode,
         specialTarget: isSpecial,
         special_target: isSpecial,
@@ -270,9 +293,13 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         العنوان: matchedSite.siteName || '',
         'احدثيات خط العرض': matchedSite.lat || '',
         'احدثيات خط الطول': matchedSite.lng || '',
-        'التصنيف (مدني)': matchedSite.classification || 'جاري المعاينة',
-        'نوع المعوق المدني': matchedSite.obstacleReason || '',
-        'توضيح تفاصيل المعوق و المتعذر ': matchedSite.obstacleDetails || '',
+        'التصنيف (مدني)': normalizeOrangeClassification(matchedSite.classification || 'جاري المعاينة'),
+        'نوع المعوق المدني': hydratedReason,
+        'اسباب التعّذر': hydratedReason,
+        'اسباب التعذر': hydratedReason,
+        'أسباب التعذر': hydratedReason,
+        'اسباب المعوق': hydratedReason,
+        'توضيح تفاصيل المعوق و المتعذر ': hydratedDetails,
         'تاكيد التسليم للمنطقه': matchedSite.deliveryArea || 'لم يتم التسليم',
         'موقف التسليم لاورنچ': matchedSite.deliveryOrange || 'لم يتم التسليم لاورنچ',
         'ملاحظات التسليمات': matchedSite.deliveryNotes || '',
@@ -281,7 +308,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         documentUrl: matchedSite.documentUrl || matchedSite.attachmentUrl || '',
         'التاريخ المتوقع للانتهاء': matchedSite.expectedDate || '',
         الملاحظات: matchedSite.notes || '',
-        _id: matchedSite.id,
+        _id: validRawUuid || matchedSite.id,
       };
 
       setMasterRecord(rec);
@@ -365,6 +392,15 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       const canonSec = normalizeSectorName(
         initialRecord['رئاسة قطاعات التنفيذ'] || initialRecord['رئاسة القطاعات '] || initialRecord['رئاسة القطاعات'] || initialRecord['قطاع التنفيذ'] || ''
       );
+      const hydratedInitialReason = String(
+        initialRecord['نوع المعوق المدني'] ||
+        initialRecord['اسباب التعّذر'] ||
+        initialRecord['اسباب التعذر'] ||
+        (initialRecord as any)['أسباب التعذر'] ||
+        initialRecord['اسباب المعوق'] ||
+        (initialRecord as any)['أسباب المعوق'] ||
+        ''
+      ).trim();
       setFormData({
         ...initialRecord,
         ...(canonSec ? {
@@ -376,7 +412,8 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
-        'التصنيف (مدني)': normalizeOrangeClassification(initialRecord['التصنيف (مدني)']),
+        'التصنيف (مدني)': normalizeOrangeClassification(initialRecord['التصنيف (مدني)'] || initialRecord['التصنيف']),
+        'نوع المعوق المدني': hydratedInitialReason,
       });
       setActiveMode('edit');
       setStep('fill-form');
@@ -500,6 +537,28 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
           ? formData._id
           : undefined;
 
+      const finalTasneef = normalizeOrangeClassification(
+        formData['التصنيف (مدني)'] || formData['التصنيف'] || 'جاري المعاينة'
+      );
+      const isObstacleOrStalled =
+        finalTasneef.includes('متعذر') ||
+        finalTasneef.includes('تعذر') ||
+        finalTasneef.includes('متعثر') ||
+        finalTasneef.includes('معوق');
+      const finalReason = isObstacleOrStalled
+        ? String(
+            formData['نوع المعوق المدني'] ||
+            formData['اسباب التعّذر'] ||
+            formData['اسباب التعذر'] ||
+            (formData as any)['أسباب التعذر'] ||
+            formData['اسباب المعوق'] ||
+            ''
+          ).trim()
+        : '';
+      const finalObstacleDetails = isObstacleOrStalled
+        ? String(formData['توضيح تفاصيل المعوق و المتعذر '] || (formData as any).obstacleDetails || '').trim()
+        : '';
+
       const payload: OrangeRecord = {
         ...formData,
         ...(existingUuid ? { _id: existingUuid } : {}),
@@ -515,7 +574,17 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         'الادارة العامة': formData['الادارة العامة للتنفيذ'] || formData['الادارة العامة'] || '',
         'الادارة العامة للتنفيذ': formData['الادارة العامة للتنفيذ'] || formData['الادارة العامة'] || '',
         'الادارة العامة لتنفيذ الشبكات': formData['الادارة العامة للتنفيذ'] || formData['الادارة العامة'] || '',
-        'التصنيف': formData['التصنيف (مدني)'] || formData['التصنيف'] || 'جاري المعاينة',
+        'التصنيف': finalTasneef,
+        'التصنيف (مدني)': finalTasneef,
+        'نوع المعوق المدني': finalReason,
+        'اسباب التعّذر': finalReason,
+        'اسباب التعذر': finalReason,
+        'أسباب التعذر': finalReason,
+        'اسباب المعوق': finalReason,
+        'أسباب المعوق': finalReason,
+        obstacleReason: finalReason,
+        'توضيح تفاصيل المعوق و المتعذر ': finalObstacleDetails,
+        obstacleDetails: finalObstacleDetails,
         documentUrl: docUrl,
         specialTarget: isSpecial,
         special_target: isSpecial,

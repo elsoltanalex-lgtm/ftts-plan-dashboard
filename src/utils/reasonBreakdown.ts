@@ -87,6 +87,7 @@ export function extractSiteDetailedReason(site: SiteRecord, kind: BreakdownKind)
   const candidates: unknown[] =
     kind === 'obstacles'
       ? [
+        raw['نوع المعوق المدني'],
         raw['اسباب المعوق'],
         raw['أسباب المعوق'],
         raw['سبب المعوق'],
@@ -94,8 +95,8 @@ export function extractSiteDetailedReason(site: SiteRecord, kind: BreakdownKind)
         raw['اسباب المعوقات'],
         raw['أسباب المعوقات'],
         raw['سبب المعوق او التعذر'],
-        raw['اسباب التعّذر'],
         raw['اسباب التعذر'],
+        raw['اسباب التعّذر'],
         raw['أسباب التعذر'],
         raw['سبب التعذر'],
         raw['الموقف التفصيلي'],
@@ -106,8 +107,9 @@ export function extractSiteDetailedReason(site: SiteRecord, kind: BreakdownKind)
         site.notes,
       ]
       : [
-        raw['اسباب التعّذر'],
+        raw['نوع المعوق المدني'],
         raw['اسباب التعذر'],
+        raw['اسباب التعّذر'],
         raw['أسباب التعذر'],
         raw['سبب التعذر'],
         raw['سبب المعوق او التعذر'],
