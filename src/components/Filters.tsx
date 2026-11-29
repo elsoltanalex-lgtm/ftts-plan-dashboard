@@ -527,6 +527,25 @@ export const Filters: React.FC<FiltersProps> = ({
                 return 'جاري كهربي';
               }
             }
+            // Orange removes "تم التشغيل" & "تم مدني", splits in-progress into "جاري كهربي" & "جاري مدني", and keeps "متعذرات" unified
+            if (s.company === 'Orange') {
+              const normOrg = rawCls.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+              if (normOrg.includes('الانتهاء مدني') || normOrg === 'تم مدني' || normOrg.includes('تم مدني')) {
+                return 'جاري كهربي';
+              }
+              if (normOrg.includes('تشغيل') || normOrg.includes('فايبر') || normOrg.includes('فيبر') || normOrg.includes('انتهاء') || normOrg.includes('تسليم')) {
+                return 'تم الانتهاء';
+              }
+              if (normOrg === 'جاري العمل كهربي' || normOrg.includes('كهرب')) {
+                return 'جاري كهربي';
+              }
+              if (normOrg === 'جاري العمل مدني' || normOrg === 'جاري العمل') {
+                return 'جاري مدني';
+              }
+              if (normOrg === 'متعذر' || normOrg === 'متعذرات' || normOrg === 'تعذر') {
+                return 'متعذرات';
+              }
+            }
             return rawCls;
           })
           .filter((c) => Boolean(c) && c !== 'غير محدد')

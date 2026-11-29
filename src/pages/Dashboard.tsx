@@ -1054,18 +1054,23 @@ export const Dashboard: React.FC = () => {
 
   // Compute status breakdown table and donut chart data (strictly based on the exact classifications present in the uploaded Excel data)
   const statusSummaries = useMemo(() => {
-    if (filters.company === 'WE') {
+    if (filters.company === 'WE' || filters.company === 'Orange') {
+      const isOrangeView = filters.company === 'Orange';
       const totalSites = filteredSites.length || 1;
       const countMap = new Map<string, { count: number; links: number }>();
       filteredSites.forEach((site) => {
         let category = getSiteClassification(site);
         if (!category || category === 'غير محدد') return;
-        if (category === 'تم مدني') {
+        if (isOrangeView && category === 'تم التشغيل فايبر') {
+          category = 'تم الانتهاء';
+        } else if (category === 'تم مدني') {
           category = 'جاري كهربي';
         } else if (category === 'جاري العمل') {
           const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
           const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
           category = rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب') ? 'جاري كهربي' : 'جاري مدني';
+        } else if (isOrangeView && category === 'متعذر') {
+          category = 'متعذرات';
         }
         const entry = countMap.get(category) || { count: 0, links: 0 };
         entry.count += 1;
@@ -1092,13 +1097,7 @@ export const Dashboard: React.FC = () => {
         };
       });
     }
-    const base = calculateStatusSummaries(filteredSites);
-    if (filters.company === 'Orange') {
-      return base.map((row) =>
-        row.status === 'متعذر' ? { ...row, status: 'متعذرات' } : row
-      );
-    }
-    return base;
+    return calculateStatusSummaries(filteredSites);
   }, [filteredSites, filters.company]);
 
   // Scope dataset for KPI cards & Status Tabs (scoped to sector/admin/search, without status filter so tabs reflect active distribution)

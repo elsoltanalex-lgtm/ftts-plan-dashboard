@@ -138,43 +138,56 @@ export function mapOrangeRecordToSiteRecord(rawInput: OrangeRecord, index = 0): 
   const code = extractOrangeSiteCode(r) || `ORG-${index + 1}`;
   const rawTasneef = String(r['التصنيف'] || r['التصنيف (مدني)'] || '').trim();
 
+  const normTasneef = rawTasneef.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+  const rawElecCls = String(r['التصنيف (كهربي)'] || '').replace(/\s+/g, ' ').trim();
+
   let status = 'جاري المعاينة';
   let executionCategory: 'Completed' | 'In Progress' | 'Blocked / On Hold' | 'Planned' = 'In Progress';
   let progressPercent = 20;
 
-  if (rawTasneef.includes('تشغيل') || rawTasneef.includes('فيبر') || rawTasneef.includes('فايبر') || rawTasneef === 'مشغل') {
-    status = 'تم التشغيل فايبر';
-    executionCategory = 'Completed';
-    progressPercent = 100;
-  } else if (rawTasneef === 'تم مدني' || (rawTasneef.includes('مدني') && (rawTasneef.startsWith('تم') || rawTasneef.includes('تم ')) && !rawTasneef.includes('انتهاء'))) {
-    status = 'تم مدني';
-    executionCategory = 'Completed';
-    progressPercent = 85;
-  } else if (rawTasneef.includes('تسليم') || rawTasneef.includes('انتهاء') || rawTasneef.includes('مكتمل')) {
-    status = 'تم الانتهاء';
-    executionCategory = 'Completed';
-    progressPercent = 100;
-  } else if (rawTasneef.includes('تصاريح') || rawTasneef.includes('تصريح')) {
-    status = 'جاري تصاريح';
-    executionCategory = 'In Progress';
-    progressPercent = 40;
-  } else if (rawTasneef.includes('معوق')) {
-    status = 'معوقات';
-    executionCategory = 'Blocked / On Hold';
-    progressPercent = 30;
-  } else if (rawTasneef.includes('متعذر') || rawTasneef.includes('تعذر') || rawTasneef.includes('متعثر') || rawTasneef.includes('متعذرات')) {
-    status = 'متعذرات';
-    executionCategory = 'Blocked / On Hold';
-    progressPercent = 15;
-  } else if (rawTasneef.includes('كهرب')) {
+  if (
+    normTasneef.includes('تسليم') ||
+    normTasneef.includes('انتهاء') ||
+    normTasneef.includes('مكتمل') ||
+    normTasneef.includes('تشغيل') ||
+    normTasneef.includes('فيبر') ||
+    normTasneef.includes('فايبر') ||
+    normTasneef === 'مشغل'
+  ) {
+    if (normTasneef.includes('الانتهاء مدني')) {
+      status = 'جاري كهربي';
+      executionCategory = 'In Progress';
+      progressPercent = 75;
+    } else {
+      status = 'تم الانتهاء';
+      executionCategory = 'Completed';
+      progressPercent = 100;
+    }
+  } else if (normTasneef === 'تم مدني' || (normTasneef.includes('مدن') && (normTasneef.startsWith('تم') || normTasneef.includes('تم ')) && !normTasneef.includes('انتهاء'))) {
     status = 'جاري كهربي';
     executionCategory = 'In Progress';
     progressPercent = 75;
-  } else if (rawTasneef.includes('مدن') || rawTasneef.includes('عمل')) {
+  } else if (normTasneef.includes('تصاريح') || normTasneef.includes('تصريح')) {
+    status = 'جاري تصاريح';
+    executionCategory = 'In Progress';
+    progressPercent = 40;
+  } else if (normTasneef.includes('معوق')) {
+    status = 'معوقات';
+    executionCategory = 'Blocked / On Hold';
+    progressPercent = 30;
+  } else if (normTasneef.includes('متعذر') || normTasneef.includes('تعذر') || normTasneef.includes('متعثر') || normTasneef.includes('متعذرات')) {
+    status = 'متعذرات';
+    executionCategory = 'Blocked / On Hold';
+    progressPercent = 15;
+  } else if (normTasneef.includes('كهرب') || rawElecCls.includes('جاري العمل كهرب')) {
+    status = 'جاري كهربي';
+    executionCategory = 'In Progress';
+    progressPercent = 75;
+  } else if (normTasneef.includes('مدن') || normTasneef.includes('عمل')) {
     status = 'جاري مدني';
     executionCategory = 'In Progress';
     progressPercent = 60;
-  } else if (rawTasneef.includes('معاين')) {
+  } else if (normTasneef.includes('معاين')) {
     status = 'جاري المعاينة';
     executionCategory = 'Planned';
     progressPercent = 20;

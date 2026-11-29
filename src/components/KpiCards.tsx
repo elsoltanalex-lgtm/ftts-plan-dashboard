@@ -33,7 +33,9 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
 }) => {
   const isVodafone = companyVariant === 'Vodafone';
   const isWe = companyVariant === 'WE';
-  const splitInProgressCards = isVodafone || isWe;
+  const isOrange = companyVariant === 'Orange';
+  const hideFiberActiveCard = isVodafone || isOrange;
+  const splitInProgressCards = isVodafone || isWe || isOrange;
   const total = kpis.totalSites || 1;
   const activeList = useMemo(() => toFilterArray(activeStatusFilter), [activeStatusFilter]);
   const isAllActive = activeList.length === 0 || activeList.includes('All');
@@ -69,7 +71,7 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
       filterTarget: 'تم الانتهاء',
       isActive: activeList.includes('تم الانتهاء'),
     },
-    ...(!isVodafone
+    ...(!hideFiberActiveCard
       ? [
           {
             id: 'kpi-fiber-active',
@@ -245,7 +247,7 @@ export const KpiCards: React.FC<KpiCardsProps> = ({
       )}
 
       {/* Grid of Status KPI Cards */}
-      <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 ${isVodafone ? 'lg:grid-cols-8' : 'lg:grid-cols-9'} gap-2.5`}>
+      <div className={`grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 ${hideFiberActiveCard ? 'lg:grid-cols-8' : 'lg:grid-cols-9'} gap-2.5`}>
         {cards.map((card) => {
           const IconComponent = card.icon;
           const isClickable = Boolean(card.filterTarget);

@@ -115,17 +115,14 @@ export function isOrangeFieldImmutable(colName: string): boolean {
   return false;
 }
 
-// Approved Classifications for Orange
+// Approved Classifications for Orange (aligned with Orange Excel: no "تم التشغيل" or "تم مدني", split into "جاري كهربي" & "جاري مدني", unified "متعذرات")
 export const ORANGE_APPROVED_CLASSIFICATIONS = [
   'تم الانتهاء',
-  'تم التشغيل فايبر',
-  'تم مدني',
-  'تم الانتهاء مدني',
-  'جاري تصاريح',
+  'جاري كهربي',
   'جاري مدني',
   'جاري المعاينة',
-  'جاري كهربي',
-  'متعذر',
+  'جاري تصاريح',
+  'متعذرات',
   'معوقات',
 ] as const;
 
@@ -158,38 +155,31 @@ export const ORANGE_SUPPORT_ENTITIES = [
 
 export function normalizeOrangeClassification(raw?: string | null): string {
   if (!raw) return 'جاري المعاينة';
-  const trimmed = String(raw).trim();
-  if (trimmed === 'تم الانتهاء') {
+  const trimmed = String(raw).replace(/\s+/g, ' ').trim();
+  const norm = trimmed.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+  if (norm === 'تم الانتهاء' || norm.includes('انتهاء') || norm.includes('تسليم') || norm.includes('تشغيل') || norm.includes('فايبر') || norm.includes('فيبر')) {
+    if (norm.includes('الانتهاء مدني')) return 'جاري كهربي';
     return 'تم الانتهاء';
   }
-  if (trimmed.includes('تشغيل') || trimmed.includes('فايبر') || trimmed.includes('فيبر') || trimmed === 'تم التشغيل') {
-    return 'تم التشغيل فايبر';
-  }
-  if (trimmed === 'تم مدني' || (trimmed.includes('مدني') && trimmed.startsWith('تم') && !trimmed.includes('انتهاء'))) {
-    return 'تم مدني';
-  }
-  if (trimmed === 'تم الانتهاء مدني' || trimmed.includes('الانتهاء مدني')) {
-    return 'تم الانتهاء مدني';
-  }
-  if (trimmed.includes('انتهاء') || trimmed.includes('تسليم')) {
-    return 'تم الانتهاء';
-  }
-  if (trimmed.includes('تصاريح') || trimmed.includes('تصريح')) {
-    return 'جاري تصاريح';
-  }
-  if (trimmed.includes('معاين')) {
-    return 'جاري المعاينة';
-  }
-  if (trimmed.includes('كهرب')) {
+  if (norm === 'تم مدني' || (norm.includes('مدن') && norm.startsWith('تم') && !norm.includes('انتهاء'))) {
     return 'جاري كهربي';
   }
-  if (trimmed.includes('مدن') || trimmed.includes('عمل')) {
+  if (norm.includes('تصاريح') || norm.includes('تصريح')) {
+    return 'جاري تصاريح';
+  }
+  if (norm.includes('معاين')) {
+    return 'جاري المعاينة';
+  }
+  if (norm.includes('كهرب')) {
+    return 'جاري كهربي';
+  }
+  if (norm.includes('مدن') || norm.includes('عمل')) {
     return 'جاري مدني';
   }
-  if (trimmed.includes('متعذر') || trimmed.includes('متعثر') || trimmed.includes('تعذر')) {
-    return 'متعذر';
+  if (norm.includes('متعذر') || norm.includes('متعثر') || norm.includes('تعذر')) {
+    return 'متعذرات';
   }
-  if (trimmed.includes('معوق')) {
+  if (norm.includes('معوق')) {
     return 'معوقات';
   }
   return 'جاري المعاينة';
