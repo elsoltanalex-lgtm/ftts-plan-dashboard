@@ -457,10 +457,10 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
       // Filter Digital Transformation sites by selected general admin if any
       const scopedSites = selectedDeptFilter
         ? sites.filter((s) => {
-            const raw = (s.rawRecord || {}) as Record<string, any>;
-            const ga = String(s.generalAdmin || raw['الادارة العامة للتنفيذ'] || 'غير محدد').trim();
-            return ga === selectedDeptFilter;
-          })
+          const raw = (s.rawRecord || {}) as Record<string, any>;
+          const ga = String(s.generalAdmin || raw['الادارة العامة للتنفيذ'] || 'غير محدد').trim();
+          return ga === selectedDeptFilter;
+        })
         : sites;
 
       const totalCount = scopedSites.length;
@@ -1273,295 +1273,295 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
               </filter>
             </defs>
 
-          {/* Horizontal Gridlines & Y-axis Labels */}
-          {yTicks.map((tick, idx) => (
-            <g key={idx}>
-              <line
-                x1={originX}
-                y1={tick.y}
-                x2={originX + chartWidth}
-                y2={tick.y}
-                stroke={tick.val === 0 ? '#64748b' : '#e2e8f0'}
-                strokeWidth={tick.val === 0 ? '1.75' : '1'}
-                strokeDasharray={tick.val === 0 ? undefined : '3 3'}
-              />
-              <text
-                x={originX - 10}
-                y={tick.y + 4}
-                textAnchor="end"
-                className="text-[11px] font-mono font-bold fill-slate-400"
-              >
-                {tick.val}
-              </text>
-            </g>
-          ))}
-
-          {/* Left Vertical Axis */}
-          <line
-            x1={originX}
-            y1={marginTop}
-            x2={originX}
-            y2={originY}
-            stroke="#64748b"
-            strokeWidth="1.75"
-          />
-
-          {/* Bottom Horizontal Axis Label (Weeks) */}
-          {isAvailability
-            ? availabilityStats.weeklyPoints.map((d) => {
-              const w = d.week;
-              const showTick = w === 1 || w % 5 === 0 || w === totalSteps;
-              if (!showTick) return null;
-              const x = getX(w);
-              const isLast = w === totalSteps;
-              return (
-                <g key={w}>
-                  <line x1={x} y1={originY} x2={x} y2={originY + 5} stroke="#64748b" strokeWidth="1.25" />
-                  <text
-                    x={isLast ? x + 4 : x}
-                    y={originY + 20}
-                    textAnchor={isLast ? 'end' : 'middle'}
-                    className={`text-[10.5px] font-mono ${isLast ? 'font-black fill-teal-700 font-bold' : 'font-semibold fill-slate-500'
-                      }`}
-                  >
-                    {isLast ? `W${w} (Current)` : `W${w}`}
-                  </text>
-                </g>
-              );
-            })
-            : operatorRollout.weeks.map((w, idx) => {
-              const x = getX(idx + 1);
-              const isLast = idx === operatorRollout.weeks.length - 1;
-              return (
-                <g key={w.weekKey}>
-                  <line x1={x} y1={originY} x2={x} y2={originY + 5} stroke="#64748b" strokeWidth="1.25" />
-                  <text
-                    x={isLast ? x + 6 : x}
-                    y={originY + 19}
-                    textAnchor={isLast ? 'end' : 'middle'}
-                    className={`text-[10.5px] font-bold ${isLast ? 'fill-sky-800 font-black' : 'fill-slate-600'
-                      }`}
-                  >
-                    {w.weekDef.shortAr}
-                  </text>
-                  <text
-                    x={isLast ? x + 6 : x}
-                    y={originY + 32}
-                    textAnchor={isLast ? 'end' : 'middle'}
-                    className="text-[9px] font-mono fill-slate-400"
-                  >
-                    {w.weekDef.dateRangeAr.replace(', 2026', '')}
-                  </text>
-                </g>
-              );
-            })}
-
-          {/* Origin (0,0) Intersection Indicator */}
-          <circle cx={originX} cy={originY} r="3.5" fill="#64748b" />
-          <text
-            x={originX - 8}
-            y={originY + 15}
-            textAnchor="end"
-            className="text-[10px] font-bold fill-slate-400 font-mono"
-          >
-            0
-          </text>
-
-          {/* ───────────────────────────────────────────────────────── */}
-          {/* AVAILABILITY RENDER PATHS                                 */}
-          {/* ───────────────────────────────────────────────────────── */}
-          {isAvailability ? (
-            <>
-              <g clipPath="url(#weeklyChartPlotClip)">
-                <path d={availTargetArea} fill="url(#targetAreaGrad)" />
-                <path
-                  d={availTargetCurve}
-                  fill="none"
-                  stroke="#0284c7"
-                  strokeWidth="2.25"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  filter="url(#targetGlowSky)"
+            {/* Horizontal Gridlines & Y-axis Labels */}
+            {yTicks.map((tick, idx) => (
+              <g key={idx}>
+                <line
+                  x1={originX}
+                  y1={tick.y}
+                  x2={originX + chartWidth}
+                  y2={tick.y}
+                  stroke={tick.val === 0 ? '#64748b' : '#e2e8f0'}
+                  strokeWidth={tick.val === 0 ? '1.75' : '1'}
+                  strokeDasharray={tick.val === 0 ? undefined : '3 3'}
                 />
-                <path
-                  d={availAchievedCurve}
-                  fill="none"
-                  stroke="#10b981"
-                  strokeWidth="2.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  filter="url(#lineGlowEmerald)"
-                />
-                <path
-                  d={availOverdueCurve}
-                  fill="none"
-                  stroke="#ef4444"
-                  strokeWidth="2"
-                  strokeDasharray="5 4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  opacity="0.9"
-                />
+                <text
+                  x={originX - 10}
+                  y={tick.y + 4}
+                  textAnchor="end"
+                  className="text-[11px] font-mono font-bold fill-slate-400"
+                >
+                  {tick.val}
+                </text>
               </g>
+            ))}
 
-              {availabilityAchievedPoints.slice(1).map((pt, idx) => {
-                const isHovered = hoveredWeekIndex === idx;
-                const d = availabilityStats.weeklyPoints[idx];
-                const achVal = viewMode === 'cumulative' ? d?.cumAchieved : d?.achievedThisWeek;
-                if (!isHovered && achVal === 0) return null;
+            {/* Left Vertical Axis */}
+            <line
+              x1={originX}
+              y1={marginTop}
+              x2={originX}
+              y2={originY}
+              stroke="#64748b"
+              strokeWidth="1.75"
+            />
 
+            {/* Bottom Horizontal Axis Label (Weeks) */}
+            {isAvailability
+              ? availabilityStats.weeklyPoints.map((d) => {
+                const w = d.week;
+                const showTick = w === 1 || w % 5 === 0 || w === totalSteps;
+                if (!showTick) return null;
+                const x = getX(w);
+                const isLast = w === totalSteps;
                 return (
-                  <circle
-                    key={`ach-${idx}`}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={isHovered ? 5 : 3}
-                    fill={isHovered ? '#10b981' : '#ffffff'}
-                    stroke="#10b981"
-                    strokeWidth={isHovered ? '2' : '1.5'}
-                    className="transition-all duration-150"
-                  />
+                  <g key={w}>
+                    <line x1={x} y1={originY} x2={x} y2={originY + 5} stroke="#64748b" strokeWidth="1.25" />
+                    <text
+                      x={isLast ? x + 4 : x}
+                      y={originY + 20}
+                      textAnchor={isLast ? 'end' : 'middle'}
+                      className={`text-[10.5px] font-mono ${isLast ? 'font-black fill-teal-700 font-bold' : 'font-semibold fill-slate-500'
+                        }`}
+                    >
+                      {isLast ? `W${w} (Current)` : `W${w}`}
+                    </text>
+                  </g>
+                );
+              })
+              : operatorRollout.weeks.map((w, idx) => {
+                const x = getX(idx + 1);
+                const isLast = idx === operatorRollout.weeks.length - 1;
+                return (
+                  <g key={w.weekKey}>
+                    <line x1={x} y1={originY} x2={x} y2={originY + 5} stroke="#64748b" strokeWidth="1.25" />
+                    <text
+                      x={isLast ? x + 6 : x}
+                      y={originY + 19}
+                      textAnchor={isLast ? 'end' : 'middle'}
+                      className={`text-[10.5px] font-bold ${isLast ? 'fill-sky-800 font-black' : 'fill-slate-600'
+                        }`}
+                    >
+                      {w.weekDef.shortAr}
+                    </text>
+                    <text
+                      x={isLast ? x + 6 : x}
+                      y={originY + 32}
+                      textAnchor={isLast ? 'end' : 'middle'}
+                      className="text-[9px] font-mono fill-slate-400"
+                    >
+                      {w.weekDef.dateRangeAr.replace(', 2026', '')}
+                    </text>
+                  </g>
                 );
               })}
-            </>
-          ) : (
-            /* ───────────────────────────────────────────────────────── */
-            /* OPERATOR RENDER PATHS (Target Rate vs Actual Delivered)   */
-            /* ───────────────────────────────────────────────────────── */
-            <>
-              <g clipPath="url(#weeklyChartPlotClip)">
-                {/* Target Area Fill */}
-                <path d={opTargetArea} fill="url(#targetAreaGrad)" />
 
-                {/* Series 1: Total Mobile Sites Reference Line (Cumulative Mode Only) */}
-                {viewMode === 'cumulative' && (
+            {/* Origin (0,0) Intersection Indicator */}
+            <circle cx={originX} cy={originY} r="3.5" fill="#64748b" />
+            <text
+              x={originX - 8}
+              y={originY + 15}
+              textAnchor="end"
+              className="text-[10px] font-bold fill-slate-400 font-mono"
+            >
+              0
+            </text>
+
+            {/* ───────────────────────────────────────────────────────── */}
+            {/* AVAILABILITY RENDER PATHS                                 */}
+            {/* ───────────────────────────────────────────────────────── */}
+            {isAvailability ? (
+              <>
+                <g clipPath="url(#weeklyChartPlotClip)">
+                  <path d={availTargetArea} fill="url(#targetAreaGrad)" />
                   <path
-                    d={opTotalCurve}
+                    d={availTargetCurve}
                     fill="none"
-                    stroke="#8b5cf6"
-                    strokeWidth="1.75"
-                    strokeDasharray="4 3"
+                    stroke="#0284c7"
+                    strokeWidth="2.25"
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    opacity="0.75"
+                    filter="url(#targetGlowSky)"
                   />
-                )}
+                  <path
+                    d={availAchievedCurve}
+                    fill="none"
+                    stroke="#10b981"
+                    strokeWidth="2.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    filter="url(#lineGlowEmerald)"
+                  />
+                  <path
+                    d={availOverdueCurve}
+                    fill="none"
+                    stroke="#ef4444"
+                    strokeWidth="2"
+                    strokeDasharray="5 4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    opacity="0.9"
+                  />
+                </g>
 
-                {/* Series 2: Required Target Rate (Sky Curve) */}
-                <path
-                  d={opTargetCurve}
-                  fill="none"
-                  stroke="#0284c7"
-                  strokeWidth="2.25"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  filter="url(#targetGlowSky)"
+                {availabilityAchievedPoints.slice(1).map((pt, idx) => {
+                  const isHovered = hoveredWeekIndex === idx;
+                  const d = availabilityStats.weeklyPoints[idx];
+                  const achVal = viewMode === 'cumulative' ? d?.cumAchieved : d?.achievedThisWeek;
+                  if (!isHovered && achVal === 0) return null;
+
+                  return (
+                    <circle
+                      key={`ach-${idx}`}
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={isHovered ? 5 : 3}
+                      fill={isHovered ? '#10b981' : '#ffffff'}
+                      stroke="#10b981"
+                      strokeWidth={isHovered ? '2' : '1.5'}
+                      className="transition-all duration-150"
+                    />
+                  );
+                })}
+              </>
+            ) : (
+              /* ───────────────────────────────────────────────────────── */
+              /* OPERATOR RENDER PATHS (Target Rate vs Actual Delivered)   */
+              /* ───────────────────────────────────────────────────────── */
+              <>
+                <g clipPath="url(#weeklyChartPlotClip)">
+                  {/* Target Area Fill */}
+                  <path d={opTargetArea} fill="url(#targetAreaGrad)" />
+
+                  {/* Series 1: Total Mobile Sites Reference Line (Cumulative Mode Only) */}
+                  {viewMode === 'cumulative' && (
+                    <path
+                      d={opTotalCurve}
+                      fill="none"
+                      stroke="#8b5cf6"
+                      strokeWidth="1.75"
+                      strokeDasharray="4 3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity="0.75"
+                    />
+                  )}
+
+                  {/* Series 2: Required Target Rate (Sky Curve) */}
+                  <path
+                    d={opTargetCurve}
+                    fill="none"
+                    stroke="#0284c7"
+                    strokeWidth="2.25"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    filter="url(#targetGlowSky)"
+                  />
+
+                  {/* Series 3: Actual Delivered (Emerald Curve) */}
+                  <path
+                    d={opDeliveredCurve}
+                    fill="none"
+                    stroke="#10b981"
+                    strokeWidth="2.75"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    filter="url(#lineGlowEmerald)"
+                  />
+                </g>
+
+                {/* Circles on Target Rate Curve */}
+                {operatorTargetPoints.slice(1).map((pt, idx) => {
+                  const isHovered = hoveredWeekIndex === idx;
+                  return (
+                    <circle
+                      key={`optgt-${idx}`}
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={isHovered ? 4.5 : 3}
+                      fill={isHovered ? '#0284c7' : '#ffffff'}
+                      stroke="#0284c7"
+                      strokeWidth="1.75"
+                      className="transition-all duration-150"
+                    />
+                  );
+                })}
+
+                {/* Circles on Delivered Curve */}
+                {operatorDeliveredPoints.slice(1).map((pt, idx) => {
+                  const isHovered = hoveredWeekIndex === idx;
+                  return (
+                    <circle
+                      key={`opdel-${idx}`}
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={isHovered ? 5.5 : 3.5}
+                      fill={isHovered ? '#10b981' : '#ffffff'}
+                      stroke="#10b981"
+                      strokeWidth="2"
+                      className="transition-all duration-150"
+                    />
+                  );
+                })}
+              </>
+            )}
+
+            {/* Hover Tracker Vertical Line */}
+            {hoveredPoint && (
+              <g className="pointer-events-none">
+                <line
+                  x1={hoveredPoint.x}
+                  y1={marginTop}
+                  x2={hoveredPoint.x}
+                  y2={originY}
+                  stroke={isAvailability ? '#0284c7' : '#0ea5e9'}
+                  strokeWidth="1.25"
+                  strokeDasharray="4 3"
                 />
-
-                {/* Series 3: Actual Delivered (Emerald Curve) */}
-                <path
-                  d={opDeliveredCurve}
-                  fill="none"
-                  stroke="#10b981"
-                  strokeWidth="2.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  filter="url(#lineGlowEmerald)"
+                <circle
+                  cx={hoveredPoint.x}
+                  cy={hoveredPoint.y}
+                  r="5.5"
+                  fill="#10b981"
+                  stroke="#ffffff"
+                  strokeWidth="2"
+                />
+                <circle
+                  cx={hoveredPoint.x}
+                  cy={hoveredPoint.y}
+                  r="10"
+                  fill="#10b981"
+                  opacity="0.18"
                 />
               </g>
+            )}
 
-              {/* Circles on Target Rate Curve */}
-              {operatorTargetPoints.slice(1).map((pt, idx) => {
-                const isHovered = hoveredWeekIndex === idx;
-                return (
-                  <circle
-                    key={`optgt-${idx}`}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={isHovered ? 4.5 : 3}
-                    fill={isHovered ? '#0284c7' : '#ffffff'}
-                    stroke="#0284c7"
-                    strokeWidth="1.75"
-                    className="transition-all duration-150"
-                  />
-                );
-              })}
-
-              {/* Circles on Delivered Curve */}
-              {operatorDeliveredPoints.slice(1).map((pt, idx) => {
-                const isHovered = hoveredWeekIndex === idx;
-                return (
-                  <circle
-                    key={`opdel-${idx}`}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={isHovered ? 5.5 : 3.5}
-                    fill={isHovered ? '#10b981' : '#ffffff'}
-                    stroke="#10b981"
-                    strokeWidth="2"
-                    className="transition-all duration-150"
-                  />
-                );
-              })}
-            </>
-          )}
-
-          {/* Hover Tracker Vertical Line */}
-          {hoveredPoint && (
-            <g className="pointer-events-none">
-              <line
-                x1={hoveredPoint.x}
-                y1={marginTop}
-                x2={hoveredPoint.x}
-                y2={originY}
-                stroke={isAvailability ? '#0284c7' : '#0ea5e9'}
-                strokeWidth="1.25"
-                strokeDasharray="4 3"
-              />
-              <circle
-                cx={hoveredPoint.x}
-                cy={hoveredPoint.y}
-                r="5.5"
-                fill="#10b981"
-                stroke="#ffffff"
-                strokeWidth="2"
-              />
-              <circle
-                cx={hoveredPoint.x}
-                cy={hoveredPoint.y}
-                r="10"
-                fill="#10b981"
-                opacity="0.18"
-              />
-            </g>
-          )}
-
-          {/* Invisible Interactive Columns for hover */}
-          {(isAvailability ? availabilityStats.weeklyPoints : operatorRollout.weeks).map((_, idx) => {
-            const colWidth = chartWidth / totalSteps;
-            const x = originX + idx * colWidth;
-            return (
-              <rect
-                key={idx}
-                x={x}
-                y={marginTop}
-                width={colWidth}
-                height={chartHeight + 10}
-                fill="transparent"
-                className="cursor-pointer"
-                onClick={() => setSelectedWeekIndex((prev) => (prev === idx ? null : idx))}
-                onMouseEnter={() => {
-                  if (leaveTimeoutRef.current) clearTimeout(leaveTimeoutRef.current);
-                  setHoveredWeekIndex(idx);
-                }}
-                onMouseLeave={() => {
-                  leaveTimeoutRef.current = setTimeout(() => {
-                    setHoveredWeekIndex(null);
-                  }, 350);
-                }}
-              />
-            );
-          })}
+            {/* Invisible Interactive Columns for hover */}
+            {(isAvailability ? availabilityStats.weeklyPoints : operatorRollout.weeks).map((_, idx) => {
+              const colWidth = chartWidth / totalSteps;
+              const x = originX + idx * colWidth;
+              return (
+                <rect
+                  key={idx}
+                  x={x}
+                  y={marginTop}
+                  width={colWidth}
+                  height={chartHeight + 10}
+                  fill="transparent"
+                  className="cursor-pointer"
+                  onClick={() => setSelectedWeekIndex((prev) => (prev === idx ? null : idx))}
+                  onMouseEnter={() => {
+                    if (leaveTimeoutRef.current) clearTimeout(leaveTimeoutRef.current);
+                    setHoveredWeekIndex(idx);
+                  }}
+                  onMouseLeave={() => {
+                    leaveTimeoutRef.current = setTimeout(() => {
+                      setHoveredWeekIndex(null);
+                    }, 350);
+                  }}
+                />
+              );
+            })}
           </svg>
         </div>
 
@@ -2047,129 +2047,157 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                     💡 انقر على أي بند لعرض قائمة المشروعات وتصديرها
                   </div>
                 </div>
-              ) : hoveredOperatorWeek ? (
-                <div className="space-y-2 text-xs">
-                  {/* 1. المستهدف التراكمي (Clickable -> Full Site Details Modal) */}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openSiteDetailsDrilldown(
-                        `المستهدف التراكمي — ${hoveredOperatorWeek.weekDef.fullEn}`,
-                        hoveredOperatorWeek.targetSites || sites,
-                        hoveredOperatorWeek.weekDef.weekIndex
-                      )
-                    }
-                    className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-sky-500/30 hover:border-sky-400 hover:bg-sky-950/40 cursor-pointer transition-all duration-150 group"
-                    title="انقر لعرض قائمة كافة المواقع المستهدفة"
-                  >
-                    <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-sky-200">
-                      <span className="w-2.5 h-2.5 rounded-full bg-sky-400 shrink-0 group-hover:scale-110 transition-transform"></span>
-                      <span className="font-bold">المستهدف التراكمي:</span>
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono font-black text-sky-300 text-sm">
-                        {hoveredOperatorWeek.targetRate}{' '}
-                        <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
-                      </span>
-                      <Eye className="w-3.5 h-3.5 text-sky-400/70 group-hover:text-sky-300 shrink-0" />
-                    </div>
-                  </button>
+              ) : hoveredOperatorWeek ? (() => {
+                const isOrangeTooltip = selectedOperator === 'Orange';
+                const cumTarget = Number(hoveredOperatorWeek.targetRate || 0);
+                const cumActual = Number(hoveredOperatorWeek.delivered || 0);
+                const achievedPct = cumTarget > 0 ? ((cumActual / cumTarget) * 100).toFixed(1) : '0.0';
+                const remainingCount = Math.max(0, cumTarget - cumActual);
+                const remainingPct = cumTarget > 0 ? ((remainingCount / cumTarget) * 100).toFixed(1) : '0.0';
 
-                  {/* 2. المحقق التراكمي (Clickable -> Exact Completed + Fiber-Lit Sites) */}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openSiteDetailsDrilldown(
-                        `المحقق التراكمي — ${hoveredOperatorWeek.weekDef.fullEn}`,
-                        hoveredOperatorWeek.achievedSites || [],
-                        hoveredOperatorWeek.weekDef.weekIndex
-                      )
-                    }
-                    className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-emerald-500/30 hover:border-emerald-400 hover:bg-emerald-950/40 cursor-pointer transition-all duration-150 group"
-                    title="انقر لعرض قائمة المواقع المحققة (تم الانتهاء / تم التشغيل فايبر)"
-                  >
-                    <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-emerald-200">
-                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0 group-hover:scale-110 transition-transform"></span>
-                      <span className="font-bold">المحقق التراكمي:</span>
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono font-black text-emerald-400 text-sm">
-                        {hoveredOperatorWeek.delivered}{' '}
-                        <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
+                return (
+                  <div className="space-y-2 text-xs">
+                    {/* 1. المستهدف التراكمي (Clickable -> Full Site Details Modal) */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSiteDetailsDrilldown(
+                          `المستهدف التراكمي — ${hoveredOperatorWeek.weekDef.fullEn}`,
+                          hoveredOperatorWeek.targetSites || sites,
+                          hoveredOperatorWeek.weekDef.weekIndex
+                        )
+                      }
+                      className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-sky-500/30 hover:border-sky-400 hover:bg-sky-950/40 cursor-pointer transition-all duration-150 group"
+                      title="انقر لعرض قائمة كافة المواقع المستهدفة"
+                    >
+                      <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-sky-200">
+                        <span className="w-2.5 h-2.5 rounded-full bg-sky-400 shrink-0 group-hover:scale-110 transition-transform"></span>
+                        <span className="font-bold">المستهدف التراكمي:</span>
                       </span>
-                      <span className="text-[10px] font-mono bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-bold">
-                        +{hoveredOperatorWeek.deliveredThisWeek} أسبوعي
-                      </span>
-                      <Eye className="w-3.5 h-3.5 text-emerald-400/70 group-hover:text-emerald-300 shrink-0" />
-                    </div>
-                  </button>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-black text-sky-300 text-sm">
+                          {hoveredOperatorWeek.targetRate}{' '}
+                          <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
+                        </span>
+                        <Eye className="w-3.5 h-3.5 text-sky-400/70 group-hover:text-sky-300 shrink-0" />
+                      </div>
+                    </button>
 
-                  {/* 3. المواقع المسلمة هذا الأسبوع (Clickable) */}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openSiteDetailsDrilldown(
-                        `المواقع المسلمة — ${hoveredOperatorWeek.weekDef.fullEn}`,
-                        hoveredOperatorWeek.deliveredThisWeekSites || [],
-                        hoveredOperatorWeek.weekDef.weekIndex
-                      )
-                    }
-                    className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-cyan-500/30 hover:border-cyan-400 hover:bg-cyan-950/40 cursor-pointer transition-all duration-150 group"
-                    title="انقر لعرض المواقع المسلمة في هذا الأسبوع"
-                  >
-                    <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-cyan-200">
-                      <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 shrink-0 group-hover:scale-110 transition-transform"></span>
-                      <span className="font-bold">المواقع المسلمة هذا الأسبوع:</span>
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono font-black text-cyan-300 text-sm">
-                        {hoveredOperatorWeek.deliveredThisWeek}{' '}
-                        <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
+                    {/* 2. المحقق التراكمي (Clickable -> Exact Completed + Fiber-Lit Sites) */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSiteDetailsDrilldown(
+                          `المحقق التراكمي — ${hoveredOperatorWeek.weekDef.fullEn}`,
+                          hoveredOperatorWeek.achievedSites || [],
+                          hoveredOperatorWeek.weekDef.weekIndex
+                        )
+                      }
+                      className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-emerald-500/30 hover:border-emerald-400 hover:bg-emerald-950/40 cursor-pointer transition-all duration-150 group"
+                      title="انقر لعرض قائمة المواقع المحققة (تم الانتهاء / تم التشغيل فايبر)"
+                    >
+                      <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-emerald-200">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0 group-hover:scale-110 transition-transform"></span>
+                        <span className="font-bold">المحقق التراكمي:</span>
                       </span>
-                      <Eye className="w-3.5 h-3.5 text-cyan-400/70 group-hover:text-cyan-300 shrink-0" />
-                    </div>
-                  </button>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-black text-emerald-400 text-sm whitespace-nowrap">
+                          {hoveredOperatorWeek.delivered}{' '}
+                          <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
+                          {isOrangeTooltip && (
+                            <span className="text-[11px] font-mono font-bold text-emerald-300 mr-1">
+                              ({achievedPct}%)
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-[10px] font-mono bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-bold">
+                          +{hoveredOperatorWeek.deliveredThisWeek} أسبوعي
+                        </span>
+                        <Eye className="w-3.5 h-3.5 text-emerald-400/70 group-hover:text-emerald-300 shrink-0" />
+                      </div>
+                    </button>
 
-                  {/* 4. المواقع المسلمة آخر 5 أسابيع (Clickable) */}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openSiteDetailsDrilldown(
-                        `المواقع المسلمة آخر 5 أسابيع — ${hoveredOperatorWeek.weekDef.fullEn}`,
-                        hoveredOperatorWeek.deliveredLast5WeeksSites || [],
-                        hoveredOperatorWeek.weekDef.weekIndex
-                      )
-                    }
-                    className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-teal-500/30 hover:border-teal-400 hover:bg-teal-950/40 cursor-pointer transition-all duration-150 group"
-                    title="انقر لعرض المواقع المسلمة خلال آخر 5 أسابيع"
-                  >
-                    <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-teal-200">
-                      <span className="w-2.5 h-2.5 rounded-full bg-teal-400 shrink-0 group-hover:scale-110 transition-transform"></span>
-                      <span className="font-bold">المواقع المسلمة آخر 5 أسابيع:</span>
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono font-black text-teal-300 text-sm">
-                        {hoveredOperatorWeek.deliveredLast5Weeks}{' '}
-                        <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
+                    {/* 3. المواقع المسلمة هذا الأسبوع (Clickable) */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSiteDetailsDrilldown(
+                          `المواقع المسلمة — ${hoveredOperatorWeek.weekDef.fullEn}`,
+                          hoveredOperatorWeek.deliveredThisWeekSites || [],
+                          hoveredOperatorWeek.weekDef.weekIndex
+                        )
+                      }
+                      className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-cyan-500/30 hover:border-cyan-400 hover:bg-cyan-950/40 cursor-pointer transition-all duration-150 group"
+                      title="انقر لعرض المواقع المسلمة في هذا الأسبوع"
+                    >
+                      <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-cyan-200">
+                        <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 shrink-0 group-hover:scale-110 transition-transform"></span>
+                        <span className="font-bold">المواقع المسلمة هذا الأسبوع:</span>
                       </span>
-                      <Eye className="w-3.5 h-3.5 text-teal-400/70 group-hover:text-teal-300 shrink-0" />
-                    </div>
-                  </button>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-black text-cyan-300 text-sm">
+                          {hoveredOperatorWeek.deliveredThisWeek}{' '}
+                          <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
+                        </span>
+                        <Eye className="w-3.5 h-3.5 text-cyan-400/70 group-hover:text-cyan-300 shrink-0" />
+                      </div>
+                    </button>
 
-                  {/* 5. نسبة الإنجاز والفجوة المتبقية + Hint */}
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-[11px]">
-                    <span className="text-slate-300 font-bold">
-                      نسبة الإنجاز: <strong className="font-mono text-amber-300">{hoveredOperatorWeek.achievementPercent}%</strong>
-                    </span>
-                    <span className="text-slate-300 font-bold">
-                      المتبقي: <strong className="font-mono text-rose-300">{hoveredOperatorWeek.remainingGap}</strong> موقع
-                    </span>
+                    {/* 4. المواقع المسلمة آخر 5 أسابيع (Clickable) */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openSiteDetailsDrilldown(
+                          `المواقع المسلمة آخر 5 أسابيع — ${hoveredOperatorWeek.weekDef.fullEn}`,
+                          hoveredOperatorWeek.deliveredLast5WeeksSites || [],
+                          hoveredOperatorWeek.weekDef.weekIndex
+                        )
+                      }
+                      className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-teal-500/30 hover:border-teal-400 hover:bg-teal-950/40 cursor-pointer transition-all duration-150 group"
+                      title="انقر لعرض المواقع المسلمة خلال آخر 5 أسابيع"
+                    >
+                      <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-teal-200">
+                        <span className="w-2.5 h-2.5 rounded-full bg-teal-400 shrink-0 group-hover:scale-110 transition-transform"></span>
+                        <span className="font-bold">المواقع المسلمة آخر 5 أسابيع:</span>
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono font-black text-teal-300 text-sm">
+                          {hoveredOperatorWeek.deliveredLast5Weeks}{' '}
+                          <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
+                        </span>
+                        <Eye className="w-3.5 h-3.5 text-teal-400/70 group-hover:text-teal-300 shrink-0" />
+                      </div>
+                    </button>
+
+                    {/* 5. Footer: Orange shows "المواقع المتبقية" with count & % (replacing standalone "نسبة الإنجاز") */}
+                    {isOrangeTooltip ? (
+                      <div className="flex items-center justify-between p-2 rounded-lg bg-rose-950/45 border border-rose-500/35 text-xs">
+                        <span className="flex items-center gap-1.5 text-rose-200 font-bold">
+                          <span className="w-2.5 h-2.5 rounded-full bg-rose-400 shrink-0"></span>
+                          <span>المواقع المتبقية:</span>
+                        </span>
+                        <span className="font-mono font-black text-rose-300 text-sm whitespace-nowrap">
+                          {remainingCount}{' '}
+                          <span className="text-[10px] font-sans font-normal text-rose-200/80">موقع</span>{' '}
+                          <span className="text-[11px] font-mono font-bold text-rose-200">({remainingPct}%)</span>
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-800 text-[11px]">
+                        <span className="text-slate-300 font-bold">
+                          نسبة الإنجاز: <strong className="font-mono text-amber-300">{hoveredOperatorWeek.achievementPercent}%</strong>
+                        </span>
+                        <span className="text-slate-300 font-bold">
+                          المتبقي: <strong className="font-mono text-rose-300">{hoveredOperatorWeek.remainingGap}</strong> موقع
+                        </span>
+                      </div>
+                    )}
+                    <div className="pt-0.5 text-center text-[10px] text-sky-300/85 font-medium">
+                      💡 انقر على أي رقم لعرض تفاصيل المواقع (تعديل • حذف • مستند الإثبات)
+                    </div>
                   </div>
-                  <div className="pt-0.5 text-center text-[10px] text-sky-300/85 font-medium">
-                    💡 انقر على أي رقم لعرض تفاصيل المواقع (تعديل • حذف • مستند الإثبات)
-                  </div>
-                </div>
-              ) : null}
+                );
+              })() : null}
             </div>
           </div>
         )}
@@ -2191,10 +2219,10 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
             return (
               <div
                 className={`p-4 rounded-2xl border transition-all duration-200 ${isHovering
-                    ? 'bg-gradient-to-r from-teal-50/90 via-sky-50/70 to-indigo-50/80 border-teal-300 shadow-sm'
-                    : isSelected
-                      ? 'bg-gradient-to-r from-teal-50/60 via-slate-50 to-sky-50/60 border-teal-400 shadow-sm'
-                      : 'bg-slate-50/80 border-slate-200'
+                  ? 'bg-gradient-to-r from-teal-50/90 via-sky-50/70 to-indigo-50/80 border-teal-300 shadow-sm'
+                  : isSelected
+                    ? 'bg-gradient-to-r from-teal-50/60 via-slate-50 to-sky-50/60 border-teal-400 shadow-sm'
+                    : 'bg-slate-50/80 border-slate-200'
                   }`}
               >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 mb-3 border-b border-slate-200/80 gap-2">
@@ -2910,78 +2938,78 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                       {isDigitalTransformation
                         ? 'تفصيل الإدارات العامة للتنفيذ — التحول الرقمي (Oct – Nov 2026)'
                         : 'تفصيل الإدارات العامة لتنفيذ الشبكات (Oct – Nov 2026)'}
-                </h4>
-              </div>
-              <span className="text-[11px] text-slate-500 font-medium">
-                اضغط على أي إدارة لتصفية الرسم البياني
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
-              {operatorRollout.departmentSummaries.map((dept) => {
-                const isSelected = selectedDeptFilter === dept.canonicalAdmin;
-                return (
-                  <div
-                    key={dept.rawAdmin}
-                    onClick={() => {
-                      if (isSelected) {
-                        setSelectedDeptFilter(null);
-                      } else {
-                        setSelectedDeptFilter(dept.canonicalAdmin);
-                      }
-                    }}
-                    className={`p-3 rounded-xl border transition-all cursor-pointer ${isSelected
-                      ? 'bg-indigo-50/90 border-indigo-400 ring-2 ring-indigo-200 shadow-sm'
-                      : 'bg-white border-slate-200/80 hover:border-slate-300 hover:shadow-2xs'
-                      }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span className="text-xs font-bold text-slate-800 leading-tight">
-                        {dept.canonicalAdmin}
-                      </span>
-                      <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-black ${dept.achievementPercent >= 100
-                        ? 'bg-emerald-100 text-emerald-800'
-                        : dept.achievementPercent >= 70
-                          ? 'bg-sky-100 text-sky-800'
-                          : 'bg-amber-100 text-amber-800'
-                        }`}>
-                        {dept.achievementPercent}%
-                      </span>
-                    </div>
-
-                    {/* Progress Bar */}
-                    <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mb-2">
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${dept.achievementPercent >= 100
-                          ? 'bg-emerald-500'
-                          : dept.achievementPercent >= 70
-                            ? 'bg-sky-500'
-                            : 'bg-amber-500'
-                          }`}
-                        style={{ width: `${Math.min(100, dept.achievementPercent)}%` }}
-                      ></div>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-1 text-[11px] text-center font-mono">
-                      <div className="bg-slate-50 rounded py-1">
-                        <span className="text-[9px] text-slate-400 block font-sans">المواقع</span>
-                        <span className="font-bold text-slate-700">{dept.totalSites}</span>
-                      </div>
-                      <div className="bg-sky-50/70 rounded py-1">
-                        <span className="text-[9px] text-sky-600 block font-sans">المطلوب</span>
-                        <span className="font-bold text-sky-800">{dept.targetRate}</span>
-                      </div>
-                      <div className="bg-emerald-50/70 rounded py-1">
-                        <span className="text-[9px] text-emerald-600 block font-sans">المسلم</span>
-                        <span className="font-bold text-emerald-800">{dept.delivered}</span>
-                      </div>
-                    </div>
+                    </h4>
                   </div>
-                );
-              })}
+                  <span className="text-[11px] text-slate-500 font-medium">
+                    اضغط على أي إدارة لتصفية الرسم البياني
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                  {operatorRollout.departmentSummaries.map((dept) => {
+                    const isSelected = selectedDeptFilter === dept.canonicalAdmin;
+                    return (
+                      <div
+                        key={dept.rawAdmin}
+                        onClick={() => {
+                          if (isSelected) {
+                            setSelectedDeptFilter(null);
+                          } else {
+                            setSelectedDeptFilter(dept.canonicalAdmin);
+                          }
+                        }}
+                        className={`p-3 rounded-xl border transition-all cursor-pointer ${isSelected
+                          ? 'bg-indigo-50/90 border-indigo-400 ring-2 ring-indigo-200 shadow-sm'
+                          : 'bg-white border-slate-200/80 hover:border-slate-300 hover:shadow-2xs'
+                          }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <span className="text-xs font-bold text-slate-800 leading-tight">
+                            {dept.canonicalAdmin}
+                          </span>
+                          <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-black ${dept.achievementPercent >= 100
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : dept.achievementPercent >= 70
+                              ? 'bg-sky-100 text-sky-800'
+                              : 'bg-amber-100 text-amber-800'
+                            }`}>
+                            {dept.achievementPercent}%
+                          </span>
+                        </div>
+
+                        {/* Progress Bar */}
+                        <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mb-2">
+                          <div
+                            className={`h-full rounded-full transition-all duration-300 ${dept.achievementPercent >= 100
+                              ? 'bg-emerald-500'
+                              : dept.achievementPercent >= 70
+                                ? 'bg-sky-500'
+                                : 'bg-amber-500'
+                              }`}
+                            style={{ width: `${Math.min(100, dept.achievementPercent)}%` }}
+                          ></div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-1 text-[11px] text-center font-mono">
+                          <div className="bg-slate-50 rounded py-1">
+                            <span className="text-[9px] text-slate-400 block font-sans">المواقع</span>
+                            <span className="font-bold text-slate-700">{dept.totalSites}</span>
+                          </div>
+                          <div className="bg-sky-50/70 rounded py-1">
+                            <span className="text-[9px] text-sky-600 block font-sans">المطلوب</span>
+                            <span className="font-bold text-sky-800">{dept.targetRate}</span>
+                          </div>
+                          <div className="bg-emerald-50/70 rounded py-1">
+                            <span className="text-[9px] text-emerald-600 block font-sans">المسلم</span>
+                            <span className="font-bold text-emerald-800">{dept.delivered}</span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
           );
         })()
       )}
@@ -3145,8 +3173,8 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                             <td className="py-2.5 px-3">
                               <span
                                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold inline-flex items-center gap-1 ${isDel
-                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                    : 'bg-rose-100 text-rose-800 border border-rose-300'
+                                  ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                  : 'bg-rose-100 text-rose-800 border border-rose-300'
                                   }`}
                               >
                                 <span className={`w-1.5 h-1.5 rounded-full ${isDel ? 'bg-emerald-600' : 'bg-rose-600'}`}></span>
