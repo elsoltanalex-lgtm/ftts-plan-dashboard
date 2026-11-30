@@ -29,7 +29,7 @@ import { ProofDocumentModal } from './ProofDocumentModal';
 import { isRecordInSector } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { BulkDeleteModal } from './BulkDeleteModal';
-import { parseToDateInputValue } from '../utils/filterUtils';
+import { parseToDateInputValue, isExpectedDateOverdue } from '../utils/filterUtils';
 import { matchesSiteSearchQuery } from '../utils/vodafoneNormalizer';
 
 import type { SiteRecord } from '../types/dashboard';
@@ -525,7 +525,16 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                           )}
                         </td>
                         <td className="py-2.5 px-3 font-mono text-slate-600">
-                          <div>{site.expectedDate}</div>
+                          {isExpectedDateOverdue(site.expectedDate) ? (
+                            <div
+                              className="inline-flex items-center px-1.5 py-0.5 rounded font-bold text-red-600 bg-red-50 border border-red-200 dark:text-red-400 dark:bg-red-950/50 dark:border-red-800/60"
+                              title="تاريخ متوقع متأخر (تجاوز تاريخ اليوم)"
+                            >
+                              {site.expectedDate}
+                            </div>
+                          ) : (
+                            <div>{site.expectedDate || '—'}</div>
+                          )}
                           {(site.paymentAndStartDate || site.rawRecord?.['تاريخ السداد والبدء في التنفيذ'] || site.rawRecord?.['تاريخ السداد و البدء فى التنفيذ']) && (
                             <span
                               className="text-[10px] text-teal-800 bg-teal-50 border border-teal-200 px-1.5 py-0.5 rounded font-sans font-bold block mt-1"

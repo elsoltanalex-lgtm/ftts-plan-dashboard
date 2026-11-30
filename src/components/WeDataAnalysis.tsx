@@ -11,6 +11,7 @@ import type { SiteRecord, StatusType } from '../types/dashboard';
 import { calculateStatusSummaries, STATUS_CONFIG } from '../data/dashboardData';
 import { useAuth } from '../context/AuthContext';
 import { isRecordInSector } from '../utils/sectorPermissions';
+import { isExpectedDateOverdue } from '../utils/filterUtils';
 import { 
   Filter, 
   RotateCcw, 
@@ -591,7 +592,16 @@ export const WeDataAnalysis: React.FC<WeDataAnalysisProps> = ({ weSites }) => {
                       </span>
                     </td>
                     <td className="p-2.5 font-mono text-slate-500 text-[11px]">
-                      {site.expectedDate || '---'}
+                      {isExpectedDateOverdue(site.expectedDate) ? (
+                        <span
+                          className="inline-flex items-center px-1.5 py-0.5 rounded font-bold text-red-600 bg-red-50 border border-red-200 dark:text-red-400 dark:bg-red-950/50 dark:border-red-800/60"
+                          title="تاريخ متوقع متأخر (تجاوز تاريخ اليوم)"
+                        >
+                          {site.expectedDate}
+                        </span>
+                      ) : (
+                        site.expectedDate || '---'
+                      )}
                     </td>
                     <td className="p-2.5 text-center">
                       <div className="flex items-center justify-center gap-1.5">

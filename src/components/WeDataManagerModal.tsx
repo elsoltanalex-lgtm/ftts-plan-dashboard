@@ -7,6 +7,7 @@ import type { WeRecord } from '../config/fieldConfig';
 import { FIELD_CONFIG } from '../config/fieldConfig';
 import { deleteRecord, deleteRecordsBulk, exportCleanCSV } from '../hooks/useWeAPI';
 import { useAuth } from '../context/AuthContext';
+import { isExpectedDateOverdue } from '../utils/filterUtils';
 import { isRecordInSector } from '../utils/sectorPermissions';
 import {
   Trash2,
@@ -588,7 +589,16 @@ export const WeDataManagerModal: React.FC<WeDataManagerModalProps> = ({
                         {r['الملاحظات'] || '---'}
                       </td>
                       <td className="p-3 text-slate-500 font-mono text-[11px]">
-                        {expectedDate || '---'}
+                        {isExpectedDateOverdue(expectedDate) ? (
+                          <span
+                            className="inline-flex items-center px-1.5 py-0.5 rounded font-bold text-red-600 bg-red-50 border border-red-200 dark:text-red-400 dark:bg-red-950/50 dark:border-red-800/60"
+                            title="تاريخ متوقع متأخر (تجاوز تاريخ اليوم)"
+                          >
+                            {expectedDate}
+                          </span>
+                        ) : (
+                          expectedDate || '---'
+                        )}
                       </td>
                       <td className="p-3 text-center">
                         <div className="flex items-center justify-center gap-1.5">

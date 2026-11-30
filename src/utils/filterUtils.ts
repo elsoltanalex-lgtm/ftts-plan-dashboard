@@ -137,3 +137,61 @@ export function parseToDateInputValue(val: any): string {
   return '';
 }
 
+/**
+ * Checks whether an Expected Date ("التاريخ المتوقع") is strictly earlier than
+ * the start of today's local calendar date (00:00:00 local time).
+ * Supports ISO YYYY-MM-DD, ISO timestamps, DD/MM/YYYY, MM/DD/YYYY, DD-MM-YYYY,
+ * Excel serial numbers, and Date objects.
+ * Returns false for empty, placeholder, invalid, today, or future dates.
+ */
+export function isExpectedDateOverdue(val: unknown): boolean {
+  if (val === undefined || val === null) return false;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (
+      !trimmed ||
+      trimmed === '-' ||
+      trimmed === '—' ||
+      trimmed === '---' ||
+      trimmed === 'N/A' ||
+      trimmed === 'غير محدد'
+    ) {
+      return false;
+    }
+  }
+
+  const normalized = parseToDateInputValue(val);
+  if (!normalized || !/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
+    return false;
+  }
+
+  const [yStr, mStr, dStr] = normalized.split('-');
+  const year = Number(yStr);
+  let month = Number(mStr);
+  let day = Number(dStr);
+
+  // Gracefully handle MM/DD/YYYY strings where DD was placed into month (> 12)
+  if (month > 12 && day >= 1 && day <= 12) {
+    const tmp = month;
+    month = day;
+    day = tmp;
+  }
+
+  if (!year || month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+
+  const expectedLocal = new Date(year, month - 1, day);
+  if (
+    expectedLocal.getFullYear() !== year ||
+    expectedLocal.getMonth() !== month - 1 ||
+    expectedLocal.getDate() !== day
+  ) {
+    return false;
+  }
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return expectedLocal.getTime() < startOfToday.getTime();
+}
+
