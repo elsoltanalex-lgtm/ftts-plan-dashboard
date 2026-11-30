@@ -6,6 +6,7 @@ import type { SiteRecord } from '../types/dashboard';
 import { ETAHA_RAW_RECORDS, type EtahaRecord } from '../data/etahaSites';
 import { supabase, supabaseFallback, supabaseClients, isUUID } from '../lib/supabase';
 import { parseToDateInputValue } from '../utils/filterUtils';
+import { isSpecialTargetRecord } from '../utils/specialTarget';
 import {
   normalizeEtahaInternalPath,
   normalizeEtahaDeliveryStatus,
@@ -238,8 +239,8 @@ export function mapEtahaRecordToSiteRecord(r: EtahaRecord, index = 0): SiteRecor
       d.paymentAndStartDate ||
       d.payment_and_start_date
     ),
-    specialTarget: Boolean(d.specialTarget || d.special_target || d['سبيشال تارجت'] || d['سبيشال_تارجت']),
-    special_target: Boolean(d.specialTarget || d.special_target || d['سبيشال تارجت'] || d['سبيشال_تارجت']),
+    specialTarget: isSpecialTargetRecord(d),
+    special_target: isSpecialTargetRecord(d),
     rawRecord: d,
   };
 }

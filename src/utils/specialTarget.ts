@@ -45,6 +45,8 @@ export function isWeSpecialTarget(record: any): boolean {
     const candidates = [
       src.specialTarget,
       src.special_target,
+      src.isSpecialTarget,
+      src.is_special_target,
       src['سبيشال تارجت'],
       src['سبيشال_تارجت'],
       src['Special Target'],

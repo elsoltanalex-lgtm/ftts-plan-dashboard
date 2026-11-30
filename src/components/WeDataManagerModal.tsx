@@ -8,6 +8,7 @@ import { FIELD_CONFIG } from '../config/fieldConfig';
 import { deleteRecord, deleteRecordsBulk, exportCleanCSV } from '../hooks/useWeAPI';
 import { useAuth } from '../context/AuthContext';
 import { isExpectedDateOverdue } from '../utils/filterUtils';
+import { isSpecialTargetRecord } from '../utils/specialTarget';
 import { isRecordInSector } from '../utils/sectorPermissions';
 import {
   Trash2,
@@ -542,9 +543,13 @@ export const WeDataManagerModal: React.FC<WeDataManagerModalProps> = ({
                       <td className="p-3 font-mono font-bold text-slate-800">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span>{siteCode}</span>
-                          {Boolean(r.specialTarget || r.special_target || r['سبيشال تارجت']) && (
-                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                              <span>⭐</span>
+                          {isSpecialTargetRecord(r) && (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs"
+                              title="Special Target"
+                              aria-label="Special Target"
+                            >
+                              <span className="text-amber-500 text-[11px] leading-none">★</span>
                               <span>Special Target</span>
                             </span>
                           )}

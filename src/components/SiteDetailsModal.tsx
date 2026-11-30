@@ -415,10 +415,24 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                         </td>
                         <td className="py-2.5 px-3 font-mono font-bold text-sky-800">
                           <div className="flex items-center gap-1.5 flex-wrap">
+                            {isWeSpecialTarget(site) && (
+                              <span
+                                className="inline-flex items-center justify-center text-amber-500 text-sm leading-none drop-shadow-2xs select-none"
+                                title="Special Target"
+                                aria-label="Special Target"
+                              >
+                                ★
+                              </span>
+                            )}
                             <span>{site.siteCode}</span>
                             {isWeSpecialTarget(site) && (
-                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs" title="Special Target Project">
-                                ⭐ Special Target
+                              <span
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs"
+                                title="Special Target"
+                                aria-label="Special Target"
+                              >
+                                <span className="text-amber-500 text-[11px] leading-none">★</span>
+                                <span>Special Target</span>
                               </span>
                             )}
                           </div>
@@ -667,13 +681,23 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                             <td colSpan={11} className="p-4 text-xs">
                               <div className="bg-white rounded-xl p-4 border border-orange-200 shadow-sm space-y-3">
                                 <div className="flex items-center justify-between pb-2 border-b border-orange-100">
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-2 flex-wrap">
                                     <span className="px-2 py-0.5 rounded bg-orange-600 text-white font-bold text-xs">
                                       بيانات شيت Orange الرسمي المطابقة للإكسيل
                                     </span>
                                     <span className="font-mono font-bold text-slate-800">
                                       HUBID: {raw['HUBID'] || site.siteCode}
                                     </span>
+                                    {isWeSpecialTarget(site) && (
+                                      <span
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs"
+                                        title="Special Target"
+                                        aria-label="Special Target"
+                                      >
+                                        <span className="text-amber-500 text-xs leading-none">★</span>
+                                        <span>Special Target</span>
+                                      </span>
+                                    )}
                                   </div>
                                   <span className="text-[11px] text-slate-500">
                                     العميل: {raw['العميل'] || 'Orange 2026'}
@@ -732,13 +756,23 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                             <td colSpan={11} className="p-4 text-xs">
                               <div className="bg-white rounded-xl p-4 border border-teal-200 shadow-sm space-y-3">
                                 <div className="flex items-center justify-between pb-2 border-b border-teal-100">
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex items-center gap-2 flex-wrap">
                                     <span className="px-2 py-0.5 rounded bg-teal-600 text-white font-bold text-xs">
                                       بيانات مشروع الإتاحة (Availability Project)
                                     </span>
                                     <span className="font-mono font-bold text-slate-800">
                                       كود المشروع: {site.siteCode}
                                     </span>
+                                    {isWeSpecialTarget(site) && (
+                                      <span
+                                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 shadow-2xs"
+                                        title="Special Target"
+                                        aria-label="Special Target"
+                                      >
+                                        <span className="text-amber-500 text-xs leading-none">★</span>
+                                        <span>Special Target</span>
+                                      </span>
+                                    )}
                                   </div>
                                   <span className="text-[11px] text-slate-500">
                                     العميل: {raw['اسم العميل'] || site.siteName}
@@ -763,7 +797,10 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                     <div>
                                       <strong className="text-slate-600">Special Target:</strong>{' '}
                                       {isWeSpecialTarget(site) ? (
-                                        <span className="font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-300">⭐ Special Target</span>
+                                        <span className="inline-flex items-center gap-1 font-extrabold text-amber-900 bg-amber-100 px-2 py-0.5 rounded-full border border-amber-300" title="Special Target">
+                                          <span className="text-amber-500 text-xs leading-none">★</span>
+                                          <span>Special Target</span>
+                                        </span>
                                       ) : (
                                         <span className="text-slate-500">لا</span>
                                       )}

@@ -6,6 +6,7 @@
 
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import type { SiteRecord, FilterState } from '../types/dashboard';
+import { isSpecialTargetRecord } from '../utils/specialTarget';
 import {
   TrendingUp,
   Calendar,
@@ -3176,7 +3177,21 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                         return (
                           <tr key={s.id || idx} className="hover:bg-slate-50 transition-colors">
                             <td className="py-2.5 px-3 text-center font-mono text-slate-400 text-[11px]">{idx + 1}</td>
-                            <td className="py-2.5 px-3 font-mono font-bold text-slate-900">{code}</td>
+                            <td className="py-2.5 px-3 font-mono font-bold text-slate-900">
+                              <div className="inline-flex items-center gap-1.5 flex-wrap">
+                                {isSpecialTargetRecord(s) && (
+                                  <span
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 font-sans"
+                                    title="Special Target"
+                                    aria-label="Special Target"
+                                  >
+                                    <span className="text-amber-500 text-[11px] leading-none">★</span>
+                                    <span>Special Target</span>
+                                  </span>
+                                )}
+                                <span>{code}</span>
+                              </div>
+                            </td>
                             <td className="py-2.5 px-3 font-medium text-slate-800 max-w-[180px] truncate" title={name}>{name}</td>
                             <td className="py-2.5 px-3 text-slate-600 truncate max-w-[140px]" title={sector}>{sector}</td>
                             <td className="py-2.5 px-3 text-slate-600 truncate max-w-[140px]" title={admin}>{admin}</td>

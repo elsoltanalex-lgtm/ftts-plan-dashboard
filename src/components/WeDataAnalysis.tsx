@@ -12,6 +12,7 @@ import { calculateStatusSummaries, STATUS_CONFIG } from '../data/dashboardData';
 import { useAuth } from '../context/AuthContext';
 import { isRecordInSector } from '../utils/sectorPermissions';
 import { isExpectedDateOverdue } from '../utils/filterUtils';
+import { isSpecialTargetRecord } from '../utils/specialTarget';
 import { 
   Filter, 
   RotateCcw, 
@@ -563,7 +564,19 @@ export const WeDataAnalysis: React.FC<WeDataAnalysisProps> = ({ weSites }) => {
                 return (
                   <tr key={site.id} className="hover:bg-blue-50/40 transition">
                     <td className="p-2.5 font-mono font-bold text-blue-700" dir="ltr">
-                      {site.siteCode}
+                      <div className="inline-flex items-center gap-1.5 flex-wrap">
+                        {isSpecialTargetRecord(site) && (
+                          <span
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300 font-sans"
+                            title="Special Target"
+                            aria-label="Special Target"
+                          >
+                            <span className="text-amber-500 text-[11px] leading-none">★</span>
+                            <span>Special Target</span>
+                          </span>
+                        )}
+                        <span>{site.siteCode}</span>
+                      </div>
                     </td>
                     <td className="p-2.5 font-medium text-slate-800">
                       {site.central || 'سنترال رئيسي'}
