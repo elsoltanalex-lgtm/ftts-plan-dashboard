@@ -436,6 +436,13 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
     }
   }, [filters.company, activeScope]);
 
+  // Clear local department filter when leaving Digital Transformation scope
+  useEffect(() => {
+    if (!isDigitalTransformation) {
+      setSelectedDeptFilter(null);
+    }
+  }, [isDigitalTransformation]);
+
   // Active general department filter from dashboard or local selector
   const activeDeptFilter = useMemo(() => {
     if (selectedDeptFilter) return selectedDeptFilter;
@@ -2852,7 +2859,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
+              <div className={`grid grid-cols-2 sm:grid-cols-4 gap-3 ${isDigitalTransformation ? 'mb-5' : ''}`}>
                 <button
                   type="button"
                   onClick={() =>
@@ -2931,86 +2938,86 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                 </div>
               </div>
 
-              {/* ── General Departments Breakdown Grid (Interactive) ── */}
-              <div className="bg-slate-50/70 border border-slate-200/90 rounded-2xl p-4">
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <Building2 className="w-4 h-4 text-indigo-600" />
-                    <h4 className="text-xs sm:text-sm font-black text-slate-800">
-                      {isDigitalTransformation
-                        ? 'تفصيل الإدارات العامة للتنفيذ — التحول الرقمي (Oct – Nov 2026)'
-                        : 'تفصيل الإدارات العامة لتنفيذ الشبكات (Oct – Nov 2026)'}
-                    </h4>
+              {/* ── General Departments Breakdown Grid (Interactive — Digital Transformation Only) ── */}
+              {isDigitalTransformation && (
+                <div className="bg-slate-50/70 border border-slate-200/90 rounded-2xl p-4">
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="flex items-center gap-2">
+                      <Building2 className="w-4 h-4 text-indigo-600" />
+                      <h4 className="text-xs sm:text-sm font-black text-slate-800">
+                        تفصيل الإدارات العامة للتنفيذ — التحول الرقمي (Oct – Nov 2026)
+                      </h4>
+                    </div>
+                    <span className="text-[11px] text-slate-500 font-medium">
+                      اضغط على أي إدارة لتصفية الرسم البياني
+                    </span>
                   </div>
-                  <span className="text-[11px] text-slate-500 font-medium">
-                    اضغط على أي إدارة لتصفية الرسم البياني
-                  </span>
-                </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
-                  {operatorRollout.departmentSummaries.map((dept) => {
-                    const isSelected = selectedDeptFilter === dept.canonicalAdmin;
-                    return (
-                      <div
-                        key={dept.rawAdmin}
-                        onClick={() => {
-                          if (isSelected) {
-                            setSelectedDeptFilter(null);
-                          } else {
-                            setSelectedDeptFilter(dept.canonicalAdmin);
-                          }
-                        }}
-                        className={`p-3 rounded-xl border transition-all cursor-pointer ${isSelected
-                          ? 'bg-indigo-50/90 border-indigo-400 ring-2 ring-indigo-200 shadow-sm'
-                          : 'bg-white border-slate-200/80 hover:border-slate-300 hover:shadow-2xs'
-                          }`}
-                      >
-                        <div className="flex items-center justify-between gap-2 mb-1.5">
-                          <span className="text-xs font-bold text-slate-800 leading-tight">
-                            {dept.canonicalAdmin}
-                          </span>
-                          <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-black ${dept.achievementPercent >= 100
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : dept.achievementPercent >= 70
-                              ? 'bg-sky-100 text-sky-800'
-                              : 'bg-amber-100 text-amber-800'
-                            }`}>
-                            {dept.achievementPercent}%
-                          </span>
-                        </div>
-
-                        {/* Progress Bar */}
-                        <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mb-2">
-                          <div
-                            className={`h-full rounded-full transition-all duration-300 ${dept.achievementPercent >= 100
-                              ? 'bg-emerald-500'
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
+                    {operatorRollout.departmentSummaries.map((dept) => {
+                      const isSelected = selectedDeptFilter === dept.canonicalAdmin;
+                      return (
+                        <div
+                          key={dept.rawAdmin}
+                          onClick={() => {
+                            if (isSelected) {
+                              setSelectedDeptFilter(null);
+                            } else {
+                              setSelectedDeptFilter(dept.canonicalAdmin);
+                            }
+                          }}
+                          className={`p-3 rounded-xl border transition-all cursor-pointer ${isSelected
+                            ? 'bg-indigo-50/90 border-indigo-400 ring-2 ring-indigo-200 shadow-sm'
+                            : 'bg-white border-slate-200/80 hover:border-slate-300 hover:shadow-2xs'
+                            }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <span className="text-xs font-bold text-slate-800 leading-tight">
+                              {dept.canonicalAdmin}
+                            </span>
+                            <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-black ${dept.achievementPercent >= 100
+                              ? 'bg-emerald-100 text-emerald-800'
                               : dept.achievementPercent >= 70
-                                ? 'bg-sky-500'
-                                : 'bg-amber-500'
-                              }`}
-                            style={{ width: `${Math.min(100, dept.achievementPercent)}%` }}
-                          ></div>
-                        </div>
+                                ? 'bg-sky-100 text-sky-800'
+                                : 'bg-amber-100 text-amber-800'
+                              }`}>
+                              {dept.achievementPercent}%
+                            </span>
+                          </div>
 
-                        <div className="grid grid-cols-3 gap-1 text-[11px] text-center font-mono">
-                          <div className="bg-slate-50 rounded py-1">
-                            <span className="text-[9px] text-slate-400 block font-sans">المواقع</span>
-                            <span className="font-bold text-slate-700">{dept.totalSites}</span>
+                          {/* Progress Bar */}
+                          <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden mb-2">
+                            <div
+                              className={`h-full rounded-full transition-all duration-300 ${dept.achievementPercent >= 100
+                                ? 'bg-emerald-500'
+                                : dept.achievementPercent >= 70
+                                  ? 'bg-sky-500'
+                                  : 'bg-amber-500'
+                                }`}
+                              style={{ width: `${Math.min(100, dept.achievementPercent)}%` }}
+                            ></div>
                           </div>
-                          <div className="bg-sky-50/70 rounded py-1">
-                            <span className="text-[9px] text-sky-600 block font-sans">المطلوب</span>
-                            <span className="font-bold text-sky-800">{dept.targetRate}</span>
-                          </div>
-                          <div className="bg-emerald-50/70 rounded py-1">
-                            <span className="text-[9px] text-emerald-600 block font-sans">المسلم</span>
-                            <span className="font-bold text-emerald-800">{dept.delivered}</span>
+
+                          <div className="grid grid-cols-3 gap-1 text-[11px] text-center font-mono">
+                            <div className="bg-slate-50 rounded py-1">
+                              <span className="text-[9px] text-slate-400 block font-sans">المواقع</span>
+                              <span className="font-bold text-slate-700">{dept.totalSites}</span>
+                            </div>
+                            <div className="bg-sky-50/70 rounded py-1">
+                              <span className="text-[9px] text-sky-600 block font-sans">المطلوب</span>
+                              <span className="font-bold text-sky-800">{dept.targetRate}</span>
+                            </div>
+                            <div className="bg-emerald-50/70 rounded py-1">
+                              <span className="text-[9px] text-emerald-600 block font-sans">المسلم</span>
+                              <span className="font-bold text-emerald-800">{dept.delivered}</span>
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           );
         })()
