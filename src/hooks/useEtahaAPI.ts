@@ -198,7 +198,14 @@ export function mapEtahaRecordToSiteRecord(r: EtahaRecord, index = 0): SiteRecor
     clientCategory = 'الجهات والوزارات الحكومية';
   }
 
-  const obstacleReason = String(d['سبب المعوق او التعذر'] || d['ملحوظه في حاله عدم الانتهاء'] || d.obstacleReason || 'لا يوجد تعذر').trim();
+  const obstacleReason = String(
+    d['سبب المعوق او التعذر'] ||
+    d['تصنيف سبب المسار الخارجي'] ||
+    d.external_reason_category ||
+    d['ملحوظه في حاله عدم الانتهاء'] ||
+    d.obstacleReason ||
+    'لا يوجد تعذر'
+  ).trim();
   const expectedDate = d['تاريخ الانتهاء'] || d.expectedDate || '2026-12-31';
   const rawResponsibility = String(d['مسئوليه التنفيذ'] || d['مسؤولية التنفيذ'] || d.responsibility || d.executionResponsibility || 'التنفيذ').replace(/\s+/g, ' ').trim();
 
@@ -529,6 +536,12 @@ export function useEtahaAPI() {
           central: toNullableText(enriched['سنترال الربط']),
           status: toNullableText(clsVal || enriched['التصنيف']) || 'جاري العمل',
           delivery_status: toNullableText(delVal || enriched['موقف التسليم']) || 'لم يتم',
+          external_reason_category: toNullableText(
+            enriched['تصنيف سبب المسار الخارجي'] || enriched.external_reason_category
+          ),
+          support_entity: toNullableText(
+            enriched['الجهة المطلوب الدعم منها'] || enriched.support_entity
+          ),
           data: enriched,
           updated_at: now,
         };
@@ -542,63 +555,94 @@ export function useEtahaAPI() {
 
       clientLoop: for (const client of supabaseClients) {
         for (const table of ETAHA_TABLE_CANDIDATES) {
-          const safePayload = buildCloudPayload(table);
-          try {
-            // A. Direct UPDATE scoped to Availability / exact code
-            let updateQuery =
-              table === 'we_records'
-                ? client
+          const fullPayload = buildCloudPayload(table);
+          const strippedPayload = { ...fullPayload };
+          delete strippedPayload.external_reason_category;
+          delete strippedPayload.support_entity;
+
+          const payloadVariants =
+            table === 'we_records' ? [fullPayload] : [fullPayload, strippedPayload];
+
+          for (const safePayload of payloadVariants) {
+            let shouldRetryWithoutExtraCols = false;
+            try {
+              // A. Direct UPDATE scoped to Availability / exact code
+              let updateQuery =
+                table === 'we_records'
+                  ? client
                     .from(table)
                     .update(safePayload)
                     .eq('site_code', physicalEtahaCode)
                     .eq('data->>company', 'Availability')
-                : client.from(table).update(safePayload).eq('code', code);
+                  : client.from(table).update(safePayload).eq('code', code);
 
-            const { data: updateData, error: updateErr } = await updateQuery.select('id');
-            if (!updateErr && updateData && updateData.length > 0) {
-              cloudSaved = true;
-              confirmedRowId = updateData[0]?.id || confirmedRowId;
-              break clientLoop;
-            }
-            if (updateErr?.code === 'PGRST205') {
-              lastCloudError = updateErr;
-              continue; // Table not created — try next candidate (e.g. live `we_records`)
-            }
-
-            // B. Try UPDATE by exact UUID
-            if (recordUuid) {
-              const { data: uuidData, error: uuidErr } = await client
-                .from(table)
-                .update(safePayload)
-                .eq('id', recordUuid)
-                .select('id');
-              if (!uuidErr && uuidData && uuidData.length > 0) {
+              const { data: updateData, error: updateErr } = await updateQuery.select('id');
+              if (!updateErr && updateData && updateData.length > 0) {
                 cloudSaved = true;
-                confirmedRowId = uuidData[0]?.id || confirmedRowId;
+                confirmedRowId = updateData[0]?.id || confirmedRowId;
                 break clientLoop;
               }
-            }
+              if (updateErr?.code === 'PGRST205') {
+                lastCloudError = updateErr;
+                break; // Table not created — try next candidate (e.g. live `we_records`)
+              }
+              if (
+                updateErr &&
+                (updateErr.code === 'PGRST204' ||
+                  updateErr.code === '42703' ||
+                  String(updateErr.message || '').includes('external_reason_category') ||
+                  String(updateErr.message || '').includes('support_entity'))
+              ) {
+                shouldRetryWithoutExtraCols = true;
+                lastCloudError = updateErr;
+                continue;
+              }
 
-            // C. UPSERT new row and require returned row confirmation
-            const insertPayload: Record<string, any> = {
-              ...safePayload,
-              created_at: enriched._createdAt || now,
-            };
-            const { data: insertData, error: insertErr } = await client
-              .from(table)
-              .upsert([insertPayload], { onConflict: 'id' })
-              .select('id');
+              // B. Try UPDATE by exact UUID
+              if (recordUuid) {
+                const { data: uuidData, error: uuidErr } = await client
+                  .from(table)
+                  .update(safePayload)
+                  .eq('id', recordUuid)
+                  .select('id');
+                if (!uuidErr && uuidData && uuidData.length > 0) {
+                  cloudSaved = true;
+                  confirmedRowId = uuidData[0]?.id || confirmedRowId;
+                  break clientLoop;
+                }
+              }
 
-            if (!insertErr && insertData && insertData.length > 0) {
-              cloudSaved = true;
-              confirmedRowId = insertData[0]?.id || confirmedRowId;
-              break clientLoop;
+              // C. UPSERT new row and require returned row confirmation
+              const insertPayload: Record<string, any> = {
+                ...safePayload,
+                created_at: enriched._createdAt || now,
+              };
+              const { data: insertData, error: insertErr } = await client
+                .from(table)
+                .upsert([insertPayload], { onConflict: 'id' })
+                .select('id');
+
+              if (!insertErr && insertData && insertData.length > 0) {
+                cloudSaved = true;
+                confirmedRowId = insertData[0]?.id || confirmedRowId;
+                break clientLoop;
+              }
+              if (insertErr) {
+                lastCloudError = insertErr;
+                if (
+                  insertErr.code === 'PGRST204' ||
+                  insertErr.code === '42703' ||
+                  String(insertErr.message || '').includes('external_reason_category') ||
+                  String(insertErr.message || '').includes('support_entity')
+                ) {
+                  shouldRetryWithoutExtraCols = true;
+                  continue;
+                }
+              }
+            } catch (err: any) {
+              lastCloudError = err;
             }
-            if (insertErr) {
-              lastCloudError = insertErr;
-            }
-          } catch (err: any) {
-            lastCloudError = err;
+            if (!shouldRetryWithoutExtraCols) break;
           }
         }
       }

@@ -32,6 +32,10 @@ export interface EtahaRecord {
   موقف_التسليم?: string;
   'موقف التسليم'?: string;
   'سبب المعوق او التعذر'?: string;
+  'تصنيف سبب المسار الخارجي'?: string;
+  external_reason_category?: string | null;
+  'الجهة المطلوب الدعم منها'?: string;
+  support_entity?: string | null;
   'ملحوظه في حاله عدم الانتهاء'?: string;
   'تاريخ التسليم '?: any;
   التصنيف?: string;

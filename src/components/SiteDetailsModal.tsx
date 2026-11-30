@@ -829,7 +829,10 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                   <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
                                     <span className="text-[11px] font-bold text-slate-500 block">المعوقات والملاحظات</span>
                                     <div><strong className="text-slate-600">التصنيف:</strong> <span className="font-bold text-indigo-700">{raw['التصنيف'] || site.classification}</span></div>
-                                    <div><strong className="text-slate-600">سبب المعوق أو التعذر:</strong> {raw['سبب المعوق او التعذر'] || 'لا يوجد'}</div>
+                                    <div><strong className="text-slate-600">سبب المعوق أو التعذر:</strong> {raw['سبب المعوق او التعذر'] || raw['تصنيف سبب المسار الخارجي'] || raw.external_reason_category || 'لا يوجد'}</div>
+                                    {(raw['الجهة المطلوب الدعم منها'] || raw.support_entity) && (
+                                      <div><strong className="text-slate-600">الجهة المطلوب الدعم منها:</strong> <span className="font-bold text-rose-700">{raw['الجهة المطلوب الدعم منها'] || raw.support_entity}</span></div>
+                                    )}
                                     <div><strong className="text-slate-600">ملحوظة عدم الانتهاء:</strong> {raw['ملحوظه في حاله عدم الانتهاء'] || 'لا يوجد'}</div>
                                     <div><strong className="text-slate-600">مدير الإدارة:</strong> {raw['اسم ورقم تليفون مدير الادارة'] || 'غير مسجل'}</div>
                                   </div>

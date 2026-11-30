@@ -94,11 +94,34 @@ const APPROVED_EXTERNAL_PATHS = [
   'جاري العمل',
   'جاري استخراج تصاريح',
   'معوقات',
-  'متعذر',
+  'متعذرات',
   'جاري العمل مدني',
   'جاري السحب واللحام',
   'لم يتم البدء',
 ];
+
+const UNFEASIBLE_EXTERNAL_REASONS = ['تصاريح', 'أخرى'] as const;
+const OBSTACLE_EXTERNAL_REASONS = ['متوقف على العميل', 'أخرى'] as const;
+const SUPPORT_ENTITY_OPTIONS = ['مبيعات', 'أخرى'] as const;
+
+function normalizeExternalRouteOption(val: unknown): string {
+  const cleaned = String(val ?? '').trim();
+  if (cleaned === 'متعذر' || cleaned === 'تعذر' || cleaned === 'متعذرات') {
+    return 'متعذرات';
+  }
+  if (cleaned === 'معوق' || cleaned === 'معوقات') {
+    return 'معوقات';
+  }
+  return cleaned;
+}
+
+function isExternalRouteUnfeasible(val: unknown): boolean {
+  return normalizeExternalRouteOption(val) === 'متعذرات';
+}
+
+function isExternalRouteObstacle(val: unknown): boolean {
+  return normalizeExternalRouteOption(val) === 'معوقات';
+}
 
 const APPROVED_SPLICING_STATUSES = [
   'تم الانتهاء بالكامل',
@@ -562,7 +585,9 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
           initialRecord['سبيشال_تارجت']
         );
         const intVal = normalizeEtahaInternalPath(String(initialRecord['المسار الداخلي'] || initialRecord['المسار الداخلى'] || initialRecord.internalPath || 'لم يتم').trim()) || 'لم يتم';
-        const extVal = String(initialRecord['المسار الخارجي'] || initialRecord.externalPath || 'جاري استخراج تصاريح').trim();
+        const extVal = normalizeExternalRouteOption(initialRecord['المسار الخارجي'] || initialRecord.externalPath || 'جاري استخراج تصاريح');
+        const extReasonCat = String(initialRecord['تصنيف سبب المسار الخارجي'] || initialRecord.external_reason_category || '').trim();
+        const supEntity = String(initialRecord['الجهة المطلوب الدعم منها'] || initialRecord.support_entity || '').trim();
         const spliceVal = String(initialRecord['موقف اللحامات'] || initialRecord.splicingStatus || 'لم يتم البدء').trim();
         const delVal = normalizeEtahaDeliveryStatus(String(initialRecord['موقف التسليم'] || initialRecord.deliveryStatus || 'لم يتم').trim()) || 'لم يتم';
         const clsVal = String(initialRecord['التصنيف'] || initialRecord.classification || 'جاري العمل').trim();
@@ -574,6 +599,10 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
           internalPath: intVal,
           'المسار الخارجي': extVal,
           externalPath: extVal,
+          'تصنيف سبب المسار الخارجي': extReasonCat,
+          external_reason_category: extReasonCat,
+          'الجهة المطلوب الدعم منها': supEntity,
+          support_entity: supEntity,
           'موقف اللحامات': spliceVal,
           splicingStatus: spliceVal,
           'موقف التسليم': delVal,
@@ -626,7 +655,9 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         site?.specialTarget
       );
       const intVal = normalizeEtahaInternalPath(String(raw['المسار الداخلي'] || raw['المسار الداخلى'] || raw.internalPath || site?.internalPath || 'لم يتم').trim()) || 'لم يتم';
-      const extVal = String(raw['المسار الخارجي'] || raw.externalPath || site?.externalPath || 'جاري استخراج تصاريح').trim();
+      const extVal = normalizeExternalRouteOption(raw['المسار الخارجي'] || raw.externalPath || site?.externalPath || 'جاري استخراج تصاريح');
+      const extReasonCat = String(raw['تصنيف سبب المسار الخارجي'] || raw.external_reason_category || '').trim();
+      const supEntity = String(raw['الجهة المطلوب الدعم منها'] || raw.support_entity || '').trim();
       const spliceVal = String(raw['موقف اللحامات'] || raw.splicingStatus || 'لم يتم البدء').trim();
       const delVal = normalizeEtahaDeliveryStatus(String(raw['موقف التسليم'] || raw.deliveryStatus || site?.deliveryStatus || site?.deliveryArea || 'لم يتم').trim()) || 'لم يتم';
       const clsVal = String(raw['التصنيف'] || raw.classification || site?.classification || 'جاري العمل').trim();
@@ -638,6 +669,10 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         internalPath: intVal,
         'المسار الخارجي': extVal,
         externalPath: extVal,
+        'تصنيف سبب المسار الخارجي': extReasonCat,
+        external_reason_category: extReasonCat,
+        'الجهة المطلوب الدعم منها': supEntity,
+        support_entity: supEntity,
         'موقف اللحامات': spliceVal,
         splicingStatus: spliceVal,
         'موقف التسليم': delVal,
@@ -684,8 +719,12 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         'المسار الداخلي': intVal,
         'المسار الداخلى': intVal,
         internalPath: intVal,
-        'المسار الخارجي': extVal,
-        externalPath: extVal,
+        'المسار الخارجي': normalizeExternalRouteOption(extVal),
+        externalPath: normalizeExternalRouteOption(extVal),
+        'تصنيف سبب المسار الخارجي': String(site?.rawRecord?.['تصنيف سبب المسار الخارجي'] || site?.rawRecord?.external_reason_category || '').trim(),
+        external_reason_category: String(site?.rawRecord?.['تصنيف سبب المسار الخارجي'] || site?.rawRecord?.external_reason_category || '').trim(),
+        'الجهة المطلوب الدعم منها': String(site?.rawRecord?.['الجهة المطلوب الدعم منها'] || site?.rawRecord?.support_entity || '').trim(),
+        support_entity: String(site?.rawRecord?.['الجهة المطلوب الدعم منها'] || site?.rawRecord?.support_entity || '').trim(),
         'موقف اللحامات': spliceVal,
         splicingStatus: spliceVal,
         'موقف التسليم': delVal,
@@ -716,9 +755,41 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         shouldRecomputeClassification = true;
       }
       if (field === 'المسار الخارجي' || field === 'externalPath') {
-        updated['المسار الخارجي'] = value;
-        updated.externalPath = value;
+        const normExt = normalizeExternalRouteOption(value);
+        updated['المسار الخارجي'] = normExt;
+        updated.externalPath = normExt;
+        if (!isExternalRouteUnfeasible(normExt) && !isExternalRouteObstacle(normExt)) {
+          updated['تصنيف سبب المسار الخارجي'] = '';
+          updated.external_reason_category = '';
+          updated['الجهة المطلوب الدعم منها'] = '';
+          updated.support_entity = '';
+        } else {
+          const allowedReasons: readonly string[] = isExternalRouteUnfeasible(normExt)
+            ? UNFEASIBLE_EXTERNAL_REASONS
+            : OBSTACLE_EXTERNAL_REASONS;
+          const prevReason = String(updated['تصنيف سبب المسار الخارجي'] || updated.external_reason_category || '').trim();
+          if (prevReason && !allowedReasons.includes(prevReason)) {
+            updated['تصنيف سبب المسار الخارجي'] = '';
+            updated.external_reason_category = '';
+          }
+        }
         shouldRecomputeClassification = true;
+      }
+      if (field === 'تصنيف سبب المسار الخارجي' || field === 'external_reason_category') {
+        updated['تصنيف سبب المسار الخارجي'] = value;
+        updated.external_reason_category = value;
+        const curObstacle = String(updated['سبب المعوق او التعذر'] || '').trim();
+        const isPresetOrEmpty =
+          !curObstacle ||
+          (UNFEASIBLE_EXTERNAL_REASONS as readonly string[]).includes(curObstacle) ||
+          (OBSTACLE_EXTERNAL_REASONS as readonly string[]).includes(curObstacle);
+        if (isPresetOrEmpty) {
+          updated['سبب المعوق او التعذر'] = value;
+        }
+      }
+      if (field === 'الجهة المطلوب الدعم منها' || field === 'support_entity') {
+        updated['الجهة المطلوب الدعم منها'] = value;
+        updated.support_entity = value;
       }
       if (field === 'موقف اللحامات' || field === 'splicingStatus') {
         updated['موقف اللحامات'] = value;
@@ -921,10 +992,14 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       );
 
       const intVal = normalizeEtahaInternalPath(String(formData['المسار الداخلى'] || formData['المسار الداخلي'] || formData.internalPath || 'لم يتم').trim()) || 'لم يتم';
-      let extVal = String(formData['المسار الخارجي'] || formData.externalPath || 'لم يتم البدء').trim();
-      if (extVal === 'تعذر' || extVal === 'متعذرات' || extVal === 'متعذر') {
-        extVal = 'متعذر';
-      }
+      const extVal = normalizeExternalRouteOption(formData['المسار الخارجي'] || formData.externalPath || 'لم يتم البدء');
+      const hasExternalConditional = isExternalRouteUnfeasible(extVal) || isExternalRouteObstacle(extVal);
+      const extReasonCat = hasExternalConditional
+        ? String(formData['تصنيف سبب المسار الخارجي'] || formData.external_reason_category || '').trim()
+        : '';
+      const supEntity = hasExternalConditional
+        ? String(formData['الجهة المطلوب الدعم منها'] || formData.support_entity || '').trim()
+        : '';
       const spliceVal = String(formData['موقف اللحامات'] || formData.splicingStatus || 'لم يتم البدء').trim();
       const delVal = normalizeEtahaDeliveryStatus(String(formData['موقف التسليم'] || formData.deliveryStatus || 'لم يتم').trim()) || 'لم يتم';
       let clsVal = String(formData['التصنيف'] || formData.classification || 'جاري العمل').trim();
@@ -943,6 +1018,11 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         internalPath: intVal,
         'المسار الخارجي': extVal,
         externalPath: extVal,
+        'تصنيف سبب المسار الخارجي': extReasonCat,
+        external_reason_category: extReasonCat || null,
+        'الجهة المطلوب الدعم منها': supEntity,
+        support_entity: supEntity || null,
+        'سبب المعوق او التعذر': String(cleanedData['سبب المعوق او التعذر'] || '').trim() || extReasonCat,
         'موقف اللحامات': spliceVal,
         splicingStatus: spliceVal,
         'موقف التسليم': delVal,
@@ -1876,14 +1956,18 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                     {/* بيانات المسار الخارجي */}
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">
-                        بيانات المسار الخارجي
+                        بيان المسار الخارجي
                       </label>
                       <select
-                        value={formData['المسار الخارجي'] || 'لم يتم البدء'}
+                        value={normalizeExternalRouteOption(formData['المسار الخارجي'] || 'لم يتم البدء')}
                         onChange={(e) => handleInputChange('المسار الخارجي', e.target.value)}
                         className={`w-full px-3 py-2 border rounded-xl text-xs font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 cursor-pointer ${isExternalDone
                           ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
-                          : 'bg-slate-50 border-slate-300 text-slate-800'
+                          : isExternalRouteUnfeasible(externalRoute)
+                            ? 'bg-rose-50 border-rose-300 text-rose-800'
+                            : isExternalRouteObstacle(externalRoute)
+                              ? 'bg-amber-50 border-amber-300 text-amber-800'
+                              : 'bg-slate-50 border-slate-300 text-slate-800'
                           }`}
                       >
                         {APPROVED_EXTERNAL_PATHS.map((item) => (
@@ -1893,6 +1977,74 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                         ))}
                       </select>
                     </div>
+
+                    {/* حقول شرطية عند اختيار "متعذرات" أو "معوقات" في بيان المسار الخارجي */}
+                    {(isExternalRouteUnfeasible(externalRoute) || isExternalRouteObstacle(externalRoute)) && (
+                      <div
+                        className={`md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl border animate-in fade-in duration-150 ${
+                          isExternalRouteUnfeasible(externalRoute)
+                            ? 'bg-rose-50/75 border-rose-200'
+                            : 'bg-amber-50/75 border-amber-200'
+                        }`}
+                      >
+                        <div>
+                          <label
+                            className={`block text-xs font-bold mb-1 ${
+                              isExternalRouteUnfeasible(externalRoute) ? 'text-rose-800' : 'text-amber-800'
+                            }`}
+                          >
+                            {isExternalRouteUnfeasible(externalRoute)
+                              ? 'سبب / تصنيف التعذر (المسار الخارجي)'
+                              : 'سبب / تصنيف المعوق (المسار الخارجي)'}
+                          </label>
+                          <select
+                            value={String(formData['تصنيف سبب المسار الخارجي'] || formData.external_reason_category || '')}
+                            onChange={(e) => handleInputChange('تصنيف سبب المسار الخارجي', e.target.value)}
+                            className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${
+                              isExternalRouteUnfeasible(externalRoute)
+                                ? 'border-rose-300 text-rose-900 focus:ring-rose-500/20'
+                                : 'border-amber-300 text-amber-900 focus:ring-amber-500/20'
+                            }`}
+                          >
+                            <option value="">-- اختر السبب / التصنيف --</option>
+                            {(isExternalRouteUnfeasible(externalRoute)
+                              ? UNFEASIBLE_EXTERNAL_REASONS
+                              : OBSTACLE_EXTERNAL_REASONS
+                            ).map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label
+                            className={`block text-xs font-bold mb-1 ${
+                              isExternalRouteUnfeasible(externalRoute) ? 'text-rose-800' : 'text-amber-800'
+                            }`}
+                          >
+                            الجهة المطلوب الدعم منها
+                          </label>
+                          <select
+                            value={String(formData['الجهة المطلوب الدعم منها'] || formData.support_entity || '')}
+                            onChange={(e) => handleInputChange('الجهة المطلوب الدعم منها', e.target.value)}
+                            className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${
+                              isExternalRouteUnfeasible(externalRoute)
+                                ? 'border-rose-300 text-rose-900 focus:ring-rose-500/20'
+                                : 'border-amber-300 text-amber-900 focus:ring-amber-500/20'
+                            }`}
+                          >
+                            <option value="">-- اختر الجهة المطلوب الدعم منها --</option>
+                            {SUPPORT_ENTITY_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    )}
 
                     {/* موقف اللحامات */}
                     <div>
