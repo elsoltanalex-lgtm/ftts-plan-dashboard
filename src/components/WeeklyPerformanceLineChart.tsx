@@ -2110,9 +2110,11 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                             </span>
                           )}
                         </span>
-                        <span className="text-[10px] font-mono bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-bold">
-                          +{hoveredOperatorWeek.deliveredThisWeek} أسبوعي
-                        </span>
+                        {!isOrangeTooltip && (
+                          <span className="text-[10px] font-mono bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-bold">
+                            +{hoveredOperatorWeek.deliveredThisWeek} أسبوعي
+                          </span>
+                        )}
                         <Eye className="w-3.5 h-3.5 text-emerald-400/70 group-hover:text-emerald-300 shrink-0" />
                       </div>
                     </button>
