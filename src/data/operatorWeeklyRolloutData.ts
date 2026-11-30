@@ -76,14 +76,14 @@ function normArStatus(val?: string | null): string {
  * Any site NOT matching these two statuses is included in the FTTS active Target.
  */
 export function isFttsCompletedOrFiberActive(site: SiteRecord): boolean {
+  const canonical = getSiteClassification(site);
+  if (canonical) {
+    return canonical === 'تم الانتهاء' || canonical === 'تم التشغيل فايبر';
+  }
   const candidates = [
-    getSiteClassification(site),
     site.classification,
     site.status,
     site.rawRecord?.['التصنيف'],
-    site.rawRecord?.['التصنيف (مدني)'],
-    site.rawRecord?.['موقف العام'],
-    site.rawRecord?.['Site Status'],
   ];
   const doneNorm = normArStatus('تم الانتهاء');
   const fiberNorm = normArStatus('تم التشغيل فايبر');

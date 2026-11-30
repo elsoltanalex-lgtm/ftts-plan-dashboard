@@ -2048,7 +2048,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                   </div>
                 </div>
               ) : hoveredOperatorWeek ? (() => {
-                const isOrangeTooltip = selectedOperator === 'Orange';
+                const isOrangeTooltip = selectedOperator === 'Orange' || selectedOperator === 'Vodafone';
                 const cumTarget = Number(hoveredOperatorWeek.targetRate || 0);
                 const cumActual = Number(hoveredOperatorWeek.delivered || 0);
                 const achievedPct = cumTarget > 0 ? ((cumActual / cumTarget) * 100).toFixed(1) : '0.0';
