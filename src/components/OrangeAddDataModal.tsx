@@ -99,7 +99,6 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
     return canEditRecord(masterRecord || formData);
   }, [isAddMode, isAdmin, canEditRecord, masterRecord, formData]);
   const isBaselineLocked = !isAddMode && !canEditCurrentRecord;
-  const isSiteCodeLocked = !isAddMode;
 
   // Canonical sector options + distinct suggestions from live Orange sites
   const canonicalSectorOptions = useMemo(() => {
@@ -507,7 +506,23 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
     setErrors({});
     setCloudDuplicate(null);
     try {
-      if (activeMode === 'add') {
+      const originalCode = String(
+        masterRecord?.['Site code'] ||
+        masterRecord?.HUBID ||
+        masterRecord?.['site code'] ||
+        (masterRecord as any)?.site_code ||
+        initialSiteCode ||
+        ''
+      ).trim().toUpperCase();
+      const isRenamingCode = activeMode === 'edit' && Boolean(originalCode) && cleanCode !== originalCode;
+
+      if (activeMode === 'add' || isRenamingCode) {
+        const localDup = findDuplicateInLocalSites(sitesData, cleanCode, 'Orange');
+        if (localDup) {
+          setErrors({ 'Site code': localDup.message, _general: localDup.message });
+          setSaving(false);
+          return;
+        }
         const remoteDup = await checkDuplicateSiteInSupabase('Orange', cleanCode);
         if (remoteDup) {
           setCloudDuplicate(remoteDup);
@@ -568,6 +583,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       const payload: OrangeRecord = {
         ...formData,
         ...(existingUuid ? { _id: existingUuid } : {}),
+        ...(isRenamingCode ? { _originalSiteCode: originalCode } : {}),
         'Site code': finalCode,
         'site code': finalCode,
         HUBID: finalCode,
@@ -764,8 +780,8 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                     </label>
                     <input
                       type="text"
-                      readOnly={isSiteCodeLocked}
-                      disabled={isSiteCodeLocked}
+                      readOnly={isBaselineLocked}
+                      disabled={isBaselineLocked}
                       placeholder="مثال: 0009AL أو ORG-101"
                       value={formData['Site code'] || formData.HUBID || ''}
                       onChange={(e) => {
@@ -783,7 +799,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                           return next;
                         });
                       }}
-                      className={isSiteCodeLocked
+                      className={isBaselineLocked
                         ? 'w-full bg-slate-200/70 border border-slate-300 rounded-lg px-3 py-1.5 font-bold font-mono text-slate-700 cursor-not-allowed'
                         : `w-full bg-white border-2 ${errors['Site code'] ? 'border-red-400 ring-1 ring-red-200' : 'border-orange-300'} rounded-lg px-3 py-1.5 font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-400`}
                     />

@@ -456,8 +456,31 @@ export function useOrangeAPI() {
       const codeKey = normalizeOrangeCodeKey(code);
       if (!code || !codeKey) return { success: false, error: 'يرجى إدخال كود الموقع قبل الحفظ (Site Code)' };
 
+      const originalCodeRaw = String((record as any)._originalSiteCode || '').trim().toUpperCase();
+      const originalCodeKey = originalCodeRaw ? normalizeOrangeCodeKey(originalCodeRaw) : '';
+      const isRenamingCode = Boolean(originalCodeKey && originalCodeKey !== codeKey);
+
       const current = loadStoredOrangeRecords();
-      const idx = current.findIndex((r) => normalizeOrangeCodeKey(extractOrangeSiteCode(r)) === codeKey);
+      if (isRenamingCode) {
+        const dupIdx = current.findIndex((r) => normalizeOrangeCodeKey(extractOrangeSiteCode(r)) === codeKey);
+        if (dupIdx >= 0) {
+          return {
+            success: false,
+            error: `كود الموقع الجديد (${code}) مستخدم بالفعل لموقع آخر في Orange — يرجى اختيار كود فريد.`,
+          };
+        }
+      }
+
+      let idx = isRenamingCode
+        ? current.findIndex(
+            (r) =>
+              normalizeOrangeCodeKey(extractOrangeSiteCode(r)) === originalCodeKey ||
+              (record._id && r._id && String(r._id) === String(record._id))
+          )
+        : current.findIndex((r) => normalizeOrangeCodeKey(extractOrangeSiteCode(r)) === codeKey);
+      if (idx < 0 && record._id && isUUID(record._id)) {
+        idx = current.findIndex((r) => String(r._id || '') === String(record._id));
+      }
       const oldRec = idx >= 0 ? current[idx] : null;
 
       const now = new Date().toISOString();
@@ -506,9 +529,10 @@ export function useOrangeAPI() {
         ? String(record['توضيح تفاصيل المعوق و المتعذر '] || (record as any).obstacleDetails || '').trim()
         : '';
 
+      const { _originalSiteCode: _ignoredOrigCode, ...cleanRecordInput } = record as any;
       const actor = getActiveActor();
       const enriched: OrangeRecord = normalizeOrangeRecord({
-        ...record,
+        ...cleanRecordInput,
         ...(recordUuid ? { _id: recordUuid } : {}),
         company: 'Orange',
         ' Site code': code,
@@ -613,9 +637,69 @@ export function useOrangeAPI() {
       let confirmedRowId: string | undefined = recordUuid;
       let lastCloudError: any = null;
       const physicalCodesToTry = [code, `ORG-${code}`];
+      const originalPhysicalCodes = isRenamingCode ? [originalCodeRaw, `ORG-${originalCodeRaw}`] : [];
 
       clientLoop: for (const client of supabaseClients) {
         for (const table of ORANGE_TABLE_CANDIDATES) {
+          // If renaming Site Code, update the existing row in place first (by UUID or original site_code)
+          if (isRenamingCode) {
+            const renamePayload = buildCloudPayload(cloudDataPrimary, code, table);
+            try {
+              if (recordUuid) {
+                const { data: uuidRenameData, error: uuidRenameErr } = await client
+                  .from(table)
+                  .update(renamePayload)
+                  .eq('id', recordUuid)
+                  .select('id, site_code');
+                if (!uuidRenameErr && uuidRenameData && uuidRenameData.length > 0) {
+                  cloudSaved = true;
+                  confirmedRowId = uuidRenameData[0]?.id || confirmedRowId;
+                  break clientLoop;
+                }
+                if (uuidRenameErr?.code === '23505') {
+                  lastCloudError = {
+                    code: '23505',
+                    message: `كود الموقع الجديد (${code}) مستخدم بالفعل في قاعدة البيانات — يرجى اختيار كود آخر.`,
+                  };
+                  break clientLoop;
+                }
+                if (uuidRenameErr?.code === 'PGRST205') {
+                  lastCloudError = uuidRenameErr;
+                  continue;
+                }
+              }
+
+              for (const origPhys of originalPhysicalCodes) {
+                let renameQuery = client
+                  .from(table)
+                  .update(renamePayload)
+                  .eq('site_code', origPhys);
+                if (table === 'we_records') {
+                  renameQuery = renameQuery.eq('data->>company', 'Orange');
+                }
+                const { data: origRenameData, error: origRenameErr } = await renameQuery.select('id, site_code');
+                if (!origRenameErr && origRenameData && origRenameData.length > 0) {
+                  cloudSaved = true;
+                  confirmedRowId = origRenameData[0]?.id || confirmedRowId;
+                  break clientLoop;
+                }
+                if (origRenameErr?.code === '23505') {
+                  lastCloudError = {
+                    code: '23505',
+                    message: `كود الموقع الجديد (${code}) مستخدم بالفعل في قاعدة البيانات — يرجى اختيار كود آخر.`,
+                  };
+                  break clientLoop;
+                }
+                if (origRenameErr?.code === 'PGRST205') {
+                  lastCloudError = origRenameErr;
+                  break;
+                }
+              }
+            } catch (err: any) {
+              lastCloudError = err;
+            }
+          }
+
           for (const physicalCode of physicalCodesToTry) {
             const safePayload = buildCloudPayload(cloudDataPrimary, physicalCode, table);
             try {
