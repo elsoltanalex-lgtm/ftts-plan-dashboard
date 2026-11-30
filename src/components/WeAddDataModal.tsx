@@ -493,6 +493,24 @@ export const WE_TYPE_OPTIONS = [
   'GD',
 ];
 
+const WE_TYPE_STATUS_EXCLUSION_RE =
+  /(جاري|جارى|تم\s|تصريح|تصاريح|معوق|متعذر|تعذر|متعثر|مدني|كهرب|معاين|فايبر|فيبر|تشغيل|انتهاء|تسليم|متوقف)/i;
+
+function sanitizeWeSiteType(raw: unknown): string {
+  const cleaned = String(raw ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned === '-' || cleaned === '—' || cleaned === '0' || cleaned.toUpperCase() === 'FTTS') {
+    return '';
+  }
+  if (isClassificationValue(cleaned) || WE_TYPE_STATUS_EXCLUSION_RE.test(cleaned)) {
+    return '';
+  }
+  const canonicalMatch = WE_TYPE_OPTIONS.find((opt) => opt.toLowerCase() === cleaned.toLowerCase());
+  return canonicalMatch || cleaned;
+}
+
 export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
   isOpen,
   onClose,
@@ -1021,11 +1039,30 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
   }, [formData['Exc sector'], formData['قطاع التنفيذ'], formData['Sectores'], masterRecord]);
 
   const availableTypeOptions = useMemo(() => {
-    const set = new Set(WE_TYPE_OPTIONS);
-    const cur = String(formData['Type'] || formData['النوع'] || masterRecord?.['Type'] || masterRecord?.['النوع'] || '').trim();
-    if (cur && cur !== '-' && cur !== '0') set.add(cur);
-    return Array.from(set);
-  }, [formData['Type'], formData['النوع'], masterRecord]);
+    const dedupMap = new Map<string, string>();
+    const addClean = (val: unknown) => {
+      const clean = sanitizeWeSiteType(val);
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (!dedupMap.has(key)) dedupMap.set(key, clean);
+    };
+
+    WE_TYPE_OPTIONS.forEach(addClean);
+    (sitesData || []).forEach((s) => {
+      const raw = (s?.rawRecord && typeof s.rawRecord === 'object' ? s.rawRecord : {}) as Record<string, any>;
+      addClean(raw['Type'] || raw['النوع'] || raw.site_type || raw.type);
+    });
+    addClean(
+      formData['Type'] ||
+      formData['النوع'] ||
+      (formData as any).site_type ||
+      (formData as any).type ||
+      masterRecord?.['Type'] ||
+      masterRecord?.['النوع']
+    );
+
+    return Array.from(dedupMap.values());
+  }, [formData['Type'], formData['النوع'], masterRecord, sitesData]);
 
   const editCurrentSector = useMemo(() => {
     return String(formData['Exc sector'] || formData['قطاع التنفيذ'] || masterRecord?.['Exc sector'] || masterRecord?.['قطاع التنفيذ'] || '').trim();
@@ -1348,7 +1385,15 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
         const execSecVal = record['قطاع التنفيذ'] || record['Exc sector'] || record['Sectores'] || inMemorySite?.sector || '';
         const genAdminVal = record['الادارة العامة لتنفيذ الشبكات'] || record['الادارة العامة للمنطقة'] || record['Exc Zone'] || inMemorySite?.generalAdmin || '';
         const compAdminVal = record['ادارة التنفيذ الفرعية'] || record['اداره التنفيذ المختصه'] || record['إدارة التنفيذ المختصة'] || inMemorySite?.competentAdmin || '';
-        const typeVal = record['Type'] || record['النوع'] || inMemorySite?.classification || 'New';
+        const typeVal =
+          sanitizeWeSiteType(
+            record['Type'] ||
+            record['النوع'] ||
+            (record as any).site_type ||
+            (record as any).type ||
+            inMemorySite?.rawRecord?.['Type'] ||
+            inMemorySite?.rawRecord?.['النوع']
+          ) || 'New';
         const planVal = record['خطة'] || record['Plan'] || inMemorySite?.plan || new Date().getFullYear().toString();
         const centralVal = record['السنترال'] || inMemorySite?.central || '';
         const docUrlVal = record.documentUrl || record.attachmentUrl || inMemorySite?.documentUrl || '';
@@ -1465,7 +1510,13 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
           'إدارة التنفيذ المختصة': inMemorySite.competentAdmin || '',
           'ادارة التنفيذ الفرعية': inMemorySite.competentAdmin || '',
           'السنترال': inMemorySite.central || '',
-          'Type': inMemorySite.classification || 'FTTS',
+          'Type':
+            sanitizeWeSiteType(
+              inMemorySite.rawRecord?.['Type'] ||
+              inMemorySite.rawRecord?.['النوع'] ||
+              (inMemorySite.rawRecord as any)?.site_type ||
+              (inMemorySite.rawRecord as any)?.type
+            ) || 'New',
           'Site Status': cleanSiteStatus,
           'التصنيف': normalizeClassification(inMemorySite.classification || 'جاري مدني'),
           'اسباب التعذر': normalizeWeObstacleReason(inMemorySite.obstacleReason) || 'لا يوجد تعذر',
@@ -1542,7 +1593,15 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
       const execSecVal = initialRecord['قطاع التنفيذ'] || initialRecord['Exc sector'] || initialRecord['Sectores'] || inMemorySite?.sector || '';
       const genAdminVal = initialRecord['الادارة العامة لتنفيذ الشبكات'] || initialRecord['الادارة العامة للمنطقة'] || initialRecord['Exc Zone'] || inMemorySite?.generalAdmin || '';
       const compAdminVal = initialRecord['ادارة التنفيذ الفرعية'] || initialRecord['اداره التنفيذ المختصه'] || initialRecord['إدارة التنفيذ المختصة'] || inMemorySite?.competentAdmin || '';
-      const typeVal = initialRecord['Type'] || initialRecord['النوع'] || inMemorySite?.classification || 'New';
+      const typeVal =
+        sanitizeWeSiteType(
+          initialRecord['Type'] ||
+          initialRecord['النوع'] ||
+          (initialRecord as any).site_type ||
+          (initialRecord as any).type ||
+          inMemorySite?.rawRecord?.['Type'] ||
+          inMemorySite?.rawRecord?.['النوع']
+        ) || 'New';
       const planVal = initialRecord['خطة'] || initialRecord['Plan'] || inMemorySite?.plan || new Date().getFullYear().toString();
       const centralVal = initialRecord['السنترال'] || inMemorySite?.central || '';
       const docUrlVal = initialRecord.documentUrl || initialRecord.attachmentUrl || inMemorySite?.documentUrl || '';
@@ -3448,7 +3507,7 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
                             onChange={(e) => handleFieldChange('Type', e.target.value)}
                             className="border border-blue-200 bg-white text-slate-800 rounded-lg px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-100 font-medium cursor-pointer"
                           >
-                            {['New', 'Existing', 'Modernization', 'Upgrade', 'Relocation'].map((t) => (
+                            {availableTypeOptions.map((t) => (
                               <option key={t} value={t}>
                                 {t}
                               </option>
