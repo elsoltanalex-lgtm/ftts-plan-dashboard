@@ -926,7 +926,12 @@ export const Dashboard: React.FC = () => {
             if (fs === 'تم التنفيذ داخلي') {
               return isTahawolInternalDone(site);
             }
-            if (fs === 'الموقف العام' || fs === 'تم التسليم تحول' || fs === 'تم التسليم') {
+            if (
+              fs === 'تم الانتهاء (خارجي + داخلي)' ||
+              fs === 'الموقف العام' ||
+              fs === 'تم التسليم تحول' ||
+              fs === 'تم التسليم'
+            ) {
               return isDigitalTransformationOverallDone(site);
             }
           }

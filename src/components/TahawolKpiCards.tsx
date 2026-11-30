@@ -33,7 +33,6 @@ export const TahawolKpiCards: React.FC<TahawolKpiCardsProps> = ({
   internalExecuted = 0,
   internalNotRequired = 0,
   overallDone,
-  completedCount,
   delivered = 0,
   pausedOnClient = 0,
   blockedCount,
@@ -48,7 +47,6 @@ export const TahawolKpiCards: React.FC<TahawolKpiCardsProps> = ({
   const safeInternalNotRequired = Number(internalNotRequired) || 0;
   const safeInternalDone = Number(internalDone) || (safeInternalExecuted + safeInternalNotRequired);
   const safeOverallDone = Number(overallDone ?? delivered) || 0;
-  const safeCompletedCount = Number(completedCount ?? overallDone ?? delivered) || 0;
   const safePausedOnClient = Number(pausedOnClient) || 0;
   const safeBlockedCount = Number(blockedCount ?? blocked) || 0;
   const formatPct = (count: number) =>
@@ -110,18 +108,25 @@ export const TahawolKpiCards: React.FC<TahawolKpiCardsProps> = ({
     {
       id: 'tahawol-kpi-completed',
       title: 'تم الانتهاء',
-      titleEn: 'Completed Sites',
-      value: safeCompletedCount,
-      subValue: `${formatPct(safeCompletedCount)}% من الإجمالي`,
-      extraFooter: `تم داخلي + خارجي: ${safeOverallDone.toLocaleString()} موقع • متوقف عميل: ${safePausedOnClient.toLocaleString()}`,
+      titleEn: 'Completed (External & Internal)',
+      value: safeOverallDone,
+      subValue: `${formatPct(safeOverallDone)}% من الإجمالي`,
+      breakdown3: [
+        { label: 'تم خارجي', count: safeExternalDone, colorClass: 'text-cyan-700 border-cyan-200/80' },
+        { label: 'تم داخلي', count: safeInternalDone, colorClass: 'text-emerald-700 border-emerald-200/80' },
+        { label: 'متوقف على العميل', count: safePausedOnClient, colorClass: 'text-amber-700 border-amber-200/80' },
+      ],
       icon: Award,
       color: 'from-purple-500 to-indigo-600',
       textColor: 'text-purple-700',
       bgColor: 'bg-purple-50/80',
       borderColor: 'border-purple-200',
       ringColor: 'ring-purple-500',
-      filterTarget: 'تم الانتهاء',
-      isActive: activeList.includes('تم الانتهاء'),
+      filterTarget: 'تم الانتهاء (خارجي + داخلي)',
+      isActive:
+        activeList.includes('تم الانتهاء (خارجي + داخلي)') ||
+        activeList.includes('الموقف العام') ||
+        activeList.includes('تم التسليم تحول'),
     },
   ];
 
@@ -220,6 +225,22 @@ export const TahawolKpiCards: React.FC<TahawolKpiCardsProps> = ({
                       >
                         <span className="truncate">{item.label}</span>
                         <span className="font-mono font-black text-emerald-700 shrink-0">
+                          {(Number(item.count) || 0).toLocaleString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {'breakdown3' in card && Array.isArray(card.breakdown3) && card.breakdown3.length > 0 && (
+                  <div className="mt-2 pt-1.5 border-t border-purple-200/80 grid grid-cols-3 gap-1 text-[10px] font-bold">
+                    {card.breakdown3.map((item) => (
+                      <div
+                        key={item.label}
+                        className={`flex flex-col items-center justify-center bg-white/90 px-1.5 py-1 rounded-lg border text-center leading-tight ${item.colorClass}`}
+                        title={`${item.label}: ${(Number(item.count) || 0).toLocaleString()}`}
+                      >
+                        <span className="truncate w-full text-slate-600 font-semibold">{item.label}</span>
+                        <span className="font-mono font-black text-xs mt-0.5">
                           {(Number(item.count) || 0).toLocaleString()}
                         </span>
                       </div>
