@@ -2055,7 +2055,9 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                   </div>
                 </div>
               ) : hoveredOperatorWeek ? (() => {
-                const isOrangeTooltip = selectedOperator === 'Orange' || selectedOperator === 'Vodafone';
+                const isOperatorUnifiedTooltip =
+                  !isDigitalTransformation &&
+                  (selectedOperator === 'Orange' || selectedOperator === 'Vodafone' || selectedOperator === 'WE');
                 const cumTarget = Number(hoveredOperatorWeek.targetRate || 0);
                 const cumActual = Number(hoveredOperatorWeek.delivered || 0);
                 const achievedPct = cumTarget > 0 ? ((cumActual / cumTarget) * 100).toFixed(1) : '0.0';
@@ -2111,13 +2113,13 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                         <span className="font-mono font-black text-emerald-400 text-sm whitespace-nowrap">
                           {hoveredOperatorWeek.delivered}{' '}
                           <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
-                          {isOrangeTooltip && (
+                          {isOperatorUnifiedTooltip && (
                             <span className="text-[11px] font-mono font-bold text-emerald-300 mr-1">
                               ({achievedPct}%)
                             </span>
                           )}
                         </span>
-                        {!isOrangeTooltip && (
+                        {!isOperatorUnifiedTooltip && (
                           <span className="text-[10px] font-mono bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-bold">
                             +{hoveredOperatorWeek.deliveredThisWeek} أسبوعي
                           </span>
@@ -2178,8 +2180,8 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                       </div>
                     </button>
 
-                    {/* 5. Footer: Orange shows "المواقع المتبقية" with count & % (replacing standalone "نسبة الإنجاز") */}
-                    {isOrangeTooltip ? (
+                    {/* 5. Footer: Orange, Vodafone & WE show "المواقع المتبقية" with count & % (replacing standalone "نسبة الإنجاز") */}
+                    {isOperatorUnifiedTooltip ? (
                       <div className="flex items-center justify-between p-2 rounded-lg bg-rose-950/45 border border-rose-500/35 text-xs">
                         <span className="flex items-center gap-1.5 text-rose-200 font-bold">
                           <span className="w-2.5 h-2.5 rounded-full bg-rose-400 shrink-0"></span>
