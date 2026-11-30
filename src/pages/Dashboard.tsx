@@ -2045,12 +2045,35 @@ export const Dashboard: React.FC = () => {
                   internalExecuted={tahawolKpis.internalExecuted}
                   internalNotRequired={tahawolKpis.internalNotRequired}
                   overallDone={tahawolKpis.overallDone}
+                  completedCount={tahawolKpis.completedCount}
                   delivered={tahawolKpis.overallDone}
                   pausedOnClient={tahawolKpis.pausedOnClient}
                   blockedCount={tahawolKpis.blockedCount}
                   activeStatusFilter={filters.status}
-                  onSelectStatusFilter={handleStatusSelect}
-                  onClearStatusFilters={() => handleFilterChange('status', 'All')}
+                  onSelectStatusFilter={(status) => {
+                    if (!status || status === 'All') {
+                      setWePieDrill(null);
+                      setFilters((prev) => ({ ...prev, status: '' }));
+                      return;
+                    }
+                    const currentList = toFilterArray(filters.status);
+                    const isAlreadySelected = currentList.length === 1 && currentList[0] === status;
+                    if (isAlreadySelected) {
+                      setWePieDrill(null);
+                      setFilters((prev) => ({ ...prev, status: '' }));
+                    } else {
+                      setFilters((prev) => ({ ...prev, status }));
+                      if (status === 'تم الانتهاء') {
+                        setWePieDrill({ status: 'تم الانتهاء' });
+                      } else {
+                        setWePieDrill(null);
+                      }
+                    }
+                  }}
+                  onClearStatusFilters={() => {
+                    setWePieDrill(null);
+                    handleFilterChange('status', 'All');
+                  }}
                 />
               ) : (
                 <KpiCards

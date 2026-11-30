@@ -13,6 +13,7 @@ import {
   SYNC_DELETED_CODES_SITE_CODE,
 } from '../utils/deletedSitesSync';
 import { normalizeArabicText } from '../utils/etahaMetrics';
+import { getSiteClassification } from '../data/dashboardData';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/auditService';
 
@@ -199,6 +200,7 @@ export function computeTahawolKpis(sites: any[]) {
   let internalExecuted = 0;
   let internalNotRequired = 0;
   let overallDone = 0;
+  let completedCount = 0;
   let pausedOnClient = 0;
   let blockedCount = 0;
 
@@ -210,6 +212,7 @@ export function computeTahawolKpis(sites: any[]) {
       internalNotRequired++;
     }
     if (isDigitalTransformationOverallDone(s)) overallDone++;
+    if (getSiteClassification(s) === 'تم الانتهاء') completedCount++;
     if (isTahawolPausedOnClient(s)) pausedOnClient++;
     if (isTahawolBlocked(s)) blockedCount++;
   }
@@ -223,6 +226,7 @@ export function computeTahawolKpis(sites: any[]) {
     internalExecuted,
     internalNotRequired,
     overallDone,
+    completedCount,
     delivered: overallDone,
     pausedOnClient,
     blockedCount,

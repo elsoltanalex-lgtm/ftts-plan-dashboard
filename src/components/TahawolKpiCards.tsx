@@ -16,6 +16,7 @@ export interface TahawolKpiCardsProps {
   internalExecuted?: number;
   internalNotRequired?: number;
   overallDone?: number;
+  completedCount?: number;
   delivered?: number;
   pausedOnClient?: number;
   blockedCount?: number;
@@ -32,6 +33,7 @@ export const TahawolKpiCards: React.FC<TahawolKpiCardsProps> = ({
   internalExecuted = 0,
   internalNotRequired = 0,
   overallDone,
+  completedCount,
   delivered = 0,
   pausedOnClient = 0,
   blockedCount,
@@ -46,9 +48,11 @@ export const TahawolKpiCards: React.FC<TahawolKpiCardsProps> = ({
   const safeInternalNotRequired = Number(internalNotRequired) || 0;
   const safeInternalDone = Number(internalDone) || (safeInternalExecuted + safeInternalNotRequired);
   const safeOverallDone = Number(overallDone ?? delivered) || 0;
+  const safeCompletedCount = Number(completedCount ?? overallDone ?? delivered) || 0;
   const safePausedOnClient = Number(pausedOnClient) || 0;
   const safeBlockedCount = Number(blockedCount ?? blocked) || 0;
-  const total = safeTotalSites || 1;
+  const formatPct = (count: number) =>
+    safeTotalSites > 0 ? ((count / safeTotalSites) * 100).toFixed(1) : '0.0';
   const activeList = useMemo(() => toFilterArray(activeStatusFilter), [activeStatusFilter]);
   const isAllActive = activeList.length === 0 || activeList.includes('All');
 
@@ -74,7 +78,7 @@ export const TahawolKpiCards: React.FC<TahawolKpiCardsProps> = ({
       title: 'تم التنفيذ خارجي',
       titleEn: 'External Path Completed',
       value: safeExternalDone,
-      subValue: `${((safeExternalDone / total) * 100).toFixed(1)}% من الإجمالي`,
+      subValue: `${formatPct(safeExternalDone)}% من الإجمالي`,
       icon: Zap,
       color: 'from-cyan-500 to-teal-600',
       textColor: 'text-cyan-700',
@@ -89,7 +93,7 @@ export const TahawolKpiCards: React.FC<TahawolKpiCardsProps> = ({
       title: 'تم التنفيذ داخلي',
       titleEn: 'Internal Path Completed',
       value: safeInternalDone,
-      subValue: `${((safeInternalDone / total) * 100).toFixed(1)}% من الإجمالي`,
+      subValue: `${formatPct(safeInternalDone)}% من الإجمالي`,
       breakdown: [
         { label: 'تم التنفيذ', count: safeInternalExecuted },
         { label: 'غير مطلوب أعمال', count: safeInternalNotRequired },
@@ -104,20 +108,20 @@ export const TahawolKpiCards: React.FC<TahawolKpiCardsProps> = ({
       isActive: activeList.includes('تم التنفيذ داخلي'),
     },
     {
-      id: 'tahawol-kpi-overall-status',
-      title: 'الموقف العام',
-      titleEn: 'Overall Status (Internal & External Done)',
-      value: safeOverallDone,
-      subValue: `${((safeOverallDone / total) * 100).toFixed(1)}% من الإجمالي (تم داخلي + خارجي)`,
-      extraFooter: `متوقف على العميل: ${safePausedOnClient.toLocaleString()} موقع`,
+      id: 'tahawol-kpi-completed',
+      title: 'تم الانتهاء',
+      titleEn: 'Completed Sites',
+      value: safeCompletedCount,
+      subValue: `${formatPct(safeCompletedCount)}% من الإجمالي`,
+      extraFooter: `تم داخلي + خارجي: ${safeOverallDone.toLocaleString()} موقع • متوقف عميل: ${safePausedOnClient.toLocaleString()}`,
       icon: Award,
       color: 'from-purple-500 to-indigo-600',
       textColor: 'text-purple-700',
       bgColor: 'bg-purple-50/80',
       borderColor: 'border-purple-200',
       ringColor: 'ring-purple-500',
-      filterTarget: 'الموقف العام',
-      isActive: activeList.includes('الموقف العام') || activeList.includes('تم التسليم تحول'),
+      filterTarget: 'تم الانتهاء',
+      isActive: activeList.includes('تم الانتهاء'),
     },
   ];
 
@@ -162,15 +166,13 @@ export const TahawolKpiCards: React.FC<TahawolKpiCardsProps> = ({
                   ? 'عرض إجمالي كافة مواقع التحول الرقمي'
                   : `تصفية حسب: ${card.title}`
               }
-              className={`pbi-card p-4 sm:p-5 flex flex-col justify-between relative overflow-hidden transition-all duration-200 select-none cursor-pointer ${
-                card.bgColor
-              } ${card.borderColor} hover:-translate-y-0.5 ${
-                card.isActive && card.filterTarget !== 'All'
+              className={`pbi-card p-4 sm:p-5 flex flex-col justify-between relative overflow-hidden transition-all duration-200 select-none cursor-pointer ${card.bgColor
+                } ${card.borderColor} hover:-translate-y-0.5 ${card.isActive && card.filterTarget !== 'All'
                   ? 'ring-2 ring-offset-2 ' + card.ringColor + ' shadow-md scale-[1.02] border-amber-500'
                   : card.isActive && card.filterTarget === 'All'
                     ? 'ring-2 ring-offset-1 ring-amber-500 shadow-xs'
                     : 'opacity-95 hover:opacity-100 hover:shadow-xs'
-              }`}
+                }`}
             >
               <div className={`absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r ${card.color}`} />
 
@@ -196,13 +198,12 @@ export const TahawolKpiCards: React.FC<TahawolKpiCardsProps> = ({
                     {(Number(card.value) || 0).toLocaleString()}
                   </span>
                   <span
-                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full transition-colors ${
-                      card.isActive && card.filterTarget !== 'All'
+                    className={`text-[10px] font-bold px-2 py-0.5 rounded-full transition-colors ${card.isActive && card.filterTarget !== 'All'
                         ? 'bg-slate-900 text-white'
                         : card.isActive && card.filterTarget === 'All'
                           ? 'bg-amber-600 text-white'
                           : 'bg-white/90 text-slate-600 border border-slate-200'
-                    }`}
+                      }`}
                   >
                     {card.isActive && card.filterTarget !== 'All' ? '✓ محدد' : card.filterTarget === 'All' ? 'الإجمالي' : 'اختيار'}
                   </span>
