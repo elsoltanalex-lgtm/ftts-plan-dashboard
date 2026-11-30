@@ -481,7 +481,7 @@ export function useOrangeAPI() {
           : undefined);
 
       const canonSec = normalizeSectorName(
-        record['رئاسة قطاعات التنفيذ'] || record['رئاسة القطاعات '] || record['رئاسة القطاعات'] || record['قطاع التنفيذ'] || ''
+        record['قطاع التنفيذ'] || record['رئاسة قطاعات التنفيذ'] || record['رئاسة القطاعات '] || record['رئاسة القطاعات'] || ''
       );
       const canonTasneef =
         normalizeOrangeStalledLabel(record['التصنيف (مدني)'] || record['التصنيف'] || '') || 'جاري المعاينة';

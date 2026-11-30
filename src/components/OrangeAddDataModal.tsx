@@ -63,7 +63,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   sitesData = [],
   onSwitchToBulk,
 }) => {
-  const { user, isAdmin } = useAuth();
+  const { user, isAdmin, canEditRecord } = useAuth();
   const [activeMode, setActiveMode] = useState<'add' | 'edit'>(mode);
   const [step, setStep] = useState<'select-site' | 'fill-form'>(
     initialSiteCode || initialRecord || mode === 'add' ? 'fill-form' : 'select-site'
@@ -93,7 +93,13 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   const initKeyRef = useRef<string>('');
 
   const isAddMode = activeMode === 'add';
-  const isBaselineLocked = !isAddMode;
+  const canEditCurrentRecord = useMemo(() => {
+    if (isAddMode) return true;
+    if (isAdmin) return true;
+    return canEditRecord(masterRecord || formData);
+  }, [isAddMode, isAdmin, canEditRecord, masterRecord, formData]);
+  const isBaselineLocked = !isAddMode && !canEditCurrentRecord;
+  const isSiteCodeLocked = !isAddMode;
 
   // Canonical sector options + distinct suggestions from live Orange sites
   const canonicalSectorOptions = useMemo(() => {
@@ -529,7 +535,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       }
 
       const canonSector = normalizeSectorName(
-        String(formData['رئاسة قطاعات التنفيذ'] || formData['رئاسة القطاعات '] || formData['رئاسة القطاعات'] || formData['قطاع التنفيذ'] || '').trim()
+        String(formData['قطاع التنفيذ'] || formData['رئاسة قطاعات التنفيذ'] || formData['رئاسة القطاعات '] || formData['رئاسة القطاعات'] || '').trim()
       );
       const finalCode = String(formData['Site code'] || formData.HUBID || cleanCode).trim().toUpperCase();
       const existingUuid =
@@ -547,13 +553,13 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         finalTasneef.includes('معوق');
       const finalReason = isObstacleOrStalled
         ? String(
-            formData['نوع المعوق المدني'] ||
-            formData['اسباب التعّذر'] ||
-            formData['اسباب التعذر'] ||
-            (formData as any)['أسباب التعذر'] ||
-            formData['اسباب المعوق'] ||
-            ''
-          ).trim()
+          formData['نوع المعوق المدني'] ||
+          formData['اسباب التعّذر'] ||
+          formData['اسباب التعذر'] ||
+          (formData as any)['أسباب التعذر'] ||
+          formData['اسباب المعوق'] ||
+          ''
+        ).trim()
         : '';
       const finalObstacleDetails = isObstacleOrStalled
         ? String(formData['توضيح تفاصيل المعوق و المتعذر '] || (formData as any).obstacleDetails || '').trim()
@@ -715,17 +721,21 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                   <div className="flex items-center gap-2">
                     {isAddMode ? (
                       <PlusCircle className="w-4 h-4 text-orange-600" />
-                    ) : (
+                    ) : isBaselineLocked ? (
                       <Lock className="w-4 h-4 text-slate-600" />
+                    ) : (
+                      <Edit3 className="w-4 h-4 text-orange-600" />
                     )}
-                    <h3 className={`font-extrabold text-xs sm:text-sm ${isAddMode ? 'text-orange-950' : 'text-slate-800'}`}>
+                    <h3 className={`font-extrabold text-xs sm:text-sm ${!isBaselineLocked ? 'text-orange-950' : 'text-slate-800'}`}>
                       {isAddMode
                         ? '➕ البيانات الأساسية لموقع Orange الجديد (مفتوحة بالكامل للإدخال):'
-                        : '🔒 البيانات الأساسية الثابتة للموقع (Read-Only - غير مسموح بتعديلها من القطاع):'}
+                        : isBaselineLocked
+                          ? '🔒 البيانات الأساسية للموقع (مشاهدة فقط — خارج صلاحيات التعديل):'
+                          : '✏️ البيانات الأساسية لموقع Orange (مفتوحة للتعديل):'}
                     </h3>
                   </div>
-                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${isAddMode ? 'text-emerald-800 bg-emerald-100 border border-emerald-300' : 'text-slate-500 bg-slate-200/80'}`}>
-                    {isAddMode ? 'مفتوح للإضافة ✨' : 'محمية بالنظام 🔒'}
+                  <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md ${!isBaselineLocked ? 'text-emerald-800 bg-emerald-100 border border-emerald-300' : 'text-slate-500 bg-slate-200/80'}`}>
+                    {isAddMode ? 'مفتوح للإضافة ✨' : isBaselineLocked ? 'مشاهدة فقط 🔒' : 'مفتوح للتعديل ✏️'}
                   </span>
                 </div>
 
@@ -754,8 +764,8 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                     </label>
                     <input
                       type="text"
-                      readOnly={isBaselineLocked}
-                      disabled={isBaselineLocked}
+                      readOnly={isSiteCodeLocked}
+                      disabled={isSiteCodeLocked}
                       placeholder="مثال: 0009AL أو ORG-101"
                       value={formData['Site code'] || formData.HUBID || ''}
                       onChange={(e) => {
@@ -773,7 +783,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                           return next;
                         });
                       }}
-                      className={isBaselineLocked
+                      className={isSiteCodeLocked
                         ? 'w-full bg-slate-200/70 border border-slate-300 rounded-lg px-3 py-1.5 font-bold font-mono text-slate-700 cursor-not-allowed'
                         : `w-full bg-white border-2 ${errors['Site code'] ? 'border-red-400 ring-1 ring-red-200' : 'border-orange-300'} rounded-lg px-3 py-1.5 font-bold font-mono text-slate-900 focus:outline-none focus:ring-2 focus:ring-orange-400`}
                     />
@@ -790,12 +800,12 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                         type="text"
                         readOnly
                         disabled
-                        value={normalizeSectorName(formData['رئاسة قطاعات التنفيذ'] || formData['رئاسة القطاعات '] || formData['رئاسة القطاعات'] || '')}
+                        value={normalizeSectorName(formData['قطاع التنفيذ'] || formData['رئاسة قطاعات التنفيذ'] || formData['رئاسة القطاعات '] || formData['رئاسة القطاعات'] || '')}
                         className="w-full bg-slate-200/70 border border-slate-300 rounded-lg px-3 py-1.5 font-bold text-slate-700 cursor-not-allowed"
                       />
                     ) : (
                       <select
-                        value={normalizeSectorName(formData['رئاسة قطاعات التنفيذ'] || formData['رئاسة القطاعات '] || formData['رئاسة القطاعات'] || formData['قطاع التنفيذ'] || '')}
+                        value={normalizeSectorName(formData['قطاع التنفيذ'] || formData['رئاسة قطاعات التنفيذ'] || formData['رئاسة القطاعات '] || formData['رئاسة القطاعات'] || '')}
                         onChange={(e) => {
                           const val = normalizeSectorName(e.target.value);
                           setFormData((prev) => ({
@@ -1304,7 +1314,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
+                  disabled={saving || isBaselineLocked}
                   className="px-5 py-2.5 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-700 hover:to-amber-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-50"
                 >
                   <Save className="w-4 h-4" />
