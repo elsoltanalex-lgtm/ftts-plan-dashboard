@@ -419,10 +419,14 @@ export function useTahawolAPI() {
       const intVal = record['المسار الداخلى'] || record['المسار الداخلي'] || '';
       const overallStatus = computeTahawolOverallStatus(extVal, intVal);
       const actor = getActiveActor();
+      const isSpecial = isWeSpecialTarget(record);
       const enriched: TahawolRecord = {
         ...record,
         'الكود': code,
         'الموقف العام': overallStatus,
+        specialTarget: isSpecial,
+        special_target: isSpecial,
+        'سبيشال تارجت': isSpecial,
         _updatedAt: now,
         _lastModifiedBy: actor.displayName,
         _lastModifiedAt: now,
@@ -450,7 +454,14 @@ export function useTahawolAPI() {
         details: buildRecordDiffSummary(oldRec, enriched),
       });
 
-      const payload = {
+      const payloadWithCol = {
+        id: code,
+        code,
+        special_target: isSpecial,
+        data: enriched,
+        updated_at: now,
+      };
+      const payloadFallback = {
         id: code,
         code,
         data: enriched,
@@ -460,8 +471,11 @@ export function useTahawolAPI() {
       for (const client of supabaseClients) {
         for (const table of TAHAWOL_TABLE_CANDIDATES) {
           try {
-            const { error: upErr } = await client.from(table).upsert(payload, { onConflict: 'id' });
+            const { error: upErr } = await client.from(table).upsert(payloadWithCol, { onConflict: 'id' });
             if (!upErr) break;
+            // Graceful fallback if physical `special_target` column hasn't been added yet (still saved inside JSONB `data`)
+            const { error: fbErr } = await client.from(table).upsert(payloadFallback, { onConflict: 'id' });
+            if (!fbErr) break;
           } catch {
             // continue
           }

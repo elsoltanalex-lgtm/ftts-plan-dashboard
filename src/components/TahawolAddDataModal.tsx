@@ -128,6 +128,9 @@ const BLANK_RECORD: TahawolRecord = {
   'تكلفة مهمات': '',
   'تكلفة استخراج تصاريح': '',
   'التصنيف النهائي': 'جاري معاينة',
+  specialTarget: false,
+  special_target: false,
+  'سبيشال تارجت': false,
 };
 
 export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
@@ -165,7 +168,23 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
       (s) => String(s?.siteCode || '').trim().toUpperCase() === norm
     );
     if (matched?.rawRecord) {
-      setFormData({ ...BLANK_RECORD, ...(matched.rawRecord as TahawolRecord), 'الكود': matched.siteCode });
+      const rawRec = matched.rawRecord as TahawolRecord;
+      const isSpecial = Boolean(
+        rawRec.specialTarget ??
+        rawRec.special_target ??
+        rawRec['سبيشال تارجت'] ??
+        matched.specialTarget ??
+        matched.special_target ??
+        false
+      );
+      setFormData({
+        ...BLANK_RECORD,
+        ...rawRec,
+        'الكود': matched.siteCode,
+        specialTarget: isSpecial,
+        special_target: isSpecial,
+        'سبيشال تارجت': isSpecial,
+      });
     } else {
       setFormData({ ...BLANK_RECORD, 'الكود': code });
     }
@@ -189,7 +208,20 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
     setSuccessMessage('');
 
     if (initialRecord) {
-      setFormData({ ...BLANK_RECORD, ...initialRecord });
+      const isSpecial = Boolean(
+        initialRecord.specialTarget ??
+        initialRecord.special_target ??
+        initialRecord['سبيشال تارجت'] ??
+        (initialRecord as any)?.['سبيشال_تارجت'] ??
+        false
+      );
+      setFormData({
+        ...BLANK_RECORD,
+        ...initialRecord,
+        specialTarget: isSpecial,
+        special_target: isSpecial,
+        'سبيشال تارجت': isSpecial,
+      });
       setActiveMode('edit');
       setStep('fill-form');
     } else if (initialSiteCode) {
@@ -281,11 +313,19 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
         formData['المسار الخارجي'],
         formData['المسار الداخلى']
       );
+      const isSpecial = Boolean(
+        formData.specialTarget ||
+        formData.special_target ||
+        formData['سبيشال تارجت']
+      );
       const res = await onSave({
         ...formData,
         'الكود': String(formData['الكود']).trim(),
         'الجهات': formData['الجهات'] || formData['الجهة'] || '',
         'الموقف العام': computedOverall,
+        specialTarget: isSpecial,
+        special_target: isSpecial,
+        'سبيشال تارجت': isSpecial,
       });
       if (res.success) {
         setSuccessMessage(`تم حفظ بيانات موقع التحول الرقمي (${formData['الكود']}) بنجاح ✅`);
@@ -532,6 +572,35 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
                       onChange={(e) => handleChange('مسئولية المسار الداخلي', e.target.value)}
                       className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 font-bold text-slate-800"
                     />
+                  </div>
+
+                  {/* Special Target Checkbox (matching WE / Vodafone / Orange / Etaha Add & Edit Modals) */}
+                  <div className="sm:col-span-2 md:col-span-3">
+                    <label className="flex items-center gap-2.5 p-3 bg-amber-50/80 hover:bg-amber-100/70 border-2 border-amber-300/80 rounded-xl cursor-pointer transition select-none">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(formData.specialTarget || formData.special_target || formData['سبيشال تارجت'])}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setFormData((prev) => ({
+                            ...prev,
+                            specialTarget: checked,
+                            special_target: checked,
+                            'سبيشال تارجت': checked,
+                          }));
+                        }}
+                        className="w-4 h-4 text-amber-600 rounded border-amber-300 focus:ring-amber-500 cursor-pointer"
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-black text-amber-950 flex items-center gap-1">
+                          <span>⭐</span>
+                          <span>Special Target</span>
+                        </span>
+                        <span className="text-[11px] text-amber-700 font-semibold">
+                          - تحديد هذا الموقع كهدف ذو أولوية خاصة واستراتيجية
+                        </span>
+                      </div>
+                    </label>
                   </div>
                 </div>
               </div>

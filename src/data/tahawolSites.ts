@@ -37,6 +37,9 @@ export interface TahawolRecord {
   'تكلفة مهمات': string;
   'تكلفة استخراج تصاريح': string;
   'التصنيف النهائي': string;
+  specialTarget?: boolean;
+  special_target?: boolean;
+  'سبيشال تارجت'?: boolean;
   [key: string]: any;
 }
 
