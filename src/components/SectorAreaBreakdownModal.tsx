@@ -4,7 +4,7 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { X, MapPin, ChevronDown, ChevronLeft, Eye, Layers } from 'lucide-react';
 import type { SiteRecord } from '../types/dashboard';
-import { normalizeSectorName } from '../utils/sectorPermissions';
+import { getCanonicalSiteSector } from '../utils/sectorPermissions';
 
 export interface SectorAreaBreakdownModalProps {
   isOpen: boolean;
@@ -17,24 +17,7 @@ export interface SectorAreaBreakdownModalProps {
 }
 
 export function extractWeSectorLabel(site: SiteRecord): string {
-  const raw = (site.rawRecord && typeof site.rawRecord === 'object' ? site.rawRecord : {}) as Record<string, any>;
-  const rawSector = String(
-    site.sector ||
-      site.executionSector ||
-      raw['رئاسة قطاعات التنفيذ'] ||
-      raw['رئاسة القطاعات '] ||
-      raw['رئاسة القطاعات'] ||
-      raw['قطاع التنفيذ'] ||
-      raw['القطاعات'] ||
-      raw['Sectore'] ||
-      raw['Sectores'] ||
-      raw['Exc sector'] ||
-      ''
-  )
-    .replace(/\s+/g, ' ')
-    .trim();
-  const normalized = normalizeSectorName(rawSector);
-  return normalized || rawSector || 'غير محدد';
+  return getCanonicalSiteSector(site, false);
 }
 
 export function extractWeAreaLabel(site: SiteRecord): string {
@@ -190,11 +173,10 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
       >
         {/* Header */}
         <div
-          className={`px-5 py-4 text-white flex items-center justify-between gap-3 shrink-0 ${
-            isObstacles
+          className={`px-5 py-4 text-white flex items-center justify-between gap-3 shrink-0 ${isObstacles
               ? 'bg-gradient-to-r from-amber-600 via-orange-600 to-amber-700'
               : 'bg-gradient-to-r from-rose-700 via-red-700 to-rose-800'
-          }`}
+            }`}
         >
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
@@ -263,11 +245,10 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <span
-                          className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
-                            isObstacles
+                          className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${isObstacles
                               ? 'bg-amber-50 text-amber-700 border border-amber-200'
                               : 'bg-rose-50 text-rose-700 border border-rose-200'
-                          }`}
+                            }`}
                         >
                           {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
                         </span>
@@ -282,11 +263,10 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
 
                       <div className="flex items-center gap-2 shrink-0">
                         <span
-                          className={`inline-flex items-baseline gap-1 px-2.5 py-0.5 rounded-full font-mono font-extrabold text-xs border whitespace-nowrap ${
-                            isObstacles
+                          className={`inline-flex items-baseline gap-1 px-2.5 py-0.5 rounded-full font-mono font-extrabold text-xs border whitespace-nowrap ${isObstacles
                               ? 'bg-amber-50 text-amber-800 border-amber-200'
                               : 'bg-rose-50 text-rose-800 border-rose-200'
-                          }`}
+                            }`}
                         >
                           <span>{sec.count}</span>
                           <span className="text-[10px] font-bold opacity-80">({sec.percentage}%)</span>
@@ -308,11 +288,10 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
 
                     <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
                       <div
-                        className={`h-full rounded-full transition-all duration-300 ${
-                          isObstacles
+                        className={`h-full rounded-full transition-all duration-300 ${isObstacles
                             ? 'bg-gradient-to-r from-amber-500 to-orange-600'
                             : 'bg-gradient-to-r from-rose-500 to-red-600'
-                        }`}
+                          }`}
                         style={{ width: `${barWidth}%` }}
                       />
                     </div>

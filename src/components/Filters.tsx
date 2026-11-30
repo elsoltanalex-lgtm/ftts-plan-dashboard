@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import type { FilterState, SiteRecord } from '../types/dashboard';
 import { useAuth } from '../context/AuthContext';
-import { isRecordInSector, toCanonicalSector, normalizeSectorName } from '../utils/sectorPermissions';
+import { getCanonicalSiteSector, toCanonicalSector } from '../utils/sectorPermissions';
 import {
   normalizeEtahaInternalPath,
   normalizeEtahaDeliveryStatus,
@@ -98,8 +98,10 @@ const MultiFilterDropdown: React.FC<MultiFilterDropdownProps> = ({
     const normTarget = normalizeArabicText(target);
     return sitesData.filter((s) => {
       if (filterKey === 'sector') {
-        const val = String(s.executionSector || s.rawRecord?.['قطاع التنفيذ'] || s.sector || s.rawRecord?.['رئاسة قطاعات التنفيذ'] || s.rawRecord?.['القطاع'] || s.rawRecord?.['رئاسة القطاعات'] || '').replace(/\s+/g, ' ').trim();
-        return val === target || normalizeArabicText(val) === normTarget || isRecordInSector(target, s);
+        const isEtahaOrDtSite =
+          String(s.id || '').startsWith('ETAH-') || String(s.id || '').startsWith('DT-');
+        const siteSec = getCanonicalSiteSector(s, isEtahaOrDtSite);
+        return siteSec === target || normalizeArabicText(siteSec) === normTarget;
       }
       if (filterKey === 'generalAdmin') {
         const val = String(s.generalAdmin || s.rawRecord?.['الادارة العامة المنفذة'] || s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] || s.rawRecord?.['الادارة العامة للتنفيذ'] || s.rawRecord?.['الادارة العامة للمنطقة'] || s.rawRecord?.['الإدارة العامة'] || s.rawRecord?.['الإدارة العامة للتنفيذ'] || '').replace(/\s+/g, ' ').trim();
@@ -408,10 +410,9 @@ export const Filters: React.FC<FiltersProps> = ({
             if (isEtaha) {
               return String(s.executionSector || s.rawRecord?.['قطاع التنفيذ'] || s.sector || '').replace(/\s+/g, ' ').trim();
             }
-            const rawSec = String(s.sector || s.rawRecord?.['رئاسة قطاعات التنفيذ'] || s.rawRecord?.['قطاع التنفيذ'] || '').trim();
-            return normalizeSectorName(rawSec);
+            return getCanonicalSiteSector(s, isEtaha);
           })
-          .filter(Boolean)
+          .filter((sec) => Boolean(sec) && sec !== 'غير محدد')
       )
     ).sort((a, b) => a.localeCompare(b, 'ar'));
   }, [baseSites, user, isSectorLocked, isEtaha]);
@@ -421,14 +422,9 @@ export const Filters: React.FC<FiltersProps> = ({
     const activeSectors = toFilterArray(filters.sector).map((s) => String(s).replace(/\s+/g, ' ').trim());
     if (activeSectors.length > 0) {
       return baseSites.filter((s) => {
-        if (isEtaha) {
-          const sec = String(s.executionSector || s.rawRecord?.['قطاع التنفيذ'] || s.sector || '').replace(/\s+/g, ' ').trim();
-          const normSec = normalizeArabicText(sec);
-          return activeSectors.some((as) => normalizeArabicText(as) === normSec || as === sec);
-        }
-        const rawSec = String(s.sector || s.rawRecord?.['رئاسة قطاعات التنفيذ'] || s.rawRecord?.['قطاع التنفيذ'] || '').trim();
-        const normSec = normalizeSectorName(rawSec);
-        return activeSectors.some((as) => normalizeSectorName(as) === normSec || as === rawSec || isRecordInSector(as, s));
+        const siteSec = getCanonicalSiteSector(s, isEtaha);
+        const normSec = normalizeArabicText(siteSec);
+        return activeSectors.some((as) => normalizeArabicText(as) === normSec || as === siteSec);
       });
     }
     return baseSites;

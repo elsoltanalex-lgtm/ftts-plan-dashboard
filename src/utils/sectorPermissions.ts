@@ -70,6 +70,7 @@ export function normalizeSectorName(sector?: string | null): string {
     norm === 'المنطقه الشرقيه والغربيه' ||
     norm === 'المنطقه الشرقيه و الغربيه' ||
     norm === 'تنفيذ شبكات المنطقه الشرقيه والغربيه' ||
+    norm === 'تنفيذ الشرقيه' ||
     norm === 'قطاع الشرقيه' ||
     norm === 'قطاعات المنطقه الشرقيه' ||
     norm === 'الشرقيه'
@@ -80,6 +81,7 @@ export function normalizeSectorName(sector?: string | null): string {
   // 3. Western Sector variants -> "قطاع الغربية"
   if (
     norm === 'قطاع الغربيه' ||
+    norm === 'تنفيذ الغربيه' ||
     norm === 'المنطقه الغربيه' ||
     norm === 'قطاعات المنطقه الغربيه' ||
     norm === 'الغربيه'
@@ -87,7 +89,83 @@ export function normalizeSectorName(sector?: string | null): string {
     return 'قطاع الغربية';
   }
 
+  // 4. Greater Cairo / Giza & October / Southern variants
+  if (norm === 'تنفيذ القاهره' || norm === 'القاهره الكبري' || norm === 'قطاع القاهره الكبري') {
+    return 'القاهرة الكبرى';
+  }
+  if (norm === 'تنفيذ الجيزه واكتوبر' || norm === 'تنفيذ الجيزه و اكتوبر' || norm === 'الجيزه واكتوبر') {
+    return 'قطاع مناطق الجيزة وأكتوبر';
+  }
+  if (norm === 'تنفيذ الجنوبيه' || norm === 'المنطقه الجنوبيه' || norm === 'قطاع المنطقه الجنوبيه') {
+    return 'المنطقة الجنوبية';
+  }
+
   return trimmed;
+}
+
+/**
+ * Deterministic, mutually exclusive sector resolver for grouping, counting, and filtering.
+ * Guarantees every site record maps to AT MOST ONE canonical sector bucket so that:
+ *   sum(all sector counts) === filteredSites.length
+ * without double-counting (e.g. Orange records whose parent directorate is
+ * "تنفيذ شبكات المنطقة الشرقية والغربية" while their execution sector is "تنفيذ الغربية").
+ */
+export function getCanonicalSiteSector(site: any, isEtahaOrTahawol = false): string {
+  if (!site || typeof site !== 'object') return 'غير محدد';
+  const raw = (site.rawRecord && typeof site.rawRecord === 'object' ? site.rawRecord : {}) as Record<string, any>;
+
+  if (isEtahaOrTahawol) {
+    const etahaSec = String(
+      site.executionSector ||
+        raw['قطاع التنفيذ'] ||
+        site.sector ||
+        raw['القطاعات'] ||
+        ''
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+    return etahaSec || 'غير محدد';
+  }
+
+  const rawExec = String(
+    site.executionSector ||
+      raw['قطاع التنفيذ'] ||
+      raw['Exc sector'] ||
+      raw['Exc Sectores'] ||
+      ''
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const rawMain = String(
+    site.sector ||
+      raw['رئاسة قطاعات التنفيذ'] ||
+      raw['رئاسة القطاعات '] ||
+      raw['رئاسة القطاعات'] ||
+      raw['القطاعات'] ||
+      raw['Sectore'] ||
+      raw['Sectores'] ||
+      ''
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const mainNorm = rawMain
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .toLowerCase();
+
+  const isCombinedParentHeader =
+    mainNorm.includes('الشرقيه والغربيه') || mainNorm.includes('الشرقيه و الغربيه');
+
+  const chosen =
+    (site.company === 'Orange' || isCombinedParentHeader) && rawExec && rawExec !== 'غير محدد'
+      ? rawExec
+      : rawMain || rawExec;
+
+  const normalized = normalizeSectorName(chosen);
+  return normalized || chosen || 'غير محدد';
 }
 
 /**

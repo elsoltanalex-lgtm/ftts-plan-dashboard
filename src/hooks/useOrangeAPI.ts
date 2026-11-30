@@ -198,7 +198,15 @@ export function mapOrangeRecordToSiteRecord(rawInput: OrangeRecord, index = 0): 
   const central = String(r['سنترال الربط'] || 'سنترال رئيسي').trim();
   const explicitName = extractOrangeSiteName(r);
   const displayName = explicitName || `موقع ${code} - ${central}`;
-  const sector = normalizeSectorName(String(r['رئاسة قطاعات التنفيذ'] || r['رئاسة القطاعات '] || r['رئاسة القطاعات'] || 'قطاع الشرقية').trim()) || 'قطاع الشرقية';
+  const sector = normalizeSectorName(
+    String(
+      r['قطاع التنفيذ'] ||
+      r['رئاسة قطاعات التنفيذ'] ||
+      r['رئاسة القطاعات '] ||
+      r['رئاسة القطاعات'] ||
+      'قطاع الشرقية'
+    ).trim()
+  ) || 'قطاع الشرقية';
   const generalAdmin = String(r['الادارة العامة لتنفيذ الشبكات'] || r['الادارة العامة للتنفيذ'] || r['الادارة العامة'] || 'الإدارة العامة لتنفيذ الشبكات').trim();
   const subSector = normalizeSectorName(String(r['قطاع التنفيذ'] || r['قطاع المناطق'] || r['القطاع'] || 'إدارة مختصة').trim()) || 'إدارة مختصة';
   const competentAdmin = String(r['ادارة التنفيذ الفرعية'] || r['الادارة العامة للمنطقة'] || r['المنطقة'] || 'إدارة المنطقة').trim();
@@ -484,15 +492,15 @@ export function useOrangeAPI() {
         canonTasneef.includes('معوق');
       const unifiedReason = isObstacleOrStalled
         ? String(
-            record['نوع المعوق المدني'] ||
-            record['اسباب التعّذر'] ||
-            record['اسباب التعذر'] ||
-            (record as any)['أسباب التعذر'] ||
-            record['اسباب المعوق'] ||
-            (record as any)['أسباب المعوق'] ||
-            (record as any).obstacleReason ||
-            ''
-          ).trim()
+          record['نوع المعوق المدني'] ||
+          record['اسباب التعّذر'] ||
+          record['اسباب التعذر'] ||
+          (record as any)['أسباب التعذر'] ||
+          record['اسباب المعوق'] ||
+          (record as any)['أسباب المعوق'] ||
+          (record as any).obstacleReason ||
+          ''
+        ).trim()
         : '';
       const unifiedDetails = isObstacleOrStalled
         ? String(record['توضيح تفاصيل المعوق و المتعذر '] || (record as any).obstacleDetails || '').trim()

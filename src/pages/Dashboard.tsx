@@ -31,7 +31,7 @@ import { ActivitySessionsModal } from '../components/ActivitySessionsModal';
 import { logActivity } from '../utils/auditService';
 import { useAuth } from '../context/AuthContext';
 import { ShieldCheck, Building2, Eye, LogIn, Lock, LogOut, Globe, Trash2, PlusCircle, Edit3, X, Search, AlertTriangle, Landmark, Mail, PieChart, ChevronRight, Download, Loader2, Database } from 'lucide-react';
-import { isRecordInSector, isRecordInAllowedSectors, toCanonicalSector, normalizeSectorName } from '../utils/sectorPermissions';
+import { isRecordInSector, isRecordInAllowedSectors, toCanonicalSector, normalizeSectorName, getCanonicalSiteSector } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { toFilterArray } from '../utils/filterUtils';
 import { matchesSiteSearchQuery } from '../utils/vodafoneNormalizer';
@@ -965,13 +965,11 @@ export const Dashboard: React.FC = () => {
 
       // 4. Sector Multi-Select Filter
       if (activeSectors.length > 0) {
+        const isEtahaOrTahawol = activeScope === 'ETAHA' || activeScope === 'AVAILABILITY' || activeScope === 'TAHAWOL';
+        const siteSec = getCanonicalSiteSector(site, isEtahaOrTahawol);
+        const normSiteSec = normalizeArabicText(siteSec);
         const matchSector = activeSectors.some((sec) => {
-          if (activeScope === 'ETAHA' || activeScope === 'AVAILABILITY' || activeScope === 'TAHAWOL') {
-            const siteSec = String(site.executionSector || site.rawRecord?.['قطاع التنفيذ'] || site.sector || '').replace(/\s+/g, ' ').trim();
-            return normalizeArabicText(siteSec) === normalizeArabicText(sec) || siteSec === sec;
-          }
-          const rawSiteSec = String(site.sector || site.rawRecord?.['رئاسة قطاعات التنفيذ'] || site.rawRecord?.['قطاع التنفيذ'] || site.rawRecord?.['القطاع'] || site.rawRecord?.['رئاسة القطاعات'] || '').trim();
-          return normalizeSectorName(rawSiteSec) === normalizeSectorName(sec) || rawSiteSec === sec || isRecordInSector(sec, site);
+          return normalizeArabicText(sec) === normSiteSec || sec === siteSec;
         });
         if (!matchSector) return false;
       }
@@ -1172,13 +1170,11 @@ export const Dashboard: React.FC = () => {
       if (filters.expectedDate && site.expectedDate > filters.expectedDate) return false;
       // 3. Sector Multi-Select Filter
       if (activeSectors.length > 0) {
+        const isEtahaOrTahawol = activeScope === 'ETAHA' || activeScope === 'AVAILABILITY' || activeScope === 'TAHAWOL';
+        const siteSec = getCanonicalSiteSector(site, isEtahaOrTahawol);
+        const normSiteSec = normalizeArabicText(siteSec);
         const matchSector = activeSectors.some((sec) => {
-          if (activeScope === 'ETAHA' || activeScope === 'AVAILABILITY' || activeScope === 'TAHAWOL') {
-            const siteSec = String(site.executionSector || site.rawRecord?.['قطاع التنفيذ'] || site.sector || '').replace(/\s+/g, ' ').trim();
-            return normalizeArabicText(siteSec) === normalizeArabicText(sec) || siteSec === sec;
-          }
-          const rawSiteSec = String(site.sector || site.rawRecord?.['رئاسة قطاعات التنفيذ'] || site.rawRecord?.['قطاع التنفيذ'] || site.rawRecord?.['القطاع'] || site.rawRecord?.['رئاسة القطاعات'] || '').trim();
-          return normalizeSectorName(rawSiteSec) === normalizeSectorName(sec) || rawSiteSec === sec || isRecordInSector(sec, site);
+          return normalizeArabicText(sec) === normSiteSec || sec === siteSec;
         });
         if (!matchSector) return false;
       }
