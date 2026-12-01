@@ -76,6 +76,7 @@ import {
 import type { TahawolRecord } from '../data/tahawolSites';
 import { TahawolKpiCards } from '../components/TahawolKpiCards';
 import { TahawolAddDataModal } from '../components/TahawolAddDataModal';
+import { TahawolBulkImportModal } from '../components/TahawolBulkImportModal';
 import {
   isEtahaInternalDone,
   isEtahaExternalDone,
@@ -346,10 +347,12 @@ export const Dashboard: React.FC = () => {
     tahawolRecords,
     tahawolSites,
     saveTahawolRecord,
+    saveTahawolRecordsBulk,
     deleteTahawolRecordsBulk,
     refetchTahawolRecords,
   } = useTahawolAPI();
   const [isTahawolAddDataOpen, setIsTahawolAddDataOpen] = useState(false);
+  const [isTahawolBulkImportOpen, setIsTahawolBulkImportOpen] = useState(false);
   const [tahawolEditingSiteCode, setTahawolEditingSiteCode] = useState<string | undefined>(undefined);
   const [tahawolEditingRecord, setTahawolEditingRecord] = useState<TahawolRecord | null>(null);
   const [tahawolModalMode, setTahawolModalMode] = useState<'add' | 'edit'>('edit');
@@ -2374,24 +2377,35 @@ export const Dashboard: React.FC = () => {
               <div className="mb-6 p-3.5 bg-white border border-amber-200/90 rounded-2xl shadow-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   {!isViewer && (
-                    <SiteActionDropdown
-                      variant="orange"
-                      label="إدارة وعمليات التحول الرقمي"
-                      itemTypeLabel="مشروع"
-                      onAdd={() => {
-                        setTahawolEditingSiteCode(undefined);
-                        setTahawolEditingRecord(null);
-                        setTahawolModalMode('add');
-                        setIsTahawolAddDataOpen(true);
-                      }}
-                      onEdit={() => {
-                        setTahawolEditingSiteCode(undefined);
-                        setTahawolEditingRecord(null);
-                        setTahawolModalMode('edit');
-                        setIsTahawolAddDataOpen(true);
-                      }}
-                      onDelete={() => setIsQuickDeleteModalOpen(true)}
-                    />
+                    <>
+                      <SiteActionDropdown
+                        variant="orange"
+                        label="إدارة وعمليات التحول الرقمي"
+                        itemTypeLabel="مشروع"
+                        onAdd={() => {
+                          setTahawolEditingSiteCode(undefined);
+                          setTahawolEditingRecord(null);
+                          setTahawolModalMode('add');
+                          setIsTahawolAddDataOpen(true);
+                        }}
+                        onEdit={() => {
+                          setTahawolEditingSiteCode(undefined);
+                          setTahawolEditingRecord(null);
+                          setTahawolModalMode('edit');
+                          setIsTahawolAddDataOpen(true);
+                        }}
+                        onDelete={() => setIsQuickDeleteModalOpen(true)}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setIsTahawolBulkImportOpen(true)}
+                        className="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 shadow-2xs"
+                        title="تحميل قالب إكسيل ورفع مواقع متعددة للتحول الرقمي دفعة واحدة"
+                      >
+                        <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
+                        <span>إضافة مواقع متعددة (إكسيل)</span>
+                      </button>
+                    </>
                   )}
 
                   <button
@@ -3274,6 +3288,10 @@ export const Dashboard: React.FC = () => {
           initialRecord={tahawolEditingRecord}
           mode={tahawolModalMode}
           sitesData={tahawolSites}
+          onSwitchToBulk={() => {
+            setIsTahawolAddDataOpen(false);
+            setIsTahawolBulkImportOpen(true);
+          }}
           onSave={async (record) => {
             const perm = checkMutationPermission(tahawolModalMode === 'add' ? 'add' : 'edit', record);
             if (!perm.allowed) {
@@ -3295,6 +3313,52 @@ export const Dashboard: React.FC = () => {
               setToastMessage(`تم حفظ وتحديث بيانات مشروع التحول الرقمي (${code}) بنجاح ✅`);
             } else {
               setToastMessage(`حدث خطأ أثناء حفظ بيانات التحول الرقمي: ${res.error || ''}`);
+            }
+            return res;
+          }}
+        />
+      </ModalErrorBoundary>
+
+      {/* Digital Transformation (التحول الرقمي) Bulk Excel Import Modal */}
+      <ModalErrorBoundary
+        isOpen={isTahawolBulkImportOpen}
+        onClose={() => setIsTahawolBulkImportOpen(false)}
+        title="نافذة الإضافة الجماعية عبر إكسيل — التحول الرقمي"
+      >
+        <TahawolBulkImportModal
+          isOpen={isTahawolBulkImportOpen}
+          onClose={() => setIsTahawolBulkImportOpen(false)}
+          existingSites={tahawolSites}
+          onSwitchToManual={() => {
+            setIsTahawolBulkImportOpen(false);
+            setTahawolEditingSiteCode(undefined);
+            setTahawolEditingRecord(null);
+            setTahawolModalMode('add');
+            setIsTahawolAddDataOpen(true);
+          }}
+          onImportBulk={async (records) => {
+            const firstDenied = records
+              .map((rec) => checkMutationPermission('add', rec))
+              .find((perm) => !perm.allowed);
+            if (firstDenied) {
+              setToastMessage(`⛔ ${firstDenied.reason}`);
+              return { success: false, error: firstDenied.reason };
+            }
+            const res = await saveTahawolRecordsBulk(records);
+            if (res.success) {
+              await refetchTahawolRecords();
+              setDeletedSiteCodes((prev) => {
+                const next = new Set(prev);
+                records.forEach((r) => {
+                  const code = String(r['الكود'] || '').trim().toUpperCase();
+                  if (code) next.delete(code);
+                });
+                persistDeletedSiteCodes(next);
+                return next;
+              });
+              setToastMessage(`تمت إضافة ${res.insertedCount ?? records.length} موقع تحول رقمي جديد بنجاح عبر إكسيل ✅`);
+            } else {
+              setToastMessage(`خطأ أثناء الإضافة الجماعية للتحول الرقمي: ${res.error || 'فشل الحفظ'}`);
             }
             return res;
           }}

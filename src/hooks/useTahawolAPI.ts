@@ -685,6 +685,115 @@ export function useTahawolAPI() {
     }
   }, []);
 
+  const saveTahawolRecordsBulk = useCallback(async (
+    records: TahawolRecord[]
+  ): Promise<{ success: boolean; insertedCount?: number; error?: string }> => {
+    try {
+      if (!records || records.length === 0) return { success: true, insertedCount: 0 };
+
+      const now = new Date().toISOString();
+      const actor = getActiveActor();
+      const current = loadStoredTahawolRecords();
+      const existingCodeSet = new Set(
+        current.map((r) => String(r['الكود'] || r.code || '').trim().toUpperCase())
+      );
+
+      const toAppend: TahawolRecord[] = [];
+      const seenBatch = new Set<string>();
+      for (const rawRec of records) {
+        const code = String(rawRec['الكود'] || rawRec.code || '').trim();
+        if (!code) continue;
+        const codeUpper = code.toUpperCase();
+        if (existingCodeSet.has(codeUpper) || seenBatch.has(codeUpper)) continue;
+        seenBatch.add(codeUpper);
+
+        const extVal = rawRec['المسار الخارجي'] || '';
+        const intVal = rawRec['المسار الداخلى'] || rawRec['المسار الداخلي'] || '';
+        const isSpecial = isWeSpecialTarget(rawRec);
+        toAppend.push({
+          ...rawRec,
+          'الكود': code,
+          'الموقف العام': computeTahawolOverallStatus(extVal, intVal),
+          specialTarget: isSpecial,
+          special_target: isSpecial,
+          'سبيشال تارجت': isSpecial,
+          _createdAt: rawRec._createdAt || now,
+          _updatedAt: now,
+          _lastModifiedBy: actor.displayName,
+          _lastModifiedAt: now,
+        });
+      }
+
+      if (toAppend.length === 0) {
+        return { success: false, error: 'جميع الأكواد في الملف موجودة بالفعل — لم يتم إضافة أي مواقع جديدة.' };
+      }
+
+      const combined = [...current, ...toAppend];
+      saveStoredTahawolRecords(combined);
+      setTahawolRecords(combined);
+
+      logActivity({
+        actionType: 'إضافة جماعية (إكسيل)',
+        module: 'التحول الرقمي',
+        siteCode: `${toAppend.length} موقع`,
+        details: `إضافة جماعية عبر قالب الإكسيل (${toAppend.slice(0, 8).map((r) => r['الكود']).join(', ')}${toAppend.length > 8 ? '...' : ''})`,
+      });
+
+      // Persist strictly append-only in batches of 25 into live Supabase (`we_records` with DT- prefix)
+      const BATCH_SIZE = 25;
+      for (const client of supabaseClients) {
+        let clientInserted = false;
+        try {
+          const dtRows = toAppend.map((rec) => {
+            const code = rec['الكود'];
+            const dtSiteCode = `DT-${code}`;
+            const rowId =
+              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                ? crypto.randomUUID()
+                : `dt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+            return {
+              id: rowId,
+              site_code: dtSiteCode,
+              'site code': dtSiteCode,
+              'Exc Sectores': rec['قطاع التنفيذ'] || '',
+              'Sectores': rec['رئاسة القطاعات'] || rec['قطاع التنفيذ'] || '',
+              'Exc sector': rec['قطاع التنفيذ'] || '',
+              'Sectore': rec['رئاسة القطاعات'] || '',
+              'Site Status': rec['التصنيف النهائي'] || 'جاري معاينة',
+              data: { ...rec, company: 'Digital Transformation' },
+              created_at: rec._createdAt || now,
+              updated_at: now,
+            };
+          });
+
+          let batchSuccess = true;
+          for (let i = 0; i < dtRows.length; i += BATCH_SIZE) {
+            const batch = dtRows.slice(i, i + BATCH_SIZE);
+            const { error: insErr } = await client.from('we_records').insert(batch);
+            if (insErr) {
+              batchSuccess = false;
+              break;
+            }
+          }
+          if (batchSuccess) {
+            clientInserted = true;
+          }
+        } catch {
+          // try next client
+        }
+        if (clientInserted) break;
+      }
+
+      for (const rec of toAppend) {
+        await removeCloudDeletedCode(rec['الكود']);
+      }
+
+      return { success: true, insertedCount: toAppend.length };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'فشل الإضافة الجماعية لمشروعات التحول الرقمي' };
+    }
+  }, []);
+
   const tahawolSites = useMemo(
     () => tahawolRecords.map((r, i) => mapTahawolRecordToSiteRecord(r, i)),
     [tahawolRecords]
@@ -697,6 +806,7 @@ export function useTahawolAPI() {
     error,
     refetchTahawolRecords,
     saveTahawolRecord,
+    saveTahawolRecordsBulk,
     deleteTahawolRecord,
     deleteTahawolRecordsBulk,
   };
