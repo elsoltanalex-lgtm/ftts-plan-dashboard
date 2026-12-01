@@ -30,7 +30,7 @@ import { UserManagementModal } from '../components/UserManagementModal';
 import { ActivitySessionsModal } from '../components/ActivitySessionsModal';
 import { logActivity } from '../utils/auditService';
 import { useAuth } from '../context/AuthContext';
-import { ShieldCheck, Building2, Eye, LogIn, Lock, LogOut, Globe, Trash2, PlusCircle, Edit3, X, Search, AlertTriangle, Landmark, Mail, PieChart, ChevronRight, Download, Loader2, Database, FileSpreadsheet, Tag } from 'lucide-react';
+import { ShieldCheck, Building2, Eye, LogIn, Lock, LogOut, Globe, Trash2, PlusCircle, Edit3, X, Search, AlertTriangle, Landmark, Mail, PieChart, ChevronRight, Download, Loader2, Database, Tag } from 'lucide-react';
 import { isRecordInSector, isRecordInAllowedSectors, toCanonicalSector, normalizeSectorName, getCanonicalSiteSector } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { toFilterArray } from '../utils/filterUtils';
@@ -2415,35 +2415,24 @@ export const Dashboard: React.FC = () => {
               <div className="mb-6 p-3.5 bg-white border border-amber-200/90 rounded-2xl shadow-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   {!isViewer && (
-                    <>
-                      <SiteActionDropdown
-                        variant="orange"
-                        label="إدارة وعمليات التحول الرقمي"
-                        itemTypeLabel="مشروع"
-                        onAdd={() => {
-                          setTahawolEditingSiteCode(undefined);
-                          setTahawolEditingRecord(null);
-                          setTahawolModalMode('add');
-                          setIsTahawolAddDataOpen(true);
-                        }}
-                        onEdit={() => {
-                          setTahawolEditingSiteCode(undefined);
-                          setTahawolEditingRecord(null);
-                          setTahawolModalMode('edit');
-                          setIsTahawolAddDataOpen(true);
-                        }}
-                        onDelete={() => setIsQuickDeleteModalOpen(true)}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setIsTahawolBulkImportOpen(true)}
-                        className="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 shadow-2xs"
-                        title="تحميل قالب إكسيل ورفع مواقع متعددة للتحول الرقمي دفعة واحدة"
-                      >
-                        <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-                        <span>إضافة مواقع متعددة (إكسيل)</span>
-                      </button>
-                    </>
+                    <SiteActionDropdown
+                      variant="orange"
+                      label="إدارة وعمليات التحول الرقمي"
+                      itemTypeLabel="مشروع"
+                      onAdd={() => {
+                        setTahawolEditingSiteCode(undefined);
+                        setTahawolEditingRecord(null);
+                        setTahawolModalMode('add');
+                        setIsTahawolAddDataOpen(true);
+                      }}
+                      onEdit={() => {
+                        setTahawolEditingSiteCode(undefined);
+                        setTahawolEditingRecord(null);
+                        setTahawolModalMode('edit');
+                        setIsTahawolAddDataOpen(true);
+                      }}
+                      onDelete={() => setIsQuickDeleteModalOpen(true)}
+                    />
                   )}
 
                   <button
@@ -2510,11 +2499,10 @@ export const Dashboard: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleFilterChange('tags', undefined)}
-                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer border ${
-                                activeTags.length === 0
-                                  ? 'bg-indigo-600 text-white border-indigo-700 shadow-2xs'
-                                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                              }`}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer border ${activeTags.length === 0
+                                ? 'bg-indigo-600 text-white border-indigo-700 shadow-2xs'
+                                : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                                }`}
                             >
                               الكل ({authorizedScopeData.length})
                             </button>
@@ -2527,18 +2515,16 @@ export const Dashboard: React.FC = () => {
                                   key={tag}
                                   type="button"
                                   onClick={() => toggleTagFilter(tag)}
-                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer border ${
-                                    isSelected
-                                      ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs ring-2 ring-indigo-200'
-                                      : 'bg-indigo-50/80 text-indigo-900 border-indigo-200 hover:bg-indigo-100'
-                                  }`}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer border ${isSelected
+                                    ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs ring-2 ring-indigo-200'
+                                    : 'bg-indigo-50/80 text-indigo-900 border-indigo-200 hover:bg-indigo-100'
+                                    }`}
                                 >
                                   <Tag className={`w-2.5 h-2.5 ${isSelected ? 'text-indigo-200' : 'text-indigo-500'}`} />
                                   <span>{tag}</span>
                                   <span
-                                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                                      isSelected ? 'bg-white/25 text-white' : 'bg-indigo-200/70 text-indigo-900'
-                                    }`}
+                                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${isSelected ? 'bg-white/25 text-white' : 'bg-indigo-200/70 text-indigo-900'
+                                      }`}
                                   >
                                     {count}
                                   </span>
@@ -2909,16 +2895,16 @@ export const Dashboard: React.FC = () => {
           onBulkUpdateTahawolTags={
             activeScope === 'TAHAWOL' && canEditAny
               ? async (siteCodes, tag, action) => {
-                  const res = await bulkUpdateTahawolTags(siteCodes, tag, action);
-                  if (res.success) {
-                    setToastMessage(
-                      action === 'add'
-                        ? `تم إسناد الوسم "${tag}" إلى ${res.count ?? siteCodes.length} موقع في التحول الرقمي ✅`
-                        : `تم إزالة الوسم "${tag}" من ${res.count ?? siteCodes.length} موقع في التحول الرقمي ✅`
-                    );
-                  }
-                  return res;
+                const res = await bulkUpdateTahawolTags(siteCodes, tag, action);
+                if (res.success) {
+                  setToastMessage(
+                    action === 'add'
+                      ? `تم إسناد الوسم "${tag}" إلى ${res.count ?? siteCodes.length} موقع في التحول الرقمي ✅`
+                      : `تم إزالة الوسم "${tag}" من ${res.count ?? siteCodes.length} موقع في التحول الرقمي ✅`
+                  );
                 }
+                return res;
+              }
               : undefined
           }
           onEditSite={!canEditAny ? undefined : (siteCode) => {
