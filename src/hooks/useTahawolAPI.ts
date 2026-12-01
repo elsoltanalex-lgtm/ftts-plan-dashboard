@@ -17,7 +17,8 @@ import { getSiteClassification } from '../data/dashboardData';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/auditService';
 
-export const TAHAWOL_STORAGE_KEY = 'digital_transformation_records_v2_417';
+export const TAHAWOL_STORAGE_KEY = 'digital_transformation_records_v3_496';
+const PREV_TAHAWOL_STORAGE_KEY = 'digital_transformation_records_v2_417';
 
 const LEGACY_TAHAWOL_STORAGE_KEYS = [
   'tahawol_records',
@@ -72,7 +73,30 @@ export function loadStoredTahawolRecords(): TahawolRecord[] {
   } catch {
     // fallback to authoritative Excel seed
   }
-  inMemoryTahawolRecords = deduplicateTahawolRecords([...TAHAWOL_RAW_RECORDS]);
+  // Merge baseline 496 records with any prior v2_417 user edits so zero existing edits are lost
+  const mergedSeed = new Map<string, TahawolRecord>();
+  for (const baseRec of TAHAWOL_RAW_RECORDS) {
+    const c = String(baseRec['الكود'] || baseRec.code || '').trim().toUpperCase();
+    if (c) mergedSeed.set(c, baseRec);
+  }
+  try {
+    const prevRaw = localStorage.getItem(PREV_TAHAWOL_STORAGE_KEY);
+    if (prevRaw) {
+      const prevParsed = JSON.parse(prevRaw);
+      if (Array.isArray(prevParsed)) {
+        for (const r of prevParsed) {
+          const c = String(r?.['الكود'] || r?.code || '').trim().toUpperCase();
+          if (c) {
+            const existing = mergedSeed.get(c);
+            mergedSeed.set(c, existing ? { ...existing, ...r } : r);
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore migration parse errors
+  }
+  inMemoryTahawolRecords = deduplicateTahawolRecords(Array.from(mergedSeed.values()));
   saveStoredTahawolRecords(inMemoryTahawolRecords);
   return inMemoryTahawolRecords;
 }
@@ -374,6 +398,43 @@ export function useTahawolAPI() {
         }
       }
 
+      // Also merge live Digital Transformation rows persisted in Supabase `we_records` (`DT-*`)
+      for (const client of supabaseClients) {
+        try {
+          const { data: dtRows, error: dtErr } = await client
+            .from('we_records')
+            .select('id, site_code, data, updated_at')
+            .ilike('site_code', 'DT-%')
+            .limit(5000);
+          if (!dtErr && dtRows && dtRows.length > 0) {
+            const baseMap = new Map<string, TahawolRecord>();
+            loadStoredTahawolRecords().forEach((r) => {
+              const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
+              if (c && !deletedCodes.has(c)) baseMap.set(c, r);
+            });
+            dtRows.forEach((row: any) => {
+              const rowData = row.data && typeof row.data === 'object' ? row.data : {};
+              const rawCode = String(rowData['الكود'] || rowData.code || row.site_code || '').trim();
+              const cleanCode = rawCode.replace(/^DT-/i, '').trim();
+              const upper = cleanCode.toUpperCase();
+              if (upper && upper !== SYNC_DELETED_CODES_SITE_CODE && !deletedCodes.has(upper)) {
+                const prev = baseMap.get(upper) || ({} as TahawolRecord);
+                baseMap.set(upper, { ...prev, ...rowData, 'الكود': cleanCode, _id: row.id || prev._id });
+              }
+            });
+            const merged = Array.from(baseMap.values()).filter((r) => {
+              const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
+              return !deletedCodes.has(c);
+            });
+            saveStoredTahawolRecords(merged);
+            setTahawolRecords(merged);
+            return;
+          }
+        } catch {
+          // continue to next client
+        }
+      }
+
       const local = loadStoredTahawolRecords().filter((r) => {
         const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
         return !deletedCodes.has(c);
@@ -472,17 +533,59 @@ export function useTahawolAPI() {
         updated_at: now,
       };
 
+      let cloudSynced = false;
       for (const client of supabaseClients) {
         for (const table of TAHAWOL_TABLE_CANDIDATES) {
           try {
             const { error: upErr } = await client.from(table).upsert(payloadWithCol, { onConflict: 'id' });
-            if (!upErr) break;
+            if (!upErr) {
+              cloudSynced = true;
+              break;
+            }
             // Graceful fallback if physical `special_target` column hasn't been added yet (still saved inside JSONB `data`)
             const { error: fbErr } = await client.from(table).upsert(payloadFallback, { onConflict: 'id' });
-            if (!fbErr) break;
+            if (!fbErr) {
+              cloudSynced = true;
+              break;
+            }
           } catch {
             // continue
           }
+        }
+        if (cloudSynced) break;
+
+        // Live fallback on `we_records` (`site_code = 'DT-<code>'`, `company = 'Digital Transformation'`)
+        try {
+          const dtSiteCode = `DT-${code}`;
+          const dtPayload = {
+            site_code: dtSiteCode,
+            'site code': dtSiteCode,
+            'Exc Sectores': enriched['قطاع التنفيذ'] || '',
+            'Sectores': enriched['رئاسة القطاعات'] || enriched['قطاع التنفيذ'] || '',
+            'Exc sector': enriched['قطاع التنفيذ'] || '',
+            'Sectore': enriched['رئاسة القطاعات'] || '',
+            'Site Status': enriched['التصنيف النهائي'] || 'جاري معاينة',
+            data: { ...enriched, company: 'Digital Transformation' },
+            updated_at: now,
+          };
+          const { data: updData, error: updErr } = await client
+            .from('we_records')
+            .update(dtPayload)
+            .eq('site_code', dtSiteCode)
+            .select('id');
+          if (!updErr && updData && updData.length > 0) {
+            cloudSynced = true;
+            break;
+          }
+          const { error: insErr } = await client
+            .from('we_records')
+            .insert([{ ...dtPayload, created_at: enriched._createdAt || now }]);
+          if (!insErr) {
+            cloudSynced = true;
+            break;
+          }
+        } catch {
+          // continue
         }
       }
 

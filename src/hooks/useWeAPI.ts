@@ -339,7 +339,7 @@ export function useWeRecords() {
           if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
             if (!newRow) return;
             const rowCompany = String(newRow.data?.company || newRow.company || '').trim().toLowerCase();
-            if (rowCompany === 'orange' || rowCompany === 'vodafone') return;
+            if (rowCompany === 'orange' || rowCompany === 'vodafone' || rowCompany === 'digital transformation' || rowCompany === 'availability') return;
             const code = normalizeSiteCode(newRow.site_code || newRow['site code']);
             const currentDeleted = getLocalDeletedCodes();
             if (currentDeleted.has(code)) return; // Never show deleted site
