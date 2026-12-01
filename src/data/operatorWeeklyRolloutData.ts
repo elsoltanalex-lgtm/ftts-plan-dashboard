@@ -1493,6 +1493,103 @@ function formatShortUtcRange(startMs: number, endMs: number): string {
   return `${s.getUTCDate()} ${sMon} - ${e.getUTCDate()} ${eMon}`;
 }
 
+const OCT_NOV_CALENDAR_BOUNDS: Record<string, { startUtcMs: number; endUtcMs: number }> = {
+  'W1-Oct-2026': { startUtcMs: Date.UTC(2026, 9, 1), endUtcMs: Date.UTC(2026, 9, 7) },
+  'W2-Oct-2026': { startUtcMs: Date.UTC(2026, 9, 8), endUtcMs: Date.UTC(2026, 9, 14) },
+  'W3-Oct-2026': { startUtcMs: Date.UTC(2026, 9, 15), endUtcMs: Date.UTC(2026, 9, 21) },
+  'W4-Oct-2026': { startUtcMs: Date.UTC(2026, 9, 22), endUtcMs: Date.UTC(2026, 9, 31) },
+  'W1-Nov-2026': { startUtcMs: Date.UTC(2026, 10, 1), endUtcMs: Date.UTC(2026, 10, 7) },
+  'W2-Nov-2026': { startUtcMs: Date.UTC(2026, 10, 8), endUtcMs: Date.UTC(2026, 10, 14) },
+  'W3-Nov-2026': { startUtcMs: Date.UTC(2026, 10, 15), endUtcMs: Date.UTC(2026, 10, 21) },
+  'W4-Nov-2026': { startUtcMs: Date.UTC(2026, 10, 22), endUtcMs: Date.UTC(2026, 10, 30) },
+};
+
+/**
+ * Computes WE FTTS delivered-site windows anchored dynamically to a SPECIFIC
+ * hovered/selected chart week (`weekKey`), using pure calendar-day UTC boundaries:
+ * - thisWeek:    [hoveredWeekStart, hoveredWeekEnd]
+ * - lastWeek:    preceding week bucket (or [hoveredWeekStart - 7d, hoveredWeekStart - 1d])
+ * - last5Weeks:  35-day (5-week) window ending on hoveredWeekEnd ([hoveredWeekEnd - 34d, hoveredWeekEnd])
+ */
+export function computeWeDeliveryWindowsForWeek(
+  sites: SiteRecord[],
+  weekKey: string
+): WeLiveDeliveryWindows {
+  const weekIdx = OPERATOR_WEEKS.findIndex((w) => w.key === weekKey);
+  const currentBounds = OCT_NOV_CALENDAR_BOUNDS[weekKey];
+  if (!currentBounds) {
+    return computeWeLiveDeliveryWindows(sites, new Date());
+  }
+
+  const thisWeekStart = currentBounds.startUtcMs;
+  const thisWeekEnd = currentBounds.endUtcMs;
+
+  // Preceding week immediately before the hovered week
+  const prevWeekKey = weekIdx > 0 ? OPERATOR_WEEKS[weekIdx - 1].key : null;
+  const prevBounds = prevWeekKey ? OCT_NOV_CALENDAR_BOUNDS[prevWeekKey] : null;
+  const lastWeekStart = prevBounds ? prevBounds.startUtcMs : thisWeekStart - 7 * DAY_MS;
+  const lastWeekEnd = prevBounds ? prevBounds.endUtcMs : thisWeekStart - DAY_MS;
+
+  // 5-week window ending at the hovered week's end date (35 inclusive calendar days)
+  const last5WeeksStart = thisWeekEnd - 34 * DAY_MS;
+  const last5WeeksEnd = thisWeekEnd;
+
+  const thisWeekSites: SiteRecord[] = [];
+  const lastWeekSites: SiteRecord[] = [];
+  const last5WeeksSites: SiteRecord[] = [];
+
+  for (const site of sites || []) {
+    if (!site) continue;
+    const comp = String(site.company || '').toLowerCase();
+    if (comp && !comp.includes('we')) continue;
+    if (!isFttsCompletedOrFiberActive(site)) continue;
+
+    const delMs = parseDeliveryDateMs(site);
+    if (delMs === null) continue;
+
+    if (delMs >= thisWeekStart && delMs <= thisWeekEnd) {
+      thisWeekSites.push(site);
+    }
+    if (delMs >= lastWeekStart && delMs <= lastWeekEnd) {
+      lastWeekSites.push(site);
+    }
+    if (delMs >= last5WeeksStart && delMs <= last5WeeksEnd) {
+      last5WeeksSites.push(site);
+    }
+  }
+
+  return {
+    asOfIso: formatUtcIso(thisWeekEnd),
+    thisWeek: {
+      startUtcMs: thisWeekStart,
+      endUtcMs: thisWeekEnd,
+      startIso: formatUtcIso(thisWeekStart),
+      endIso: formatUtcIso(thisWeekEnd),
+      labelRange: formatShortUtcRange(thisWeekStart, thisWeekEnd),
+      count: thisWeekSites.length,
+      sites: thisWeekSites,
+    },
+    lastWeek: {
+      startUtcMs: lastWeekStart,
+      endUtcMs: lastWeekEnd,
+      startIso: formatUtcIso(lastWeekStart),
+      endIso: formatUtcIso(lastWeekEnd),
+      labelRange: formatShortUtcRange(lastWeekStart, lastWeekEnd),
+      count: lastWeekSites.length,
+      sites: lastWeekSites,
+    },
+    last5Weeks: {
+      startUtcMs: last5WeeksStart,
+      endUtcMs: last5WeeksEnd,
+      startIso: formatUtcIso(last5WeeksStart),
+      endIso: formatUtcIso(last5WeeksEnd),
+      labelRange: formatShortUtcRange(last5WeeksStart, last5WeeksEnd),
+      count: last5WeeksSites.length,
+      sites: last5WeeksSites,
+    },
+  };
+}
+
 /**
  * Computes WE FTTS delivered-site rolling windows anchored dynamically to the
  * live viewing/render date (`now`), using Egypt's Saturday → Friday week boundaries
