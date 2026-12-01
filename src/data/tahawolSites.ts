@@ -40,6 +40,7 @@ export interface TahawolRecord {
   specialTarget?: boolean;
   special_target?: boolean;
   'سبيشال تارجت'?: boolean;
+  tags?: string[];
   [key: string]: any;
 }
 

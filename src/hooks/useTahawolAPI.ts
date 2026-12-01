@@ -111,6 +111,30 @@ export function saveStoredTahawolRecords(records: TahawolRecord[]): void {
   }
 }
 
+export function normalizeTahawolTags(raw: unknown): string[] {
+  const items: string[] = [];
+  if (Array.isArray(raw)) {
+    for (const v of raw) {
+      if (v != null) items.push(String(v));
+    }
+  } else if (typeof raw === 'string' && raw.trim()) {
+    for (const part of raw.split(/[,،|;]/)) {
+      items.push(part);
+    }
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of items) {
+    const cleaned = item.replace(/\s+/g, ' ').trim();
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out;
+}
+
 export function isTahawolExternalDone(site: any): boolean {
   if (!site) return false;
   const raw = site.rawRecord || site;
@@ -320,6 +344,7 @@ export function mapTahawolRecordToSiteRecord(r: TahawolRecord, index = 0): SiteR
   const siteNameParts = [ministry, building || entity].filter(Boolean);
   const siteName = siteNameParts.length > 0 ? siteNameParts.join(' - ') : `موقع تحول رقمي ${code}`;
   const isSpecial = isWeSpecialTarget(d);
+  const normalizedTags = normalizeTahawolTags(d.tags ?? (r as any).tags);
 
   return {
     id: `DT-${code}`,
@@ -352,7 +377,8 @@ export function mapTahawolRecordToSiteRecord(r: TahawolRecord, index = 0): SiteR
     notes,
     specialTarget: isSpecial,
     special_target: isSpecial,
-    rawRecord: d,
+    tags: normalizedTags,
+    rawRecord: { ...d, tags: normalizedTags },
   };
 }
 
@@ -381,7 +407,12 @@ export function useTahawolAPI() {
                 const code = String(row.code || row['الكود'] || rowData['الكود'] || row.id || '').trim().toUpperCase();
                 if (code && code !== SYNC_DELETED_CODES_SITE_CODE && !deletedCodes.has(code)) {
                   const prev = baseMap.get(code) || ({} as TahawolRecord);
-                  baseMap.set(code, { ...prev, ...rowData, 'الكود': code });
+                  const mergedTags = normalizeTahawolTags(
+                    Array.isArray(row.tags) && row.tags.length > 0
+                      ? row.tags
+                      : rowData.tags ?? row.tags ?? prev.tags
+                  );
+                  baseMap.set(code, { ...prev, ...rowData, 'الكود': code, tags: mergedTags });
                 }
               });
               const merged = Array.from(baseMap.values()).filter((r) => {
@@ -401,11 +432,25 @@ export function useTahawolAPI() {
       // Also merge live Digital Transformation rows persisted in Supabase `we_records` (`DT-*`)
       for (const client of supabaseClients) {
         try {
-          const { data: dtRows, error: dtErr } = await client
+          // Try selecting physical `tags` column first, safely falling back if not yet migrated
+          let dtRows: any[] | null = null;
+          let dtErr: any = null;
+          const withTagsRes = await client
             .from('we_records')
-            .select('id, site_code, data, updated_at')
+            .select('id, site_code, tags, data, updated_at')
             .ilike('site_code', 'DT-%')
             .limit(5000);
+          if (!withTagsRes.error) {
+            dtRows = withTagsRes.data;
+          } else {
+            const fallbackRes = await client
+              .from('we_records')
+              .select('id, site_code, data, updated_at')
+              .ilike('site_code', 'DT-%')
+              .limit(5000);
+            dtRows = fallbackRes.data;
+            dtErr = fallbackRes.error;
+          }
           if (!dtErr && dtRows && dtRows.length > 0) {
             const baseMap = new Map<string, TahawolRecord>();
             loadStoredTahawolRecords().forEach((r) => {
@@ -419,7 +464,12 @@ export function useTahawolAPI() {
               const upper = cleanCode.toUpperCase();
               if (upper && upper !== SYNC_DELETED_CODES_SITE_CODE && !deletedCodes.has(upper)) {
                 const prev = baseMap.get(upper) || ({} as TahawolRecord);
-                baseMap.set(upper, { ...prev, ...rowData, 'الكود': cleanCode, _id: row.id || prev._id });
+                const mergedTags = normalizeTahawolTags(
+                  Array.isArray(row.tags) && row.tags.length > 0
+                    ? row.tags
+                    : rowData.tags ?? row.tags ?? prev.tags
+                );
+                baseMap.set(upper, { ...prev, ...rowData, 'الكود': cleanCode, tags: mergedTags, _id: row.id || prev._id });
               }
             });
             const merged = Array.from(baseMap.values()).filter((r) => {
@@ -485,6 +535,7 @@ export function useTahawolAPI() {
       const overallStatus = computeTahawolOverallStatus(extVal, intVal);
       const actor = getActiveActor();
       const isSpecial = isWeSpecialTarget(record);
+      const normalizedTags = normalizeTahawolTags(record.tags);
       const enriched: TahawolRecord = {
         ...record,
         'الكود': code,
@@ -492,6 +543,7 @@ export function useTahawolAPI() {
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
+        tags: normalizedTags,
         _updatedAt: now,
         _lastModifiedBy: actor.displayName,
         _lastModifiedAt: now,
@@ -523,6 +575,7 @@ export function useTahawolAPI() {
         id: code,
         code,
         special_target: isSpecial,
+        tags: normalizedTags,
         data: enriched,
         updated_at: now,
       };
@@ -542,7 +595,7 @@ export function useTahawolAPI() {
               cloudSynced = true;
               break;
             }
-            // Graceful fallback if physical `special_target` column hasn't been added yet (still saved inside JSONB `data`)
+            // Graceful fallback if physical `special_target` or `tags` column hasn't been added yet (still saved inside JSONB `data`)
             const { error: fbErr } = await client.from(table).upsert(payloadFallback, { onConflict: 'id' });
             if (!fbErr) {
               cloudSynced = true;
@@ -557,7 +610,7 @@ export function useTahawolAPI() {
         // Live fallback on `we_records` (`site_code = 'DT-<code>'`, `company = 'Digital Transformation'`)
         try {
           const dtSiteCode = `DT-${code}`;
-          const dtPayload = {
+          const dtBasePayload = {
             site_code: dtSiteCode,
             'site code': dtSiteCode,
             'Exc Sectores': enriched['قطاع التنفيذ'] || '',
@@ -565,22 +618,37 @@ export function useTahawolAPI() {
             'Exc sector': enriched['قطاع التنفيذ'] || '',
             'Sectore': enriched['رئاسة القطاعات'] || '',
             'Site Status': enriched['التصنيف النهائي'] || 'جاري معاينة',
-            data: { ...enriched, company: 'Digital Transformation' },
+            data: { ...enriched, company: 'Digital Transformation', tags: normalizedTags },
             updated_at: now,
           };
-          const { data: updData, error: updErr } = await client
+          const dtPayloadWithTags = { ...dtBasePayload, tags: normalizedTags };
+
+          let updRes = await client
             .from('we_records')
-            .update(dtPayload)
+            .update(dtPayloadWithTags)
             .eq('site_code', dtSiteCode)
             .select('id');
-          if (!updErr && updData && updData.length > 0) {
+          if (updRes.error) {
+            updRes = await client
+              .from('we_records')
+              .update(dtBasePayload)
+              .eq('site_code', dtSiteCode)
+              .select('id');
+          }
+          if (!updRes.error && updRes.data && updRes.data.length > 0) {
             cloudSynced = true;
             break;
           }
-          const { error: insErr } = await client
+
+          let insRes = await client
             .from('we_records')
-            .insert([{ ...dtPayload, created_at: enriched._createdAt || now }]);
-          if (!insErr) {
+            .insert([{ ...dtPayloadWithTags, created_at: enriched._createdAt || now }]);
+          if (insRes.error) {
+            insRes = await client
+              .from('we_records')
+              .insert([{ ...dtBasePayload, created_at: enriched._createdAt || now }]);
+          }
+          if (!insRes.error) {
             cloudSynced = true;
             break;
           }
@@ -794,19 +862,185 @@ export function useTahawolAPI() {
     }
   }, []);
 
+  const bulkUpdateTahawolTags = useCallback(async (
+    codes: string[],
+    rawTag: string,
+    action: 'add' | 'remove'
+  ): Promise<{ success: boolean; count?: number; error?: string }> => {
+    try {
+      const cleanTag = String(rawTag || '').replace(/\s+/g, ' ').trim();
+      if (!cleanTag) return { success: false, error: 'يرجى إدخال أو اختيار اسم الوسم أولاً' };
+      if (!codes || codes.length === 0) return { success: false, error: 'لم يتم تحديد أي مواقع' };
+
+      const targetCodes = new Set<string>();
+      codes.forEach((c) => {
+        const s = String(c || '').trim().toUpperCase();
+        if (!s) return;
+        targetCodes.add(s);
+        if (s.startsWith('DT-')) targetCodes.add(s.slice(3));
+      });
+
+      const now = new Date().toISOString();
+      const actor = getActiveActor();
+      const tagLower = cleanTag.toLowerCase();
+      const current = loadStoredTahawolRecords();
+      const modifiedRecords: TahawolRecord[] = [];
+
+      const updated = current.map((rec) => {
+        const code = String(rec['الكود'] || rec.code || '').trim();
+        const codeUpper = code.toUpperCase();
+        if (!targetCodes.has(codeUpper) && !targetCodes.has(`DT-${codeUpper}`)) {
+          return rec;
+        }
+        const existingTags = normalizeTahawolTags(rec.tags);
+        let nextTags: string[];
+        if (action === 'add') {
+          const alreadyHas = existingTags.some((t) => t.toLowerCase() === tagLower);
+          nextTags = alreadyHas ? existingTags : [...existingTags, cleanTag];
+        } else {
+          nextTags = existingTags.filter((t) => t.toLowerCase() !== tagLower);
+        }
+
+        const nextRec: TahawolRecord = {
+          ...rec,
+          tags: nextTags,
+          _updatedAt: now,
+          _lastModifiedBy: actor.displayName,
+          _lastModifiedAt: now,
+        };
+        modifiedRecords.push(nextRec);
+        return nextRec;
+      });
+
+      if (modifiedRecords.length === 0) {
+        return { success: false, error: 'لم يتم العثور على مواقع مطابقة للتحديث' };
+      }
+
+      saveStoredTahawolRecords(updated);
+      setTahawolRecords(updated);
+
+      logActivity({
+        actionType: 'تعديل موقع',
+        module: 'التحول الرقمي',
+        siteCode: `${modifiedRecords.length} موقع`,
+        details: `${action === 'add' ? 'إسناد' : 'إزالة'} الوسم "${cleanTag}" لعدد ${modifiedRecords.length} موقع (${modifiedRecords.slice(0, 8).map((r) => r['الكود']).join(', ')}${modifiedRecords.length > 8 ? '...' : ''})`,
+      });
+
+      // Persist updated records to live Supabase in parallel chunks
+      const CHUNK_SIZE = 10;
+      for (let i = 0; i < modifiedRecords.length; i += CHUNK_SIZE) {
+        const chunk = modifiedRecords.slice(i, i + CHUNK_SIZE);
+        await Promise.all(
+          chunk.map(async (rec) => {
+            const code = String(rec['الكود'] || rec.code || '').trim();
+            const normalizedTags = normalizeTahawolTags(rec.tags);
+            const dtSiteCode = `DT-${code}`;
+            for (const client of supabaseClients) {
+              let synced = false;
+              for (const table of TAHAWOL_TABLE_CANDIDATES) {
+                try {
+                  const { error: upErr } = await client
+                    .from(table)
+                    .upsert({ id: code, code, tags: normalizedTags, data: rec, updated_at: now }, { onConflict: 'id' });
+                  if (!upErr) {
+                    synced = true;
+                    break;
+                  }
+                  const { error: fbErr } = await client
+                    .from(table)
+                    .upsert({ id: code, code, data: rec, updated_at: now }, { onConflict: 'id' });
+                  if (!fbErr) {
+                    synced = true;
+                    break;
+                  }
+                } catch {
+                  // try next
+                }
+              }
+              if (synced) break;
+
+              try {
+                const dtBasePayload = {
+                  site_code: dtSiteCode,
+                  'site code': dtSiteCode,
+                  'Exc Sectores': rec['قطاع التنفيذ'] || '',
+                  'Sectores': rec['رئاسة القطاعات'] || rec['قطاع التنفيذ'] || '',
+                  'Exc sector': rec['قطاع التنفيذ'] || '',
+                  'Sectore': rec['رئاسة القطاعات'] || '',
+                  'Site Status': rec['التصنيف النهائي'] || 'جاري معاينة',
+                  data: { ...rec, company: 'Digital Transformation', tags: normalizedTags },
+                  updated_at: now,
+                };
+                const dtWithTags = { ...dtBasePayload, tags: normalizedTags };
+                let updRes = await client
+                  .from('we_records')
+                  .update(dtWithTags)
+                  .eq('site_code', dtSiteCode)
+                  .select('id');
+                if (updRes.error) {
+                  updRes = await client
+                    .from('we_records')
+                    .update(dtBasePayload)
+                    .eq('site_code', dtSiteCode)
+                    .select('id');
+                }
+                if (!updRes.error && updRes.data && updRes.data.length > 0) {
+                  synced = true;
+                  break;
+                }
+                let insRes = await client
+                  .from('we_records')
+                  .insert([{ ...dtWithTags, created_at: rec._createdAt || now }]);
+                if (insRes.error) {
+                  insRes = await client
+                    .from('we_records')
+                    .insert([{ ...dtBasePayload, created_at: rec._createdAt || now }]);
+                }
+                if (!insRes.error) {
+                  synced = true;
+                  break;
+                }
+              } catch {
+                // continue
+              }
+            }
+          })
+        );
+      }
+
+      return { success: true, count: modifiedRecords.length };
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'فشل تحديث الوسوم الجماعي' };
+    }
+  }, []);
+
   const tahawolSites = useMemo(
     () => tahawolRecords.map((r, i) => mapTahawolRecordToSiteRecord(r, i)),
     [tahawolRecords]
   );
 
+  const allTahawolTags = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of tahawolRecords) {
+      const tags = normalizeTahawolTags(r.tags);
+      for (const t of tags) {
+        const key = t.toLowerCase();
+        if (!map.has(key)) map.set(key, t);
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'ar'));
+  }, [tahawolRecords]);
+
   return {
     tahawolRecords,
     tahawolSites,
+    allTahawolTags,
     loading,
     error,
     refetchTahawolRecords,
     saveTahawolRecord,
     saveTahawolRecordsBulk,
+    bulkUpdateTahawolTags,
     deleteTahawolRecord,
     deleteTahawolRecordsBulk,
   };

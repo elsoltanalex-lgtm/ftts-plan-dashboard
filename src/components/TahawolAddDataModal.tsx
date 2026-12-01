@@ -7,7 +7,9 @@ import type { SiteRecord } from '../types/dashboard';
 import {
   isCompletedOrNotRequired,
   computeTahawolOverallStatus,
+  normalizeTahawolTags,
 } from '../hooks/useTahawolAPI';
+import { TahawolTagsSelect } from './TahawolTagsSelect';
 import {
   findDuplicateInLocalSites,
   checkDuplicateSiteInSupabase,
@@ -37,6 +39,7 @@ export interface TahawolAddDataModalProps {
   initialRecord?: TahawolRecord | null;
   mode?: 'add' | 'edit';
   sitesData?: SiteRecord[];
+  availableTags?: string[];
   onSwitchToBulk?: () => void;
 }
 
@@ -133,6 +136,7 @@ const BLANK_RECORD: TahawolRecord = {
   specialTarget: false,
   special_target: false,
   'سبيشال تارجت': false,
+  tags: [],
 };
 
 export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
@@ -144,6 +148,7 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
   initialRecord,
   mode = 'edit',
   sitesData = [],
+  availableTags = [],
   onSwitchToBulk,
 }) => {
   const [activeMode, setActiveMode] = useState<'add' | 'edit'>(mode);
@@ -187,6 +192,7 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
+        tags: normalizeTahawolTags(rawRec.tags ?? matched.tags),
       });
     } else {
       setFormData({ ...BLANK_RECORD, 'الكود': code });
@@ -224,6 +230,7 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
+        tags: normalizeTahawolTags(initialRecord.tags),
       });
       setActiveMode('edit');
       setStep('fill-form');
@@ -329,6 +336,7 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
+        tags: normalizeTahawolTags(formData.tags),
       });
       if (res.success) {
         setSuccessMessage(`تم حفظ بيانات موقع التحول الرقمي (${formData['الكود']}) بنجاح ✅`);
@@ -772,6 +780,25 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
                     />
                   </div>
                 </div>
+              </div>
+
+              {/* Follow-Up Groups / Custom Multi-Tags (Exclusively for Digital Transformation) */}
+              <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 space-y-2">
+                <TahawolTagsSelect
+                  value={normalizeTahawolTags(formData.tags)}
+                  onChange={(nextTags) =>
+                    setFormData((prev) => ({
+                      ...prev,
+                      tags: nextTags,
+                    }))
+                  }
+                  availableTags={availableTags}
+                  label="وسوم / مجموعات المتابعة (اختياري — متعدد)"
+                  placeholder="اختر وسماً قائماً (مثل: كهرباء) أو اكتب اسماً جديداً واضغط Enter..."
+                />
+                <p className="text-[11px] text-indigo-700/80">
+                  يمكنك إسناد أكثر من وسم متابعة للموقع الواحد أو إنشاء مجموعة جديدة فوراً للتصفية السريعة في لوحة التحول الرقمي (مستقل تماماً عن Special Target ★ والمواقف الأساسية).
+                </p>
               </div>
             </form>
           )}

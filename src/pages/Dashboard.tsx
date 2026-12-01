@@ -30,7 +30,7 @@ import { UserManagementModal } from '../components/UserManagementModal';
 import { ActivitySessionsModal } from '../components/ActivitySessionsModal';
 import { logActivity } from '../utils/auditService';
 import { useAuth } from '../context/AuthContext';
-import { ShieldCheck, Building2, Eye, LogIn, Lock, LogOut, Globe, Trash2, PlusCircle, Edit3, X, Search, AlertTriangle, Landmark, Mail, PieChart, ChevronRight, Download, Loader2, Database, FileSpreadsheet } from 'lucide-react';
+import { ShieldCheck, Building2, Eye, LogIn, Lock, LogOut, Globe, Trash2, PlusCircle, Edit3, X, Search, AlertTriangle, Landmark, Mail, PieChart, ChevronRight, Download, Loader2, Database, FileSpreadsheet, Tag } from 'lucide-react';
 import { isRecordInSector, isRecordInAllowedSectors, toCanonicalSector, normalizeSectorName, getCanonicalSiteSector } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { toFilterArray } from '../utils/filterUtils';
@@ -346,8 +346,10 @@ export const Dashboard: React.FC = () => {
   const {
     tahawolRecords,
     tahawolSites,
+    allTahawolTags,
     saveTahawolRecord,
     saveTahawolRecordsBulk,
+    bulkUpdateTahawolTags,
     deleteTahawolRecordsBulk,
     refetchTahawolRecords,
   } = useTahawolAPI();
@@ -1086,6 +1088,16 @@ export const Dashboard: React.FC = () => {
         if (!isWeSpecialTarget(site)) return false;
       }
 
+      // Digital Transformation ONLY: Follow-Up Group / Multi-Tag Filter
+      if (activeScope === 'TAHAWOL') {
+        const activeTags = toFilterArray(filters.tags);
+        if (activeTags.length > 0) {
+          const siteTags = (site.tags || []).map((t) => String(t || '').trim().toLowerCase());
+          const hasMatch = activeTags.some((at) => siteTags.includes(String(at || '').trim().toLowerCase()));
+          if (!hasMatch) return false;
+        }
+      }
+
       return true;
     });
   }, [authorizedScopeData, filters, activeScope]);
@@ -1267,9 +1279,19 @@ export const Dashboard: React.FC = () => {
         if (!isWeSpecialTarget(site)) return false;
       }
 
+      // Digital Transformation ONLY: Follow-Up Group / Multi-Tag Filter (keeps KPI cards, Pie Chart, and Summary Table synced)
+      if (activeScope === 'TAHAWOL') {
+        const activeTags = toFilterArray(filters.tags);
+        if (activeTags.length > 0) {
+          const siteTags = (site.tags || []).map((t) => String(t || '').trim().toLowerCase());
+          const hasMatch = activeTags.some((at) => siteTags.includes(String(at || '').trim().toLowerCase()));
+          if (!hasMatch) return false;
+        }
+      }
+
       return true;
     });
-  }, [authorizedScopeData, filters.company, filters.expectedDate, filters.sector, filters.generalAdmin, filters.subSector, filters.competentAdmin, filters.central, filters.obstacleReason, filters.searchQuery, filters.externalPath, filters.internalPath, filters.excelStatus, filters.deliveryStatus, filters.executionResponsibility, filters.specialTarget, activeScope]);
+  }, [authorizedScopeData, filters.company, filters.expectedDate, filters.sector, filters.generalAdmin, filters.subSector, filters.competentAdmin, filters.central, filters.obstacleReason, filters.searchQuery, filters.externalPath, filters.internalPath, filters.excelStatus, filters.deliveryStatus, filters.executionResponsibility, filters.specialTarget, filters.tags, activeScope]);
 
   // Unified Special Target count matching the EXACT active operator & filter scope
   // Guarantees the Special Target badge count ALWAYS equals the exact row count when opened/filtered
@@ -1682,6 +1704,21 @@ export const Dashboard: React.FC = () => {
     return computeTahawolKpis(kpiScopeSites);
   }, [kpiScopeSites]);
 
+  // Digital Transformation ONLY: Live site count per tag within current authorized scope
+  const tahawolTagCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (activeScope !== 'TAHAWOL') return counts;
+    for (const s of authorizedScopeData) {
+      const sTags = s.tags || [];
+      for (const t of sTags) {
+        const key = String(t || '').trim();
+        if (!key) continue;
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+    }
+    return counts;
+  }, [activeScope, authorizedScopeData]);
+
   // FTTS Operator cards stats scoped to user's authorized dataset
   const companyStats = useMemo(() => {
     const fttsScoped = user && user.role !== 'admin' && user.sector !== 'ALL'
@@ -1724,9 +1761,10 @@ export const Dashboard: React.FC = () => {
     if (toFilterArray(filters.competentAdmin).length > 0) count++;
     if (toFilterArray(filters.classification).length > 0) count++;
     if (toFilterArray(filters.obstacleReason).length > 0) count++;
+    if (activeScope === 'TAHAWOL' && toFilterArray(filters.tags).length > 0) count++;
     if (filters.searchQuery) count++;
     return count;
-  }, [filters]);
+  }, [filters, activeScope]);
 
   const handleFilterChange = <K extends keyof FilterState>(key: K, value: FilterState[K]) => {
     setFilters((prev) => ({
@@ -2429,7 +2467,140 @@ export const Dashboard: React.FC = () => {
                       {specialTargetBadgeCount}
                     </span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleOpenDetails()}
+                    className="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-indigo-900 shadow-2xs"
+                    title="فتح جدول مواقع التحول الرقمي لعرض الوسوم أو إسناد وسم جماعي لمواقع متعددة"
+                  >
+                    <Eye className="w-4 h-4 text-indigo-700" />
+                    <span>عرض جدول المواقع والوسوم ({filteredSites.length})</span>
+                  </button>
                 </div>
+
+                {/* Digital Transformation ONLY: Follow-Up Group / Tag Filter Bar */}
+                {(() => {
+                  const activeTags = toFilterArray(filters.tags);
+                  const toggleTagFilter = (tag: string) => {
+                    setFilters((prev) => {
+                      const curr = toFilterArray(prev.tags);
+                      const exists = curr.some((t) => t.toLowerCase() === tag.toLowerCase());
+                      const next = exists
+                        ? curr.filter((t) => t.toLowerCase() !== tag.toLowerCase())
+                        : [...curr, tag];
+                      return { ...prev, tags: next.length > 0 ? next : undefined };
+                    });
+                  };
+
+                  return (
+                    <div className="mt-3 pt-3 border-t border-amber-100 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-indigo-950">
+                          <Tag className="w-3.5 h-3.5 text-indigo-600" />
+                          <span>فلتر الوسم / المجموعة:</span>
+                        </span>
+
+                        {allTahawolTags.length === 0 ? (
+                          <span className="text-[11px] text-slate-400 font-medium">
+                            لا توجد وسوم متابعة مضافة بعد — أضف وسماً عند تعديل/إضافة موقع أو عبر التحديد الجماعي في جدول المواقع
+                          </span>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleFilterChange('tags', undefined)}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer border ${
+                                activeTags.length === 0
+                                  ? 'bg-indigo-600 text-white border-indigo-700 shadow-2xs'
+                                  : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                              }`}
+                            >
+                              الكل ({authorizedScopeData.length})
+                            </button>
+
+                            {allTahawolTags.map((tag) => {
+                              const isSelected = activeTags.some((t) => t.toLowerCase() === tag.toLowerCase());
+                              const count = tahawolTagCounts.get(tag) || 0;
+                              return (
+                                <button
+                                  key={tag}
+                                  type="button"
+                                  onClick={() => toggleTagFilter(tag)}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer border ${
+                                    isSelected
+                                      ? 'bg-indigo-600 text-white border-indigo-700 shadow-xs ring-2 ring-indigo-200'
+                                      : 'bg-indigo-50/80 text-indigo-900 border-indigo-200 hover:bg-indigo-100'
+                                  }`}
+                                >
+                                  <Tag className={`w-2.5 h-2.5 ${isSelected ? 'text-indigo-200' : 'text-indigo-500'}`} />
+                                  <span>{tag}</span>
+                                  <span
+                                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                                      isSelected ? 'bg-white/25 text-white' : 'bg-indigo-200/70 text-indigo-900'
+                                    }`}
+                                  >
+                                    {count}
+                                  </span>
+                                </button>
+                              );
+                            })}
+
+                            {activeTags.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleFilterChange('tags', undefined)}
+                                className="px-2 py-1 rounded-lg text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 flex items-center gap-1 cursor-pointer transition"
+                                title="مسح فلتر الوسوم"
+                              >
+                                <X className="w-3 h-3" />
+                                <span>مسح الوسم</span>
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      {/* Compact Status Breakdown Strip for Active Tag Filter */}
+                      {activeTags.length > 0 && (
+                        <div className="bg-indigo-50/90 border border-indigo-200 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-black text-indigo-950 flex items-center gap-1">
+                              <Tag className="w-3.5 h-3.5 text-indigo-600" />
+                              <span>ملخص مجموعة ({activeTags.join(' + ')}):</span>
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-white border border-indigo-200 text-indigo-900 font-bold">
+                              الإجمالي: <strong className="font-mono">{tahawolKpis.totalSites}</strong>
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-100/90 border border-emerald-200 text-emerald-900 font-bold">
+                              تم الانتهاء: <strong className="font-mono">{tahawolKpis.completedCount}</strong>
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-sky-100/90 border border-sky-200 text-sky-900 font-bold">
+                              تم خارجي: <strong className="font-mono">{tahawolKpis.externalDone}</strong>
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-teal-100/90 border border-teal-200 text-teal-900 font-bold">
+                              تم داخلي: <strong className="font-mono">{tahawolKpis.internalDone}</strong>
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-amber-100/90 border border-amber-200 text-amber-900 font-bold">
+                              متوقف عميل: <strong className="font-mono">{tahawolKpis.pausedOnClient}</strong>
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full bg-rose-100/90 border border-rose-200 text-rose-900 font-bold">
+                              متعذر / معوقات: <strong className="font-mono">{tahawolKpis.blockedCount}</strong>
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDetails()}
+                            className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition shadow-2xs"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>عرض المواقع ({filteredSites.length})</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -2733,6 +2904,23 @@ export const Dashboard: React.FC = () => {
           }}
           sites={resolvedCustomDetailsSites ?? filteredSites}
           activeStatusFilter={customDetailsModal ? customDetailsModal.title : (modalFilterStatus || filters.status || undefined)}
+          isTahawolScope={activeScope === 'TAHAWOL'}
+          availableTahawolTags={activeScope === 'TAHAWOL' ? allTahawolTags : undefined}
+          onBulkUpdateTahawolTags={
+            activeScope === 'TAHAWOL' && canEditAny
+              ? async (siteCodes, tag, action) => {
+                  const res = await bulkUpdateTahawolTags(siteCodes, tag, action);
+                  if (res.success) {
+                    setToastMessage(
+                      action === 'add'
+                        ? `تم إسناد الوسم "${tag}" إلى ${res.count ?? siteCodes.length} موقع في التحول الرقمي ✅`
+                        : `تم إزالة الوسم "${tag}" من ${res.count ?? siteCodes.length} موقع في التحول الرقمي ✅`
+                    );
+                  }
+                  return res;
+                }
+              : undefined
+          }
           onEditSite={!canEditAny ? undefined : (siteCode) => {
             try {
               const targetCode = String(siteCode || '').trim().toUpperCase();
@@ -3288,6 +3476,7 @@ export const Dashboard: React.FC = () => {
           initialRecord={tahawolEditingRecord}
           mode={tahawolModalMode}
           sitesData={tahawolSites}
+          availableTags={allTahawolTags}
           onSwitchToBulk={() => {
             setIsTahawolAddDataOpen(false);
             setIsTahawolBulkImportOpen(true);

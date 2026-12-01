@@ -68,6 +68,8 @@ export interface SiteRecord {
   paymentAndStartDate?: string;
   specialTarget?: boolean;
   special_target?: boolean;
+  /** Digital Transformation (التحول الرقمي) custom follow-up group tags */
+  tags?: string[];
   documentUrl?: string;
   attachmentUrl?: string;
   documentName?: string;
@@ -104,6 +106,8 @@ export interface FilterState {
   deliveryStatus?: string | string[]; // موقف التسليم
   executionResponsibility?: string | string[]; // مسؤولية التنفيذ
   specialTarget?: boolean | string;   // سبيشال تارجت
+  /** Digital Transformation (التحول الرقمي) custom follow-up tags filter */
+  tags?: string[];
 }
 
 export interface KpiData {

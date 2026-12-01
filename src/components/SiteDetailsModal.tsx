@@ -20,6 +20,9 @@ import {
   FileSpreadsheet,
   Calendar,
   FileCheck2,
+  Tag,
+  Plus,
+  Minus,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
@@ -45,6 +48,14 @@ interface SiteDetailsModalProps {
   onAddNewSite?: () => void;
   onDeleteSite?: (site: SiteRecord) => Promise<boolean | void> | void;
   onDeleteBulkSites?: (siteCodes: string[]) => Promise<{ success: boolean; count?: number; error?: string } | void>;
+  /** Exclusively enabled when activeScope === 'TAHAWOL' (Digital Transformation) */
+  isTahawolScope?: boolean;
+  availableTahawolTags?: string[];
+  onBulkUpdateTahawolTags?: (
+    siteCodes: string[],
+    tag: string,
+    action: 'add' | 'remove'
+  ) => Promise<{ success: boolean; count?: number; error?: string }>;
 }
 
 export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
@@ -56,6 +67,9 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
   onAddNewSite,
   onDeleteSite,
   onDeleteBulkSites,
+  isTahawolScope = false,
+  availableTahawolTags = [],
+  onBulkUpdateTahawolTags,
 }) => {
   const { user, canEditRecord } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
@@ -66,6 +80,9 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
   const [expandedEtahaCode, setExpandedEtahaCode] = useState<string | null>(null);
   const [selectedCodes, setSelectedCodes] = useState<Set<string>>(new Set());
   const [isBulkDeleteModalOpen, setIsBulkDeleteModalOpen] = useState(false);
+  const [bulkTagInput, setBulkTagInput] = useState('');
+  const [isBulkTagging, setIsBulkTagging] = useState(false);
+  const [bulkTagFeedback, setBulkTagFeedback] = useState<string | null>(null);
   const [previewDoc, setPreviewDoc] = useState<{
     doc: ProofDocumentInfo;
     siteCode: string;
@@ -320,30 +337,117 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
 
         {/* Multi-Select Floating Notification Bar */}
         {selectedCodes.size > 0 && (
-          <div className="bg-rose-50 border-b border-rose-200 px-4 py-2.5 flex items-center justify-between text-xs animate-in fade-in duration-150">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
-              <span className="font-bold text-rose-900">
-                تم تحديد <strong className="font-mono text-sm">{selectedCodes.size}</strong> موقع للحذف
-              </span>
+          <div className="bg-rose-50 border-b border-rose-200 px-4 py-2.5 flex flex-col gap-2 text-xs animate-in fade-in duration-150">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-600 animate-pulse" />
+                <span className="font-bold text-rose-900">
+                  تم تحديد <strong className="font-mono text-sm">{selectedCodes.size}</strong> موقع
+                  {isTahawolScope ? ' (لإدارة الوسوم أو الحذف)' : ' للحذف'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCodes(new Set());
+                    setBulkTagFeedback(null);
+                  }}
+                  className="px-2.5 py-1 text-xs font-semibold text-slate-600 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition cursor-pointer"
+                >
+                  إلغاء التحديد
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsBulkDeleteModalOpen(true)}
+                  className="px-3.5 py-1 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>حذف المواقع المحددة ({selectedCodes.size})</span>
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSelectedCodes(new Set())}
-                className="px-2.5 py-1 text-xs font-semibold text-slate-600 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition cursor-pointer"
-              >
-                إلغاء التحديد
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsBulkDeleteModalOpen(true)}
-                className="px-3.5 py-1 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg transition cursor-pointer flex items-center gap-1.5 shadow-2xs"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>حذف المواقع المحددة ({selectedCodes.size})</span>
-              </button>
-            </div>
+
+            {/* Digital Transformation ONLY: Bulk Follow-Up Tagging Bar */}
+            {isTahawolScope && onBulkUpdateTahawolTags && (
+              <div className="pt-2 border-t border-rose-200/70 flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 font-bold text-indigo-900">
+                  <Tag className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>وسم جماعي للمواقع المحددة:</span>
+                </span>
+                <input
+                  type="text"
+                  list="tahawol-bulk-tags-datalist"
+                  value={bulkTagInput}
+                  onChange={(e) => {
+                    setBulkTagInput(e.target.value);
+                    if (bulkTagFeedback) setBulkTagFeedback(null);
+                  }}
+                  placeholder="اختر وسماً أو اكتب اسماً جديداً..."
+                  className="px-2.5 py-1 text-xs bg-white border border-indigo-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 min-w-[200px]"
+                />
+                <datalist id="tahawol-bulk-tags-datalist">
+                  {availableTahawolTags.map((t) => (
+                    <option key={t} value={t} />
+                  ))}
+                </datalist>
+                <button
+                  type="button"
+                  disabled={isBulkTagging || !bulkTagInput.trim()}
+                  onClick={async () => {
+                    const clean = bulkTagInput.trim();
+                    if (!clean) return;
+                    setIsBulkTagging(true);
+                    setBulkTagFeedback(null);
+                    try {
+                      const res = await onBulkUpdateTahawolTags(Array.from(selectedCodes), clean, 'add');
+                      if (res.success) {
+                        setBulkTagFeedback(`تم إسناد الوسم "${clean}" إلى ${res.count ?? selectedCodes.size} موقع ✅`);
+                        setBulkTagInput('');
+                      } else {
+                        setBulkTagFeedback(`⚠️ ${res.error || 'تعذر إسناد الوسم'}`);
+                      }
+                    } finally {
+                      setIsBulkTagging(false);
+                    }
+                  }}
+                  className="px-3 py-1 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg transition cursor-pointer flex items-center gap-1 shadow-2xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>إسناد وسم ({selectedCodes.size})</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBulkTagging || !bulkTagInput.trim()}
+                  onClick={async () => {
+                    const clean = bulkTagInput.trim();
+                    if (!clean) return;
+                    setIsBulkTagging(true);
+                    setBulkTagFeedback(null);
+                    try {
+                      const res = await onBulkUpdateTahawolTags(Array.from(selectedCodes), clean, 'remove');
+                      if (res.success) {
+                        setBulkTagFeedback(`تم إزالة الوسم "${clean}" من ${res.count ?? selectedCodes.size} موقع ✅`);
+                        setBulkTagInput('');
+                      } else {
+                        setBulkTagFeedback(`⚠️ ${res.error || 'تعذر إزالة الوسم'}`);
+                      }
+                    } finally {
+                      setIsBulkTagging(false);
+                    }
+                  }}
+                  className="px-3 py-1 text-xs font-bold text-indigo-800 bg-white hover:bg-indigo-50 border border-indigo-300 disabled:opacity-50 rounded-lg transition cursor-pointer flex items-center gap-1"
+                >
+                  <Minus className="w-3.5 h-3.5" />
+                  <span>إزالة وسم</span>
+                </button>
+                {bulkTagFeedback && (
+                  <span className="text-[11px] font-bold text-indigo-900 bg-indigo-100 border border-indigo-200 px-2.5 py-0.5 rounded-full">
+                    {bulkTagFeedback}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -467,6 +571,20 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                             السنترال: {site.central}
                             {site.governorate && ` • ${site.governorate}`}
                           </span>
+                          {isTahawolScope && Array.isArray(site.tags) && site.tags.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1 mt-1">
+                              {site.tags.map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200"
+                                  title={`وسم المتابعة: ${tag}`}
+                                >
+                                  <Tag className="w-2.5 h-2.5 text-indigo-500 shrink-0" />
+                                  <span>{tag}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </td>
                         <td className="py-2.5 px-3">
                           <span
