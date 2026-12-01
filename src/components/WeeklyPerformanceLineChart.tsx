@@ -39,6 +39,7 @@ import {
   CANONICAL_DEPARTMENTS,
   toCanonicalDepartment,
   getOperatorWeeklyRollout,
+  computeWeLiveDeliveryWindows,
   type OperatorWeeklySummary,
   type OperatorWeekAggregated,
 } from '../data/operatorWeeklyRolloutData';
@@ -575,6 +576,33 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
 
     return getOperatorWeeklyRollout(selectedOperator, activeDeptFilter, sites);
   }, [isDigitalTransformation, selectedDeptFilter, selectedOperator, activeDeptFilter, sites]);
+
+  // WE FTTS ONLY: Live-date anchored rolling delivery windows ("هذا الأسبوع" / "آخر أسبوع" / "آخر 5 أسابيع")
+  // Computed dynamically relative to `new Date()` at render time from actual WE delivery dates
+  const isWeLiveDeliveryMode = !isDigitalTransformation && !isAvailability && selectedOperator === 'WE';
+  const weLiveDeliveryWindows = useMemo(() => {
+    if (!isWeLiveDeliveryMode) return null;
+    const activeDepts = Array.isArray(activeDeptFilter)
+      ? activeDeptFilter.filter(Boolean)
+      : activeDeptFilter && activeDeptFilter !== 'All' && activeDeptFilter !== 'ALL'
+        ? [activeDeptFilter]
+        : [];
+    const scopedWeSites =
+      activeDepts.length > 0
+        ? sites.filter((s) => {
+            const rawDept = String(
+              s.generalAdmin ||
+                s.rawRecord?.['الادارة العامة المنفذة'] ||
+                s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] ||
+                s.rawRecord?.['الادارة العامة'] ||
+                ''
+            ).trim();
+            const cAdmin = toCanonicalDepartment(rawDept);
+            return activeDepts.some((ad) => toCanonicalDepartment(ad) === cAdmin);
+          })
+        : sites;
+    return computeWeLiveDeliveryWindows(scopedWeSites, new Date());
+  }, [isWeLiveDeliveryMode, sites, activeDeptFilter]);
 
   // ─────────────────────────────────────────────────────────────
   // 2. AVAILABILITY WEEKLY SLA / 3-MONTH DELIVERY CALCULATION
@@ -2134,47 +2162,114 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                       type="button"
                       onClick={() =>
                         openSiteDetailsDrilldown(
-                          `المواقع المسلمة — ${hoveredOperatorWeek.weekDef.fullEn}`,
-                          hoveredOperatorWeek.deliveredThisWeekSites || [],
+                          weLiveDeliveryWindows
+                            ? `المواقع المسلمة هذا الأسبوع (${weLiveDeliveryWindows.thisWeek.labelRange})`
+                            : `المواقع المسلمة — ${hoveredOperatorWeek.weekDef.fullEn}`,
+                          weLiveDeliveryWindows
+                            ? weLiveDeliveryWindows.thisWeek.sites
+                            : hoveredOperatorWeek.deliveredThisWeekSites || [],
                           hoveredOperatorWeek.weekDef.weekIndex
                         )
                       }
                       className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-cyan-500/30 hover:border-cyan-400 hover:bg-cyan-950/40 cursor-pointer transition-all duration-150 group"
-                      title="انقر لعرض المواقع المسلمة في هذا الأسبوع"
+                      title={
+                        weLiveDeliveryWindows
+                          ? `المواقع المسلمة هذا الأسبوع (${weLiveDeliveryWindows.thisWeek.startIso} → ${weLiveDeliveryWindows.thisWeek.endIso})`
+                          : 'انقر لعرض المواقع المسلمة في هذا الأسبوع'
+                      }
                     >
-                      <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-cyan-200">
+                      <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-cyan-200 text-right">
                         <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 shrink-0 group-hover:scale-110 transition-transform"></span>
-                        <span className="font-bold">المواقع المسلمة هذا الأسبوع:</span>
+                        <span className="font-bold">
+                          المواقع المسلمة هذا الأسبوع:
+                          {weLiveDeliveryWindows && (
+                            <span className="block text-[9px] font-mono font-normal text-cyan-300/80">
+                              {weLiveDeliveryWindows.thisWeek.labelRange}
+                            </span>
+                          )}
+                        </span>
                       </span>
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono font-black text-cyan-300 text-sm">
-                          {hoveredOperatorWeek.deliveredThisWeek}{' '}
+                          {weLiveDeliveryWindows
+                            ? weLiveDeliveryWindows.thisWeek.count
+                            : hoveredOperatorWeek.deliveredThisWeek}{' '}
                           <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
                         </span>
                         <Eye className="w-3.5 h-3.5 text-cyan-400/70 group-hover:text-cyan-300 shrink-0" />
                       </div>
                     </button>
 
+                    {/* 3b. WE ONLY: المواقع المسلمة آخر أسبوع (Dynamic Prior 7-Day Week Relative to Live Date) */}
+                    {weLiveDeliveryWindows && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openSiteDetailsDrilldown(
+                            `المواقع المسلمة آخر أسبوع (${weLiveDeliveryWindows.lastWeek.labelRange})`,
+                            weLiveDeliveryWindows.lastWeek.sites,
+                            hoveredOperatorWeek.weekDef.weekIndex
+                          )
+                        }
+                        className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-indigo-500/30 hover:border-indigo-400 hover:bg-indigo-950/40 cursor-pointer transition-all duration-150 group"
+                        title={`المواقع المسلمة آخر أسبوع (${weLiveDeliveryWindows.lastWeek.startIso} → ${weLiveDeliveryWindows.lastWeek.endIso})`}
+                      >
+                        <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-indigo-200 text-right">
+                          <span className="w-2.5 h-2.5 rounded-full bg-indigo-400 shrink-0 group-hover:scale-110 transition-transform"></span>
+                          <span className="font-bold">
+                            المواقع المسلمة آخر أسبوع:
+                            <span className="block text-[9px] font-mono font-normal text-indigo-300/80">
+                              {weLiveDeliveryWindows.lastWeek.labelRange}
+                            </span>
+                          </span>
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-mono font-black text-indigo-300 text-sm">
+                            {weLiveDeliveryWindows.lastWeek.count}{' '}
+                            <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
+                          </span>
+                          <Eye className="w-3.5 h-3.5 text-indigo-400/70 group-hover:text-indigo-300 shrink-0" />
+                        </div>
+                      </button>
+                    )}
+
                     {/* 4. المواقع المسلمة آخر 5 أسابيع (Clickable) */}
                     <button
                       type="button"
                       onClick={() =>
                         openSiteDetailsDrilldown(
-                          `المواقع المسلمة آخر 5 أسابيع — ${hoveredOperatorWeek.weekDef.fullEn}`,
-                          hoveredOperatorWeek.deliveredLast5WeeksSites || [],
+                          weLiveDeliveryWindows
+                            ? `المواقع المسلمة آخر 5 أسابيع (${weLiveDeliveryWindows.last5Weeks.labelRange})`
+                            : `المواقع المسلمة آخر 5 أسابيع — ${hoveredOperatorWeek.weekDef.fullEn}`,
+                          weLiveDeliveryWindows
+                            ? weLiveDeliveryWindows.last5Weeks.sites
+                            : hoveredOperatorWeek.deliveredLast5WeeksSites || [],
                           hoveredOperatorWeek.weekDef.weekIndex
                         )
                       }
                       className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-teal-500/30 hover:border-teal-400 hover:bg-teal-950/40 cursor-pointer transition-all duration-150 group"
-                      title="انقر لعرض المواقع المسلمة خلال آخر 5 أسابيع"
+                      title={
+                        weLiveDeliveryWindows
+                          ? `المواقع المسلمة خلال آخر 5 أسابيع (${weLiveDeliveryWindows.last5Weeks.startIso} → ${weLiveDeliveryWindows.last5Weeks.endIso})`
+                          : 'انقر لعرض المواقع المسلمة خلال آخر 5 أسابيع'
+                      }
                     >
-                      <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-teal-200">
+                      <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-teal-200 text-right">
                         <span className="w-2.5 h-2.5 rounded-full bg-teal-400 shrink-0 group-hover:scale-110 transition-transform"></span>
-                        <span className="font-bold">المواقع المسلمة آخر 5 أسابيع:</span>
+                        <span className="font-bold">
+                          المواقع المسلمة آخر 5 أسابيع:
+                          {weLiveDeliveryWindows && (
+                            <span className="block text-[9px] font-mono font-normal text-teal-300/80">
+                              {weLiveDeliveryWindows.last5Weeks.labelRange}
+                            </span>
+                          )}
+                        </span>
                       </span>
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono font-black text-teal-300 text-sm">
-                          {hoveredOperatorWeek.deliveredLast5Weeks}{' '}
+                          {weLiveDeliveryWindows
+                            ? weLiveDeliveryWindows.last5Weeks.count
+                            : hoveredOperatorWeek.deliveredLast5Weeks}{' '}
                           <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
                         </span>
                         <Eye className="w-3.5 h-3.5 text-teal-400/70 group-hover:text-teal-300 shrink-0" />
@@ -2905,7 +3000,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                     {activeOpWeek.delivered}
                   </span>
                   <span className="text-[10px] text-emerald-600 block font-semibold">
-                    +{activeOpWeek.deliveredThisWeek} أسبوعي • تم الانتهاء / تشغيل فايبر
+                    +{weLiveDeliveryWindows ? weLiveDeliveryWindows.thisWeek.count : activeOpWeek.deliveredThisWeek} أسبوعي • تم الانتهاء / تشغيل فايبر
                   </span>
                 </button>
 
@@ -2913,8 +3008,12 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                   type="button"
                   onClick={() =>
                     openSiteDetailsDrilldown(
-                      `المسلّمة آخر 5 أسابيع — ${activeOpWeek.weekDef.fullEn}`,
-                      activeOpWeek.deliveredLast5WeeksSites || [],
+                      weLiveDeliveryWindows
+                        ? `المسلّمة آخر 5 أسابيع (${weLiveDeliveryWindows.last5Weeks.labelRange})`
+                        : `المسلّمة آخر 5 أسابيع — ${activeOpWeek.weekDef.fullEn}`,
+                      weLiveDeliveryWindows
+                        ? weLiveDeliveryWindows.last5Weeks.sites
+                        : activeOpWeek.deliveredLast5WeeksSites || [],
                       activeOpWeek.weekDef.weekIndex
                     )
                   }
@@ -2925,9 +3024,13 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                     <Eye className="w-3 h-3 text-teal-500 group-hover:scale-110 transition-transform" />
                   </span>
                   <span className="text-lg sm:text-xl font-black text-teal-700 font-mono block">
-                    {activeOpWeek.deliveredLast5Weeks}
+                    {weLiveDeliveryWindows ? weLiveDeliveryWindows.last5Weeks.count : activeOpWeek.deliveredLast5Weeks}
                   </span>
-                  <span className="text-[10px] text-teal-600 block font-semibold">معدل تسليم آخر 5 أسابيع (انقر للتفاصيل)</span>
+                  <span className="text-[10px] text-teal-600 block font-semibold">
+                    {weLiveDeliveryWindows
+                      ? `هذا الأسبوع: ${weLiveDeliveryWindows.thisWeek.count} • آخر أسبوع: ${weLiveDeliveryWindows.lastWeek.count}`
+                      : 'معدل تسليم آخر 5 أسابيع (انقر للتفاصيل)'}
+                  </span>
                 </button>
 
                 <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200 text-center space-y-0.5">

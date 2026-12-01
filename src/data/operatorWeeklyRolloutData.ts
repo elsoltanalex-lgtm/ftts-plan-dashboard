@@ -1392,6 +1392,53 @@ const OCT_NOV_WEEK_RANGES: { start: number; end: number }[] = [
   { start: Date.UTC(2026, 10, 22), end: Date.UTC(2026, 10, 30, 23, 59, 59) },
 ];
 
+const DAY_MS = 86_400_000;
+
+/**
+ * Pure calendar-day UTC midnight parser (Date.UTC(Y, M-1, D)) to eliminate
+ * local-timezone vs UTC off-by-one-day bugs across YYYY-MM-DD, DD/MM/YYYY,
+ * Excel serial numbers, and Date objects.
+ */
+export function parseCalendarDateUtcMs(val: unknown): number | null {
+  if (val == null || val === '') return null;
+  if (val instanceof Date) {
+    if (Number.isNaN(val.getTime())) return null;
+    return Date.UTC(val.getFullYear(), val.getMonth(), val.getDate());
+  }
+  if (typeof val === 'number' && val > 30000 && val < 60000) {
+    return Date.UTC(1899, 11, 30 + Math.floor(val));
+  }
+  const str = String(val).trim();
+  if (!str || str === '-' || str === '0' || str === 'N/A' || str === 'null' || str === 'undefined') {
+    return null;
+  }
+  // YYYY-MM-DD or YYYY/MM/DD (with optional time suffix)
+  const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return Date.UTC(y, m - 1, d);
+    }
+  }
+  // DD/MM/YYYY or DD-MM-YYYY
+  const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (dmyMatch) {
+    const d = Number(dmyMatch[1]);
+    const m = Number(dmyMatch[2]);
+    const y = Number(dmyMatch[3]);
+    if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return Date.UTC(y, m - 1, d);
+    }
+  }
+  const fallback = new Date(str);
+  if (!Number.isNaN(fallback.getTime())) {
+    return Date.UTC(fallback.getFullYear(), fallback.getMonth(), fallback.getDate());
+  }
+  return null;
+}
+
 function parseDeliveryDateMs(site: SiteRecord): number | null {
   const raw = (site.rawRecord || {}) as Record<string, any>;
   const candidates = [
@@ -1404,17 +1451,124 @@ function parseDeliveryDateMs(site: SiteRecord): number | null {
     raw['تاريخ التسليم '],
   ];
   for (const val of candidates) {
-    if (!val) continue;
-    if (typeof val === 'number' && val > 30000 && val < 60000) {
-      const d = new Date(Math.round((val - 25569) * 86400 * 1000));
-      if (!Number.isNaN(d.getTime())) return d.getTime();
-    }
-    const str = String(val).trim();
-    if (!str || str === '-' || str === '0' || str === 'N/A') continue;
-    const d = new Date(str);
-    if (!Number.isNaN(d.getTime())) return d.getTime();
+    const ms = parseCalendarDateUtcMs(val);
+    if (ms !== null) return ms;
   }
   return null;
+}
+
+export interface WeDeliveryWindowBucket {
+  startUtcMs: number;
+  endUtcMs: number;
+  startIso: string;
+  endIso: string;
+  labelRange: string;
+  count: number;
+  sites: SiteRecord[];
+}
+
+export interface WeLiveDeliveryWindows {
+  asOfIso: string;
+  thisWeek: WeDeliveryWindowBucket;
+  lastWeek: WeDeliveryWindowBucket;
+  last5Weeks: WeDeliveryWindowBucket;
+}
+
+function formatUtcIso(ms: number): string {
+  const d = new Date(ms);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatShortUtcRange(startMs: number, endMs: number): string {
+  const s = new Date(startMs);
+  const e = new Date(endMs);
+  const sMon = s.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  const eMon = e.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+  if (sMon === eMon) {
+    return `${s.getUTCDate()} - ${e.getUTCDate()} ${sMon}`;
+  }
+  return `${s.getUTCDate()} ${sMon} - ${e.getUTCDate()} ${eMon}`;
+}
+
+/**
+ * Computes WE FTTS delivered-site rolling windows anchored dynamically to the
+ * live viewing/render date (`now`), using Egypt's Saturday → Friday week boundaries
+ * and pure calendar-day UTC comparison (zero timezone off-by-one drift).
+ */
+export function computeWeLiveDeliveryWindows(
+  sites: SiteRecord[],
+  now: Date = new Date()
+): WeLiveDeliveryWindows {
+  const todayUtcMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  // Egypt work week: Saturday (6) -> Friday (5)
+  const daysSinceSat = (now.getDay() + 1) % 7;
+  const thisWeekStart = todayUtcMs - daysSinceSat * DAY_MS;
+  const thisWeekEnd = thisWeekStart + 6 * DAY_MS;
+
+  const lastWeekStart = thisWeekStart - 7 * DAY_MS;
+  const lastWeekEnd = thisWeekStart - DAY_MS;
+
+  // Last 5 calendar weeks ending with the current week (35 days: 4 prior weeks + current week)
+  const last5WeeksStart = thisWeekStart - 28 * DAY_MS;
+  const last5WeeksEnd = thisWeekEnd;
+
+  const thisWeekSites: SiteRecord[] = [];
+  const lastWeekSites: SiteRecord[] = [];
+  const last5WeeksSites: SiteRecord[] = [];
+
+  for (const site of sites || []) {
+    if (!site) continue;
+    const comp = String(site.company || '').toLowerCase();
+    if (comp && !comp.includes('we')) continue;
+    if (!isFttsCompletedOrFiberActive(site)) continue;
+
+    const delMs = parseDeliveryDateMs(site);
+    if (delMs === null) continue;
+
+    if (delMs >= thisWeekStart && delMs <= thisWeekEnd) {
+      thisWeekSites.push(site);
+    }
+    if (delMs >= lastWeekStart && delMs <= lastWeekEnd) {
+      lastWeekSites.push(site);
+    }
+    if (delMs >= last5WeeksStart && delMs <= last5WeeksEnd) {
+      last5WeeksSites.push(site);
+    }
+  }
+
+  return {
+    asOfIso: formatUtcIso(todayUtcMs),
+    thisWeek: {
+      startUtcMs: thisWeekStart,
+      endUtcMs: thisWeekEnd,
+      startIso: formatUtcIso(thisWeekStart),
+      endIso: formatUtcIso(thisWeekEnd),
+      labelRange: formatShortUtcRange(thisWeekStart, thisWeekEnd),
+      count: thisWeekSites.length,
+      sites: thisWeekSites,
+    },
+    lastWeek: {
+      startUtcMs: lastWeekStart,
+      endUtcMs: lastWeekEnd,
+      startIso: formatUtcIso(lastWeekStart),
+      endIso: formatUtcIso(lastWeekEnd),
+      labelRange: formatShortUtcRange(lastWeekStart, lastWeekEnd),
+      count: lastWeekSites.length,
+      sites: lastWeekSites,
+    },
+    last5Weeks: {
+      startUtcMs: last5WeeksStart,
+      endUtcMs: last5WeeksEnd,
+      startIso: formatUtcIso(last5WeeksStart),
+      endIso: formatUtcIso(last5WeeksEnd),
+      labelRange: formatShortUtcRange(last5WeeksStart, last5WeeksEnd),
+      count: last5WeeksSites.length,
+      sites: last5WeeksSites,
+    },
+  };
 }
 
 export function getOperatorWeeklyRollout(
