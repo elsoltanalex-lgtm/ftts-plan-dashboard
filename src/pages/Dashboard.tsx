@@ -30,7 +30,7 @@ import { UserManagementModal } from '../components/UserManagementModal';
 import { ActivitySessionsModal } from '../components/ActivitySessionsModal';
 import { logActivity } from '../utils/auditService';
 import { useAuth } from '../context/AuthContext';
-import { ShieldCheck, Building2, Eye, LogIn, Lock, LogOut, Globe, Trash2, PlusCircle, Edit3, X, Search, AlertTriangle, Landmark, Mail, PieChart, ChevronRight, Download, Loader2, Database, Tag } from 'lucide-react';
+import { ShieldCheck, Building2, Eye, LogIn, Lock, LogOut, Globe, Trash2, PlusCircle, Edit3, X, Search, AlertTriangle, Landmark, Mail, PieChart, ChevronRight, Download, Loader2, Database, Tag, FileSpreadsheet } from 'lucide-react';
 import { isRecordInSector, isRecordInAllowedSectors, toCanonicalSector, normalizeSectorName, getCanonicalSiteSector } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { toFilterArray } from '../utils/filterUtils';
@@ -2304,30 +2304,44 @@ export const Dashboard: React.FC = () => {
                       </button>
 
                       {!isViewer && (
-                        <SiteActionDropdown
-                          variant={filters.company === 'WE' ? 'we' : 'default'}
-                          label="إدارة وعمليات المواقع"
-                          hasOperatorSubmenus={filters.company === 'All' || !filters.company}
-                          onAdd={() => {
-                            setEditingSiteCode(undefined);
-                            setEditingRecord(null);
-                            setWeModalMode('add');
-                            setIsWeAddDataOpen(true);
-                          }}
-                          onEdit={() => {
-                            setEditingSiteCode(undefined);
-                            setEditingRecord(null);
-                            setWeModalMode('edit');
-                            setIsWeAddDataOpen(true);
-                          }}
-                          onDelete={() => {
-                            setQuickDeleteTargetCompany(filters.company === 'WE' ? 'WE' : undefined);
-                            setIsQuickDeleteModalOpen(true);
-                          }}
-                          onAddByOperator={handleAddByOperator}
-                          onEditByOperator={handleEditByOperator}
-                          onDeleteByOperator={handleDeleteByOperator}
-                        />
+                        <>
+                          <SiteActionDropdown
+                            variant={filters.company === 'WE' ? 'we' : 'default'}
+                            label="إدارة وعمليات المواقع"
+                            hasOperatorSubmenus={filters.company === 'All' || !filters.company}
+                            onAdd={() => {
+                              setEditingSiteCode(undefined);
+                              setEditingRecord(null);
+                              setWeModalMode('add');
+                              setIsWeAddDataOpen(true);
+                            }}
+                            onEdit={() => {
+                              setEditingSiteCode(undefined);
+                              setEditingRecord(null);
+                              setWeModalMode('edit');
+                              setIsWeAddDataOpen(true);
+                            }}
+                            onDelete={() => {
+                              setQuickDeleteTargetCompany(filters.company === 'WE' ? 'WE' : undefined);
+                              setIsQuickDeleteModalOpen(true);
+                            }}
+                            onAddByOperator={handleAddByOperator}
+                            onEditByOperator={handleEditByOperator}
+                            onDeleteByOperator={handleDeleteByOperator}
+                          />
+
+                          {filters.company === 'WE' && (
+                            <button
+                              type="button"
+                              onClick={() => setIsBulkImportOpen(true)}
+                              className="px-3.5 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border border-teal-300 bg-teal-50 hover:bg-teal-100 text-teal-900 shadow-2xs"
+                              title="تحميل الشيت الاسترشادي القابل للتعديل ورفع (أبلود) ملف الإكسيل لمواقع WE"
+                            >
+                              <FileSpreadsheet className="w-4 h-4 text-teal-700" />
+                              <span>الرفع الجماعي لمواقع WE (تحميل / أبلود إكسيل)</span>
+                            </button>
+                          )}
+                        </>
                       )}
                     </>
                   )}
@@ -3142,13 +3156,20 @@ export const Dashboard: React.FC = () => {
           }}
         />
       </ModalErrorBoundary>
-      {/* Excel Bulk Import Modal with Constant Protection & Validation */}
+      {/* WE Excel Bulk Import Modal (Unlocked Editable Template & Upload for Editors "محرر" & Admins) */}
       <WeBulkImportModal
         isOpen={isBulkImportOpen}
         onClose={() => setIsBulkImportOpen(false)}
-        baselineSites={liveWeSites.length > 0 ? liveWeSites : combinedFttsSites}
+        baselineSites={(() => {
+          const base = liveWeSites.length > 0 ? liveWeSites : combinedFttsSites.filter((s) => s.company === 'WE');
+          if (user && user.role !== 'admin' && user.sector && user.sector !== 'ALL') {
+            return base.filter((s) => isRecordInSector(user.sector, s));
+          }
+          return base;
+        })()}
         userSector={user?.sector}
         isAdmin={user?.role === 'admin'}
+        isEditor={user?.role === 'editor' || canEditAny}
         onSwitchToManual={() => {
           setIsBulkImportOpen(false);
           setEditingSiteCode(undefined);

@@ -39,6 +39,7 @@ export interface RowValidationResult {
   rowNumber: number;
   raw: Record<string, any>;
   data: BulkExcelRow;
+  rowAction: 'INSERT' | 'UPDATE';
   status: RowValidationStatus;
   errors: string[];
   warnings: string[];
@@ -49,6 +50,8 @@ export interface RowValidationResult {
 export interface BulkValidationSummary {
   totalRows: number;
   validCount: number;
+  newCount: number;
+  updateCount: number;
   warningCount: number;
   errorCount: number;
   results: RowValidationResult[];
@@ -103,10 +106,11 @@ export const OFFICIAL_SUPPORT_ENTITIES = [
   'المحافظة',
 ];
 
-// ── 1. Generate & Download Template with Native Dropdowns & Protected Cells ──
+// ── 1. Generate & Download Editable WE Template with Native Dropdowns (Unlocked for Editors & Admins) ──
 export async function generateBulkImportTemplate(
   baselineSites: SiteRecord[],
-  mode: 'with-data' | 'blank' = 'with-data'
+  mode: 'with-data' | 'blank' = 'with-data',
+  allowFullEdit: boolean = true
 ) {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'FTTS Fiber Tracking Dashboard';
@@ -120,11 +124,13 @@ export async function generateBulkImportTemplate(
   // Group Headers (Row 1)
   ws.mergeCells('A1:J1');
   const group1 = ws.getCell('A1');
-  group1.value = '🔒 الثوابت المقفلة والمحمية برمجياً - يمنع تعديلها من قبل القطاع (READ-ONLY)';
+  group1.value = allowFullEdit
+    ? '✏️ البيانات الأساسية للموقع — مفتوحة للتعديل الكامل بما في ذلك كود الموقع (FULLY EDITABLE)'
+    : '🔒 الثوابت المقفلة والمحمية برمجياً - يمنع تعديلها من قبل القطاع (READ-ONLY)';
   group1.fill = {
     type: 'pattern',
     pattern: 'solid',
-    fgColor: { argb: 'FF1E293B' }, // Dark slate
+    fgColor: { argb: allowFullEdit ? 'FF0F766E' : 'FF1E293B' },
   };
   group1.font = { name: 'Calibri', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
   group1.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -165,29 +171,53 @@ export async function generateBulkImportTemplate(
   ws.getRow(1).height = 28;
 
   // Sub-headers (Row 2)
-  const headers = [
-    'كود الموقع [ثابت مقفل]',                         // A (1)
-    'قطاع التنفيذ [ثابت مقفل]',                       // B (2)
-    'قطاع المناطق [ثابت مقفل]',                        // C (3)
-    'إدارة الشبكات [ثابت مقفل]',                       // D (4)
-    'مسؤول التنفيذ [ثابت مقفل]',                       // E (5)
-    'النوع [ثابت مقفل]',                              // F (6)
-    'الخطة [ثابت مقفل]',                             // G (7)
-    'السنترال [ثابت مقفل]',                          // H (8)
-    'إدارة التنفيذ المختصة [ثابت مقفل]',                // I (9)
-    'المشغل [ثابت مقفل]',                            // J (10)
-    'حالة الموقع الميدانية [تعديل]',                  // K (11) - Dropdown
-    'التصنيف [مطلوب - قائمة منسدلة] [تعديل]',         // L (12) - Dropdown
-    'نسبة الإنجاز % [تعديل]',                        // M (13)
-    'أسباب التعذر أو المعوقات [تعديل عند التعذر]',       // N (14) - Dropdown
-    'الجهة المطلوب الدعم منها [تعديل]',                // O (15) - Dropdown
-    'التكلفة المتوقعة ج.م [تعديل]',                    // P (16)
-    'المسافة كم [تعديل]',                            // Q (17)
-    'التاريخ المتوقع للانتهاء [تعديل]',                // R (18)
-    'التاريخ الفعلي للانتهاء [تعديل]',                 // S (19)
-    'الملاحظات وتفاصيل التعذر [تعديل]',               // T (20)
-    'مرجع محضر الاستلام أو المستند [تعديل]',           // U (21)
-  ];
+  const headers = allowFullEdit
+    ? [
+      'كود الموقع [مطلوب - قابل للتعديل]',               // A (1)
+      'قطاع التنفيذ [قابل للتعديل]',                     // B (2)
+      'قطاع المناطق [قابل للتعديل]',                     // C (3)
+      'إدارة الشبكات [قابل للتعديل]',                    // D (4)
+      'مسؤول التنفيذ [قابل للتعديل]',                    // E (5)
+      'النوع [قابل للتعديل]',                            // F (6)
+      'الخطة [قابل للتعديل]',                            // G (7)
+      'السنترال [قابل للتعديل]',                         // H (8)
+      'إدارة التنفيذ المختصة [قابل للتعديل]',            // I (9)
+      'المشغل [قابل للتعديل]',                           // J (10)
+      'حالة الموقع الميدانية [تعديل]',                  // K (11) - Dropdown
+      'التصنيف [مطلوب - قائمة منسدلة] [تعديل]',         // L (12) - Dropdown
+      'نسبة الإنجاز % [تعديل]',                        // M (13)
+      'أسباب التعذر أو المعوقات [تعديل عند التعذر]',       // N (14) - Dropdown
+      'الجهة المطلوب الدعم منها [تعديل]',                // O (15) - Dropdown
+      'التكلفة المتوقعة ج.م [تعديل]',                    // P (16)
+      'المسافة كم [تعديل]',                            // Q (17)
+      'التاريخ المتوقع للانتهاء [تعديل]',                // R (18)
+      'التاريخ الفعلي للانتهاء [تعديل]',                 // S (19)
+      'الملاحظات وتفاصيل التعذر [تعديل]',               // T (20)
+      'مرجع محضر الاستلام أو المستند [تعديل]',           // U (21)
+    ]
+    : [
+      'كود الموقع [ثابت مقفل]',                         // A (1)
+      'قطاع التنفيذ [ثابت مقفل]',                       // B (2)
+      'قطاع المناطق [ثابت مقفل]',                        // C (3)
+      'إدارة الشبكات [ثابت مقفل]',                       // D (4)
+      'مسؤول التنفيذ [ثابت مقفل]',                       // E (5)
+      'النوع [ثابت مقفل]',                              // F (6)
+      'الخطة [ثابت مقفل]',                             // G (7)
+      'السنترال [ثابت مقفل]',                          // H (8)
+      'إدارة التنفيذ المختصة [ثابت مقفل]',                // I (9)
+      'المشغل [ثابت مقفل]',                            // J (10)
+      'حالة الموقع الميدانية [تعديل]',                  // K (11) - Dropdown
+      'التصنيف [مطلوب - قائمة منسدلة] [تعديل]',         // L (12) - Dropdown
+      'نسبة الإنجاز % [تعديل]',                        // M (13)
+      'أسباب التعذر أو المعوقات [تعديل عند التعذر]',       // N (14) - Dropdown
+      'الجهة المطلوب الدعم منها [تعديل]',                // O (15) - Dropdown
+      'التكلفة المتوقعة ج.م [تعديل]',                    // P (16)
+      'المسافة كم [تعديل]',                            // Q (17)
+      'التاريخ المتوقع للانتهاء [تعديل]',                // R (18)
+      'التاريخ الفعلي للانتهاء [تعديل]',                 // S (19)
+      'الملاحظات وتفاصيل التعذر [تعديل]',               // T (20)
+      'مرجع محضر الاستلام أو المستند [تعديل]',           // U (21)
+    ];
 
   const subHeaderRow = ws.getRow(2);
   headers.forEach((h, idx) => {
@@ -262,13 +292,13 @@ export async function generateBulkImportTemplate(
         cell.alignment = { horizontal: colIdx === 1 ? 'center' : 'right', vertical: 'middle' };
         cell.font = { name: 'Calibri', size: 10 };
 
-        // Constants (A-J): Locked & subtle shading
+        // Unlock ALL cells when allowFullEdit is enabled so Editor ("محرر") & Admin can edit any field including Site Code
         if (colIdx <= 10) {
-          cell.protection = { locked: true };
+          cell.protection = { locked: !allowFullEdit };
           cell.fill = {
             type: 'pattern',
             pattern: 'solid',
-            fgColor: { argb: 'FFF8FAFC' },
+            fgColor: { argb: allowFullEdit ? 'FFF0FDFA' : 'FFF8FAFC' },
           };
           cell.font = { name: 'Calibri', size: 10, bold: colIdx === 1, color: { argb: 'FF334155' } };
         } else {
@@ -352,7 +382,7 @@ export async function generateBulkImportTemplate(
 
       for (let colIdx = 1; colIdx <= 21; colIdx++) {
         const cell = row.getCell(colIdx);
-        cell.protection = { locked: colIdx <= 10 };
+        cell.protection = { locked: !allowFullEdit && colIdx <= 10 };
         cell.font = { name: 'Calibri', size: 10 };
       }
 
@@ -363,18 +393,21 @@ export async function generateBulkImportTemplate(
     }
   }
 
-  // Worksheet Protection: Protect locked constant cells (Cols A-J) while allowing editing in unlocked cells (Cols K-U)
-  await ws.protect('ftts-admin-lock', {
-    selectLockedCells: true,
-    selectUnlockedCells: true,
-    formatCells: false,
-    formatColumns: false,
-    formatRows: false,
-    insertColumns: false,
-    insertRows: false,
-    deleteColumns: false,
-    deleteRows: false,
-  });
+  // Only lock worksheet when full-edit mode is explicitly disabled; Editors ("محرر") & Admins get a 100% unlocked sheet
+  // so they can freely edit Site Code and every other column, add rows, or remove rows in Excel.
+  if (!allowFullEdit) {
+    await ws.protect('ftts-admin-lock', {
+      selectLockedCells: true,
+      selectUnlockedCells: true,
+      formatCells: false,
+      formatColumns: false,
+      formatRows: false,
+      insertColumns: false,
+      insertRows: false,
+      deleteColumns: false,
+      deleteRows: false,
+    });
+  }
 
   // ── Sheet 2: قوائم الاختيارات والتعليمات ──
   const wsRef = wb.addWorksheet('قوائم الاختيارات والتعليمات', {
@@ -468,7 +501,8 @@ export function parseAndValidateBulkExcel(
   fileBuffer: ArrayBuffer,
   baselineSites: SiteRecord[],
   userSector?: string,
-  isAdmin: boolean = false
+  isAdmin: boolean = false,
+  allowFullEdit: boolean = true
 ): BulkValidationSummary {
   const wb = XLSX.read(fileBuffer, { type: 'array' });
   const firstSheetName = wb.SheetNames[0];
@@ -481,12 +515,17 @@ export function parseAndValidateBulkExcel(
     throw new Error('الملف فارغ أو لا يحتوي على صفوف بيانات.');
   }
 
-  // Detect header row: row 0 might be group title (e.g. Read-Only / Editable), row 1 column names
+  // Detect true column header row (skipping Row 0 merged group banners)
   let headerRowIndex = 0;
-  for (let i = 0; i < Math.min(rawMatrix.length, 5); i++) {
+  for (let i = 0; i < Math.min(rawMatrix.length, 6); i++) {
     const row = rawMatrix[i] || [];
+    const nonEmptyCount = row.filter((c) => String(c ?? '').trim() !== '').length;
     const text = row.map(cleanStr).join(' ');
-    if (text.includes('كود') || text.includes('sitecode') || text.includes('موقع')) {
+    if (
+      nonEmptyCount >= 3 &&
+      (text.includes('كود') || text.includes('sitecode')) &&
+      (text.includes('قطاع') || text.includes('تصنيف') || text.includes('سنترال') || text.includes('مشغل'))
+    ) {
       headerRowIndex = i;
       break;
     }
@@ -522,25 +561,29 @@ export function parseAndValidateBulkExcel(
     const sector = getCellValue(row, ['رئاسة قطاعات التنفيذ', 'رئاسة القطاعات', 'القطاع', 'قطاع التنفيذ', 'sector', 'القطاع التنفيذي', 'exc sector']);
     const central = getCellValue(row, ['سنترال الربط', 'السنترال', 'central']);
     const generalAdmin = getCellValue(row, [
+      'إدارة الشبكات',
+      'ادارة الشبكات',
       'الادارة العامة لتنفيذ الشبكات',
       'الإدارة العامة لتنفيذ الشبكات',
+      'الادارة العامة للتنفيذ',
+      'الإدارة العامة للتنفيذ',
       'الادارة العامة للمنطقة',
       'الإدارة العامة',
       'generaladmin',
       'exc zone',
     ]);
     const competentAdmin = getCellValue(row, [
-      'ادارة التنفيذ الفرعية',
-      'إدارة التنفيذ الفرعية',
       'إدارة التنفيذ المختصة',
       'ادارة التنفيذ المختصة',
       'اداره التنفيذ المختصه',
+      'ادارة التنفيذ الفرعية',
+      'إدارة التنفيذ الفرعية',
       'competentadmin',
       'zone',
     ]);
-    const siteType = getCellValue(row, ['النوع', 'النوع / المشروع', 'type', 'تصنيف', 'classification']) || 'FTTS';
-    const civilContractor = getCellValue(row, ['مسئولية التنفيذ', 'مسؤولية التنفيذ', 'المسئولية', 'contractor', 'مقاول']) || 'المصرية للاتصالات';
-    const planYear = getCellValue(row, ['سنة الخطة', 'خطة', 'plan', 'year']) || '2026';
+    const siteType = getCellValue(row, ['النوع', 'النوع / المشروع', 'type']) || 'FTTS';
+    const civilContractor = getCellValue(row, ['مسؤول التنفيذ', 'مسئول التنفيذ', 'مسئولية التنفيذ', 'مسؤولية التنفيذ', 'المسئولية', 'contractor', 'مقاول']) || 'المصرية للاتصالات';
+    const planYear = getCellValue(row, ['الخطة', 'سنة الخطة', 'خطة', 'plan', 'year']) || '2026';
 
     // Editable fields
     const classification = getCellValue(row, ['التصنيف', 'classification', 'نوع النشاط']) || 'جاري المعاينة';
@@ -605,8 +648,8 @@ export function parseAndValidateBulkExcel(
       }
     }
 
-    // 5. Read-Only / Constant Fields Tamper Detection & Security Enforcement!
-    if (baseline) {
+    // 5. Read-Only / Constant Fields Tamper Detection (only enforced when allowFullEdit === false)
+    if (baseline && !allowFullEdit) {
       if (sector && cleanStr(sector) !== cleanStr(baseline.sector)) {
         tamperedFields.push({
           field: 'القطاع (Sector)',
@@ -681,7 +724,8 @@ export function parseAndValidateBulkExcel(
       progressPercent = 100;
     }
 
-    // Determine row status
+    // Determine row status & action (INSERT vs UPDATE)
+    const rowAction: 'INSERT' | 'UPDATE' = baseline ? 'UPDATE' : 'INSERT';
     let status: RowValidationStatus = 'VALID';
     if (errors.length > 0) {
       status = 'ERROR';
@@ -689,20 +733,29 @@ export function parseAndValidateBulkExcel(
       status = 'WARNING_TAMPER';
     }
 
-    // Create sanitized record ready for save (strictly preserving baseline constants)
+    // Resolve final field values: honor uploaded edits when allowFullEdit is true
+    const finalSector = allowFullEdit ? (sector || baseline?.sector || '') : (baseline?.sector || sector);
+    const finalCentral = allowFullEdit ? (central || baseline?.central || '') : (baseline?.central || central);
+    const finalGeneralAdmin = allowFullEdit ? (generalAdmin || baseline?.generalAdmin || '') : (baseline?.generalAdmin || generalAdmin);
+    const finalCompetentAdmin = allowFullEdit ? (competentAdmin || baseline?.competentAdmin || '') : (baseline?.competentAdmin || competentAdmin);
+    const finalContractor = allowFullEdit ? (civilContractor || baseline?.civilContractor || 'المصرية للاتصالات') : (baseline?.civilContractor || civilContractor || 'المصرية للاتصالات');
+    const finalPlanYear = allowFullEdit ? (planYear || (baseline?.expectedDate ? baseline.expectedDate.slice(0, 4) : '2026')) : (baseline?.expectedDate ? baseline.expectedDate.slice(0, 4) : planYear);
+    const finalSiteType = allowFullEdit ? (siteType || (baseline as any)?.rawRecord?.['Type'] || 'FTTS') : ((baseline as any)?.rawRecord?.['Type'] || siteType || 'FTTS');
+    const finalCompany = allowFullEdit ? (company || baseline?.company || 'WE') : (baseline?.company || company);
+
     const sanitizedRecord: WeRecord = {
       'site code': siteCode || baseline?.siteCode || '',
-      'Exc sector': baseline?.sector || sector,
-      'Sectores': baseline?.sector || sector,
-      'Sectore': baseline?.sector || sector,
-      'السنترال': baseline?.central || central,
-      'الادارة العامة لتنفيذ الشبكات': baseline?.generalAdmin || generalAdmin,
-      'اداره التنفيذ المختصه': baseline?.competentAdmin || competentAdmin,
-      'Zone': baseline?.competentAdmin || competentAdmin,
-      'Exc Zone': baseline?.generalAdmin || generalAdmin,
-      'المسئولية': baseline?.civilContractor || civilContractor || 'المصرية للاتصالات',
-      'خطة': baseline?.expectedDate ? baseline.expectedDate.slice(0, 4) : planYear,
-      'Type': baseline?.classification || siteType || 'FTTS',
+      'Exc sector': finalSector,
+      'Sectores': finalSector,
+      'Sectore': finalSector,
+      'السنترال': finalCentral,
+      'الادارة العامة لتنفيذ الشبكات': finalGeneralAdmin,
+      'اداره التنفيذ المختصه': finalCompetentAdmin,
+      'Zone': finalCompetentAdmin,
+      'Exc Zone': finalGeneralAdmin,
+      'المسئولية': finalContractor,
+      'خطة': finalPlanYear,
+      'Type': finalSiteType,
       'Site Status': siteStatus,
       'التصنيف': classification,
       'اسباب التعذر': obstacleReason || baseline?.obstacleReason || '',
@@ -718,19 +771,20 @@ export function parseAndValidateBulkExcel(
     results.push({
       rowNumber,
       raw: row,
+      rowAction,
       data: {
         rowNumber,
         siteCode,
-        siteName: baseline?.siteName || siteName,
-        company: baseline?.company || company,
-        sector: baseline?.sector || sector,
-        central: baseline?.central || central,
-        generalAdmin: baseline?.generalAdmin || generalAdmin,
-        competentAdmin: baseline?.competentAdmin || competentAdmin,
-        siteType: baseline?.classification || siteType,
-        civilContractor: baseline?.civilContractor || civilContractor,
-        planYear: baseline?.expectedDate ? baseline.expectedDate.slice(0, 4) : planYear,
-        siteStatus: normalizedSiteStatus,
+        siteName: allowFullEdit ? (siteName || baseline?.siteName || '') : (baseline?.siteName || siteName),
+        company: finalCompany,
+        sector: finalSector,
+        central: finalCentral,
+        generalAdmin: finalGeneralAdmin,
+        competentAdmin: finalCompetentAdmin,
+        siteType: finalSiteType,
+        civilContractor: finalContractor,
+        planYear: finalPlanYear,
+        siteStatus,
         classification,
         obstacleReason,
         supportRequired,
@@ -749,6 +803,8 @@ export function parseAndValidateBulkExcel(
   });
 
   const validCount = results.filter((r) => r.status === 'VALID').length;
+  const newCount = results.filter((r) => r.status !== 'ERROR' && r.rowAction === 'INSERT').length;
+  const updateCount = results.filter((r) => r.status !== 'ERROR' && r.rowAction === 'UPDATE').length;
   const warningCount = results.filter((r) => r.status === 'WARNING_TAMPER').length;
   const errorCount = results.filter((r) => r.status === 'ERROR').length;
   const readyToImportCount = results.filter((r) => r.status !== 'ERROR').length;
@@ -756,6 +812,8 @@ export function parseAndValidateBulkExcel(
   return {
     totalRows: results.length,
     validCount,
+    newCount,
+    updateCount,
     warningCount,
     errorCount,
     results,

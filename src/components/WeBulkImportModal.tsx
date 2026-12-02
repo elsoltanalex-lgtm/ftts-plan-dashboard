@@ -34,6 +34,7 @@ interface WeBulkImportModalProps {
   baselineSites: SiteRecord[];
   userSector?: string;
   isAdmin?: boolean;
+  isEditor?: boolean;
   onSuccess: (savedRecords: WeRecord[], stats?: { insertedCount: number; updatedCount: number; savedCount: number }) => void;
   onSwitchToManual?: () => void;
 }
@@ -44,9 +45,11 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
   baselineSites,
   userSector,
   isAdmin = false,
+  isEditor = false,
   onSuccess,
   onSwitchToManual,
 }) => {
+  const canFullEdit = isAdmin || isEditor;
   const [activeStep, setActiveStep] = useState<'upload' | 'preview' | 'executing' | 'done'>('upload');
 
   // File states
@@ -61,7 +64,7 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   // Import options
-  const [protectConstants, setProtectConstants] = useState(true);
+  const [protectConstants, setProtectConstants] = useState(!canFullEdit);
   const [skipErrors, setSkipErrors] = useState(true);
 
   // Execution states
@@ -85,7 +88,7 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
 
     try {
       const buffer = await file.arrayBuffer();
-      const summary = parseAndValidateBulkExcel(buffer, baselineSites, userSector, isAdmin);
+      const summary = parseAndValidateBulkExcel(buffer, baselineSites, userSector, isAdmin, canFullEdit && !protectConstants);
       setValidationSummary(summary);
       setActiveStep('preview');
     } catch (err: any) {
@@ -180,14 +183,16 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base sm:text-lg font-black tracking-tight">
-                  استيراد وتحديث البيانات جماعياً عبر Excel (Bulk Import)
+                  الرفع الجماعي لمواقع WE عبر Excel (Bulk Import)
                 </h3>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-500/30 text-teal-200 border border-teal-400/30">
-                  حماية الثوابت مفعلة 🔒
+                  {canFullEdit ? 'شيت مفتوح للتعديل الكامل ✏️' : 'حماية الثوابت مفعلة 🔒'}
                 </span>
               </div>
               <p className="text-xs text-slate-300 mt-0.5">
-                تنزيل القوالب المعتمدة، فحص التعديلات برمجياً، وتحديث قواعد البيانات المركزية
+                {canFullEdit
+                  ? 'تحميل الشيت الاسترشادي المفتوح، تعديل أي خانة بما في ذلك كود الموقع أو إضافة/حذف صفوف، ثم رفعه (أبلود) لحفظه مباشرة'
+                  : 'تنزيل القوالب المعتمدة، فحص التعديلات برمجياً، وتحديث قواعد البيانات المركزية'}
               </p>
             </div>
           </div>
@@ -223,8 +228,8 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
             </button>
           </div>
 
-          <span className="text-[11px] text-slate-400 font-medium hidden md:inline">
-            حماية الثوابت مقفلة برمجياً 🔒
+          <span className="text-[11px] text-slate-500 font-semibold hidden md:inline">
+            {canFullEdit ? 'تحرير كامل للأعمدة والصفوف متاح ✏️' : 'حماية الثوابت مقفلة برمجياً 🔒'}
           </span>
         </div>
 
@@ -286,74 +291,83 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
                   </span>
                 </div>
 
-                <p className="text-xs text-slate-500 leading-relaxed mb-4">
-                  قم بتحميل ملف النموذج الاسترشادي المجهز بالمواقع الحالية. الأعمدة الثابتة مقفلة ومحمية برمجياً،
-                  ويسمح الشيت فقط بتكملة وتحديث البيانات المتاحة والمطلوبة (الحالة، نسبة الإنجاز، أسباب التعذر، والتواريخ والملاحظات):
+                <p className="text-xs text-slate-600 leading-relaxed mb-4">
+                  {canFullEdit
+                    ? 'قم بتحميل الشيت الاسترشادي المجهز بمواقع WE الحالية أو نموذج فارغ. جميع الأعمدة مفتوحة وقابلة للتعديل بالكامل في Excel (بما في ذلك كود الموقع)، مع إمكانية إضافة مواقع جديدة أو حذف صفوف غير مطلوبة ثم رفع الملف بالأسفل:'
+                    : 'قم بتحميل ملف النموذج الاسترشادي المجهز بالمواقع الحالية وتحديث البيانات التشغيلية المطلوبة ثم رفع الملف بالأسفل:'}
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => generateBulkImportTemplate(baselineSites, 'with-data')}
-                    className="p-3.5 rounded-xl border-2 border-emerald-500/50 bg-emerald-50/70 hover:bg-emerald-100/70 text-emerald-950 flex items-center justify-between gap-3 text-right transition cursor-pointer shadow-2xs group"
+                    onClick={() => generateBulkImportTemplate(baselineSites, 'with-data', canFullEdit)}
+                    className="p-3.5 rounded-xl border-2 border-emerald-500/60 bg-emerald-50/80 hover:bg-emerald-100/80 text-emerald-950 flex items-center justify-between gap-3 text-right transition cursor-pointer shadow-2xs group"
                   >
                     <div>
                       <span className="font-black text-xs sm:text-sm block text-emerald-900 group-hover:text-emerald-950">
-                        تحميل النموذج الاسترشادي (Download Template)
+                        تحميل الشيت الاسترشادي بالبيانات الحالية
                       </span>
                       <span className="text-[10px] text-emerald-700 block mt-0.5">
-                        يحتوي على كافة بيانات المواقع ({baselineSites.length} موقع) مع إقفال الثوابت
+                        يحتوي على مواقع WE ({baselineSites.length} موقع) — جميع الأعمدة مفتوحة للتعديل
                       </span>
                     </div>
-                    <div className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
+                    <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
                       <Download className="w-4 h-4" />
                     </div>
                   </button>
 
                   <button
                     type="button"
-                    onClick={() => generateBulkImportTemplate(baselineSites, 'blank')}
-                    className="p-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 flex items-center justify-between gap-3 text-right transition cursor-pointer shadow-2xs group"
+                    onClick={() => generateBulkImportTemplate(baselineSites, 'blank', canFullEdit)}
+                    className="p-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 flex items-center justify-between gap-3 text-right transition cursor-pointer shadow-2xs group"
                   >
                     <div>
                       <span className="font-extrabold text-xs sm:text-sm block text-slate-800 group-hover:text-slate-900">
-                        تحميل نموذج إكسيل فارغ
+                        تحميل شيت إكسيل فارغ (إضافة جديدة)
                       </span>
-                      <span className="text-[10px] text-slate-400 block mt-0.5">
-                        نموذج يحتوي على عناوين الأعمدة المقفلة والمتاحة فقط
+                      <span className="text-[10px] text-slate-500 block mt-0.5">
+                        نموذج فارغ جاهز لإدخال مواقع جديدة مع القوائم المنسدلة المعتمدة
                       </span>
                     </div>
-                    <div className="w-8 h-8 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center flex-shrink-0 border border-slate-200">
+                    <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center flex-shrink-0 border border-slate-200">
                       <Download className="w-4 h-4" />
                     </div>
                   </button>
                 </div>
 
-                {/* Constant Protection Rules Note */}
-                <div className="mt-4 p-3 bg-blue-50/70 border border-blue-200/80 rounded-xl flex items-start gap-2.5 text-xs text-blue-900">
-                  <Lock className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
+                {/* Editable Guidance Banner */}
+                <div className={`mt-4 p-3 rounded-xl flex items-start gap-2.5 text-xs border ${canFullEdit ? 'bg-teal-50/80 border-teal-200 text-teal-950' : 'bg-blue-50/70 border-blue-200/80 text-blue-900'}`}>
+                  {canFullEdit ? (
+                    <CheckCircle2 className="w-4 h-4 text-teal-600 flex-shrink-0 mt-0.5" />
+                  ) : (
+                    <Lock className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
+                  )}
                   <div>
-                    <span className="font-bold block">حماية الثوابت (Read-Only / Locked Fields):</span>
-                    <span className="text-[11px] text-blue-800 leading-relaxed block mt-0.5">
-                      البيانات الأساسية الخاصة بالموقع (كود الموقع، اسم الموقع، المشغل، القطاع، السنترال، إدارة التنفيذ، النوع)
-                      لا يجوز للقطاع أو المستخدم تعديلها؛ وهي مقفلة ويتم التحقق منها برمجياً بحيث يرفض النظام أي تعديل عليها
-                      إذا حاول المستخدم تغييرها داخل شيت الإكسيل، مع السماح فقط بتكملة وتحديث البيانات التشغيلية المطلوبة.
+                    <span className="font-bold block">
+                      {canFullEdit
+                        ? 'تحرير كامل مفتوح لصلاحية المحرر / المدير (Full Editable Sheet):'
+                        : 'حماية الثوابت (Read-Only / Locked Fields):'}
+                    </span>
+                    <span className="text-[11px] leading-relaxed block mt-0.5 opacity-90">
+                      {canFullEdit
+                        ? 'يمكنك تعديل أي خانة داخل ملف الإكسيل بحرية تامة (بما في ذلك كود الموقع، القطاع، السنترال، الإدارة العامة، التصنيف، التواريخ والملاحظات)، كما يمكنك إضافة صفوف لمواقع جديدة أو حذف أي صفوف غير مطلوبة قبل رفع الملف.'
+                        : 'البيانات الأساسية الخاصة بالموقع مقفلة برمجياً ويسمح بتحديث البيانات التشغيلية المطلوبة فقط.'}
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* Part B: Upload File Dropzone */}
-              <div className="pbi-card p-4 sm:p-5 bg-white border border-slate-200/90 rounded-2xl shadow-xs">
-                <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
+              {/* Part B: Prominent Upload File Area (أبلود ملف الإكسيل) */}
+              <div className="pbi-card p-4 sm:p-5 bg-white border-2 border-indigo-200/90 rounded-2xl shadow-sm">
+                <div className="flex items-center justify-between mb-3 border-b border-indigo-100 pb-2">
                   <div className="flex items-center gap-2">
-                    <Upload className="w-4 h-4 text-blue-600" />
-                    <h4 className="font-extrabold text-sm text-slate-800">
-                      2. رفع ملف الإكسيل (Upload Excel)
+                    <Upload className="w-4 h-4 text-indigo-600" />
+                    <h4 className="font-black text-sm text-indigo-950">
+                      2. رفع ملف الإكسيل بعد التعديل (Upload / أبلود)
                     </h4>
                   </div>
-                  <span className="text-[11px] text-slate-400 font-medium">
-                    فحص وتحديث دفعة واحدة
+                  <span className="text-[11px] text-indigo-700 font-bold bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-200">
+                    إضافة وتحديث مباشر في قاعدة البيانات
                   </span>
                 </div>
 
@@ -365,9 +379,9 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
                   onDragLeave={() => setIsDragging(false)}
                   onDrop={handleDrop}
                   onClick={() => fileInputRef.current?.click()}
-                  className={`border-2 border-dashed rounded-2xl p-6 sm:p-8 text-center transition-all cursor-pointer flex flex-col items-center justify-center ${isDragging
-                    ? 'border-blue-500 bg-blue-50/70 scale-[0.99]'
-                    : 'border-slate-300 hover:border-blue-400 bg-slate-50/60 hover:bg-slate-50'
+                  className={`border-2 border-dashed rounded-2xl p-6 sm:p-7 text-center transition-all cursor-pointer flex flex-col items-center justify-center ${isDragging
+                    ? 'border-indigo-500 bg-indigo-50/80 scale-[0.99]'
+                    : 'border-indigo-300 hover:border-indigo-500 bg-indigo-50/35 hover:bg-indigo-50/60'
                     }`}
                 >
                   <input
@@ -379,19 +393,32 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
                       if (e.target.files && e.target.files[0]) {
                         handleFileChange(e.target.files[0]);
                       }
+                      e.target.value = '';
                     }}
                   />
 
-                  <div className="w-14 h-14 rounded-2xl bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600 mb-3 shadow-xs">
-                    <FileSpreadsheet className="w-7 h-7" />
+                  <div className="w-14 h-14 rounded-2xl bg-indigo-100 border border-indigo-200 flex items-center justify-center text-indigo-700 mb-3 shadow-xs">
+                    <Upload className="w-7 h-7" />
                   </div>
 
-                  <span className="font-extrabold text-sm sm:text-base text-slate-800 block">
-                    اسحب وأفلت ملف الإكسيل هنا، أو انقر للاختيار من جهازك
+                  <span className="font-black text-sm sm:text-base text-slate-900 block">
+                    اسحب وأفلت ملف الإكسيل هنا، أو اضغط على زر الرفع بالأسفل
                   </span>
-                  <span className="text-xs text-slate-400 block mt-1">
-                    يدعم الملفات بصيغة: .xlsx, .xls, .csv
+                  <span className="text-xs text-slate-500 block mt-1">
+                    يدعم الصيغ: .xlsx, .xls, .csv • يتم عرض معاينة كاملة للصفوف الجديدة والمحدثة قبل الحفظ
                   </span>
+
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      fileInputRef.current?.click();
+                    }}
+                    className="mt-4 px-5 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-700 hover:from-indigo-700 hover:to-blue-800 text-white text-xs sm:text-sm font-black flex items-center gap-2 shadow-sm cursor-pointer transition"
+                  >
+                    <Upload className="w-4 h-4" />
+                    <span>اختيار ورفع ملف الإكسيل (Upload Excel)</span>
+                  </button>
 
                   {isParsing && (
                     <div className="mt-4 flex items-center gap-2 text-xs font-bold text-blue-600 bg-blue-50 px-3 py-1.5 rounded-full border border-blue-200">
@@ -426,20 +453,20 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
                 <div className="p-3 bg-emerald-50/70 border border-emerald-200 rounded-xl shadow-2xs text-center">
                   <span className="text-[11px] text-emerald-800 font-bold block flex items-center justify-center gap-1">
                     <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                    سليمة وجاهزة
+                    مواقع جديدة (إضافة)
                   </span>
                   <span className="font-mono text-xl sm:text-2xl font-black text-emerald-700 block mt-0.5">
-                    {validationSummary.validCount}
+                    {validationSummary.newCount}
                   </span>
                 </div>
 
-                <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl shadow-2xs text-center">
-                  <span className="text-[11px] text-amber-800 font-bold block flex items-center justify-center gap-1">
-                    <AlertTriangle className="w-3 h-3 text-amber-600" />
-                    محاولات تعديل ثوابت
+                <div className="p-3 bg-sky-50/70 border border-sky-200 rounded-xl shadow-2xs text-center">
+                  <span className="text-[11px] text-sky-800 font-bold block flex items-center justify-center gap-1">
+                    <RefreshCw className="w-3 h-3 text-sky-600" />
+                    مواقع حالية (تحديث)
                   </span>
-                  <span className="font-mono text-xl sm:text-2xl font-black text-amber-700 block mt-0.5">
-                    {validationSummary.warningCount}
+                  <span className="font-mono text-xl sm:text-2xl font-black text-sky-700 block mt-0.5">
+                    {validationSummary.updateCount}
                   </span>
                 </div>
 
