@@ -39,6 +39,8 @@ import {
   CANONICAL_DEPARTMENTS,
   toCanonicalDepartment,
   getOperatorWeeklyRollout,
+  generateDynamicOperatorWeeks,
+  parseCalendarDateUtcMs,
   computeWeLiveDeliveryWindows,
   computeWeDeliveryWindowsForWeek,
   type OperatorWeeklySummary,
@@ -238,10 +240,14 @@ function getSmoothCurvePath(
 export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProps> = ({
   sites,
   filters,
-  currentWeek = 47,
+  currentWeek,
   activeScope,
   onInspectSites,
 }) => {
+  // Live current viewing date & ISO week (never hardcoded)
+  const asOfDate = useMemo(() => new Date(), []);
+  const liveCurrentWeek = useMemo(() => getWeekNumber(asOfDate).week, [asOfDate]);
+  const effectiveCurrentWeek = currentWeek ?? liveCurrentWeek;
   // Chart Display Mode: 'cumulative' | 'weekly'
   const [viewMode, setViewMode] = useState<'cumulative' | 'weekly'>('cumulative');
   const [hoveredWeekIndex, setHoveredWeekIndex] = useState<number | null>(null);
@@ -406,8 +412,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
     );
   }, [isDigitalTransformation, activeScope, filters.company, sites]);
 
-  // Current As-Of Date (November 2026 dataset reference)
-  const asOfDate = useMemo(() => new Date('2026-11-23T23:59:59Z'), []);
+  // Live viewing date (`asOfDate`) is computed at the top of the component via `new Date()`
 
   // ─────────────────────────────────────────────────────────────
   // 1. OPERATOR SELECTION (WE, Vodafone, Orange, All)
@@ -474,20 +479,10 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
         : sites;
 
       const totalCount = scopedSites.length;
-      // Map each completed Digital Transformation site to one of the 8 Oct-Nov 2026 weeks
-      const weeklyAdditions = new Array(OPERATOR_WEEKS.length).fill(0);
-      let baselinePriorDelivered = 0;
-
-      const weekRanges: { start: number; end: number }[] = [
-        { start: Date.UTC(2026, 9, 1), end: Date.UTC(2026, 9, 7, 23, 59, 59) },
-        { start: Date.UTC(2026, 9, 8), end: Date.UTC(2026, 9, 14, 23, 59, 59) },
-        { start: Date.UTC(2026, 9, 15), end: Date.UTC(2026, 9, 21, 23, 59, 59) },
-        { start: Date.UTC(2026, 9, 22), end: Date.UTC(2026, 9, 31, 23, 59, 59) },
-        { start: Date.UTC(2026, 10, 1), end: Date.UTC(2026, 10, 7, 23, 59, 59) },
-        { start: Date.UTC(2026, 10, 8), end: Date.UTC(2026, 10, 14, 23, 59, 59) },
-        { start: Date.UTC(2026, 10, 15), end: Date.UTC(2026, 10, 21, 23, 59, 59) },
-        { start: Date.UTC(2026, 10, 22), end: Date.UTC(2026, 10, 30, 23, 59, 59) },
-      ];
+      // Dynamically generate weekly buckets from Oct W1 2026 through the live current week containing `asOfDate`
+      const dynamicWeeks = generateDynamicOperatorWeeks(asOfDate);
+      const weekBuckets: SiteRecord[][] = dynamicWeeks.map(() => []);
+      const baselinePriorSites: SiteRecord[] = [];
 
       let totalDeliveredNow = 0;
       scopedSites.forEach((s) => {
@@ -500,33 +495,30 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
           s.deliveryDate ||
           raw['تاريخ التسليم'] ||
           raw._updatedAt;
-        const parsed = parseDateSafe(dStr);
-        if (!parsed) {
-          baselinePriorDelivered += 1;
+        const t = parseCalendarDateUtcMs(dStr);
+        if (t === null || t < dynamicWeeks[0].startUtcMs) {
+          baselinePriorSites.push(s);
           return;
         }
-        const t = parsed.getTime();
-        if (t < weekRanges[0].start) {
-          baselinePriorDelivered += 1;
+        const wIdx = dynamicWeeks.findIndex((w) => t >= w.startUtcMs && t <= w.endUtcMs);
+        if (wIdx >= 0) {
+          weekBuckets[wIdx].push(s);
         } else {
-          const wIdx = weekRanges.findIndex((r) => t >= r.start && t <= r.end);
-          if (wIdx >= 0) {
-            weeklyAdditions[wIdx] += 1;
-          } else {
-            weeklyAdditions[OPERATOR_WEEKS.length - 1] += 1;
-          }
+          weekBuckets[dynamicWeeks.length - 1].push(s);
         }
       });
 
-      let runningDelivered = baselinePriorDelivered;
-      const weeks: OperatorWeekAggregated[] = OPERATOR_WEEKS.map((wDef, idx) => {
-        const added = weeklyAdditions[idx];
-        runningDelivered += added;
-        const delivered = idx === OPERATOR_WEEKS.length - 1 ? totalDeliveredNow : runningDelivered;
+      const runningAchievedSites: SiteRecord[] = [...baselinePriorSites];
+      const weeks: OperatorWeekAggregated[] = dynamicWeeks.map((wDef, idx) => {
+        const addedSites = weekBuckets[idx];
+        runningAchievedSites.push(...addedSites);
+        const achievedUpToWeek = [...runningAchievedSites];
+        const delivered = idx === dynamicWeeks.length - 1 ? totalDeliveredNow : achievedUpToWeek.length;
         const last5Start = Math.max(0, idx - 4);
-        const deliveredLast5Weeks = weeklyAdditions
-          .slice(last5Start, idx + 1)
-          .reduce((sum, n) => sum + n, 0);
+        const last5Sites: SiteRecord[] = [];
+        for (let j = last5Start; j <= idx; j++) {
+          last5Sites.push(...weekBuckets[j]);
+        }
         const targetRate = totalCount;
         const achievementPercent = targetRate > 0 ? Math.round((delivered / targetRate) * 100) : 0;
         const remainingGap = Math.max(0, targetRate - delivered);
@@ -537,10 +529,16 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
           totalSites: totalCount,
           targetRate,
           delivered,
-          deliveredThisWeek: added,
-          deliveredLast5Weeks,
+          deliveredThisWeek: addedSites.length,
+          deliveredLast5Weeks: last5Sites.length,
           achievementPercent,
           remainingGap,
+          gap: Number((delivered - targetRate).toFixed(1)),
+          targetSites: scopedSites,
+          achievedSites: achievedUpToWeek,
+          deliveredThisWeekSites: addedSites,
+          deliveredLast5WeeksSites: last5Sites,
+          deptRows: [],
         };
       });
 
@@ -575,8 +573,8 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
       };
     }
 
-    return getOperatorWeeklyRollout(selectedOperator, activeDeptFilter, sites);
-  }, [isDigitalTransformation, selectedDeptFilter, selectedOperator, activeDeptFilter, sites]);
+    return getOperatorWeeklyRollout(selectedOperator, activeDeptFilter, sites, asOfDate);
+  }, [isDigitalTransformation, selectedDeptFilter, selectedOperator, activeDeptFilter, sites, asOfDate]);
 
   // WE FTTS ONLY: Scoped WE sites + Live-date rolling windows (for bottom summary cards)
   const isWeLiveDeliveryMode = !isDigitalTransformation && !isAvailability && selectedOperator === 'WE';
@@ -604,8 +602,8 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
 
   const weLiveDeliveryWindows = useMemo(() => {
     if (!isWeLiveDeliveryMode) return null;
-    return computeWeLiveDeliveryWindows(scopedWeSites, new Date());
-  }, [isWeLiveDeliveryMode, scopedWeSites]);
+    return computeWeLiveDeliveryWindows(scopedWeSites, asOfDate);
+  }, [isWeLiveDeliveryMode, scopedWeSites, asOfDate]);
 
   // ─────────────────────────────────────────────────────────────
   // 2. AVAILABILITY WEEKLY SLA / 3-MONTH DELIVERY CALCULATION
@@ -623,7 +621,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
       };
     }
 
-    const totalWeeks = Math.min(Math.max(currentWeek, 47), 52);
+    const totalWeeks = Math.min(Math.max(effectiveCurrentWeek, 1), 52);
 
     const processedSites = sites.map((site) => {
       const raw = site.rawRecord || {};
@@ -715,7 +713,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
             deliveryWeek = totalWeeks;
           }
         } else {
-          deliveryWeek = startWeek !== null && startWeek <= totalWeeks ? startWeek : Math.min(currentWeek, 45);
+          deliveryWeek = startWeek !== null && startWeek <= totalWeeks ? startWeek : Math.min(effectiveCurrentWeek, 45);
         }
       }
 
@@ -873,7 +871,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
       onTimeRate,
       weeklyPoints,
     };
-  }, [isAvailability, sites, currentWeek]);
+  }, [isAvailability, sites, effectiveCurrentWeek, asOfDate]);
 
   // ─────────────────────────────────────────────────────────────
   // 3. SVG GEOMETRY AND SCALING (Origin 0,0 strictly anchored)
@@ -2092,7 +2090,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                   (selectedOperator === 'Orange' || selectedOperator === 'Vodafone' || selectedOperator === 'WE');
                 // WE ONLY: Dynamically compute all 3 delivery windows anchored to the EXACT hovered week
                 const hoveredWeWindows = isWeLiveDeliveryMode
-                  ? computeWeDeliveryWindowsForWeek(scopedWeSites, hoveredOperatorWeek.weekKey)
+                  ? computeWeDeliveryWindowsForWeek(scopedWeSites, hoveredOperatorWeek.weekKey, asOfDate)
                   : null;
                 const cumTarget = Number(hoveredOperatorWeek.targetRate || 0);
                 const cumActual = Number(hoveredOperatorWeek.delivered || 0);
@@ -2858,7 +2856,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                 openInspection(
                   'مشروعات النطاق المفلتر',
                   'كافة المشروعات المطابقة للفلاتر الحالية',
-                  currentWeek,
+                  effectiveCurrentWeek,
                   sites
                 )
               }
@@ -2876,7 +2874,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                 openInspection(
                   'تم تسليمها واعتمادها',
                   'المشروعات التي تم تسليمها بنجاح واعتمدت رسمياً',
-                  currentWeek,
+                  effectiveCurrentWeek,
                   sites.filter((s) => {
                     const raw = s.rawRecord || {};
                     const del = String(s.deliveryStatus || raw['موقف التسليم'] || raw['موقف_التسليم'] || '').trim();
@@ -2899,7 +2897,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                 openInspection(
                   'تجاوزت مدة الـ 3 أشهر',
                   'المشروعات التي تجاوزت مهلة التنفيذ التعاقدية (3 أشهر) ولم يتم تسليمها بعد',
-                  currentWeek,
+                  effectiveCurrentWeek,
                   latestPt ? latestPt.overdueSites : []
                 );
               }}
@@ -2922,7 +2920,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                 openInspection(
                   'سارية ضمن فترة الـ 3 أشهر',
                   'المشروعات الجارية قيد التنفيذ ضمن المهلة التعاقدية (3 أشهر)',
-                  currentWeek,
+                  effectiveCurrentWeek,
                   inSlaSites
                 );
               }}

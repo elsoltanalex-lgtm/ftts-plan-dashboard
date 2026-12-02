@@ -2760,7 +2760,6 @@ export const Dashboard: React.FC = () => {
               <WeeklyPerformanceLineChart
                 sites={filteredSites}
                 filters={filters}
-                currentWeek={47}
                 activeScope={activeScope}
                 onInspectSites={(title, inspectSites) => {
                   setCustomDetailsModal({ title, sites: inspectSites });

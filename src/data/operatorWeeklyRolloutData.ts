@@ -111,74 +111,85 @@ export interface OperatorWeekDef {
   fullEn: string;
   dateRangeAr: string;
   weekIndex: number;
+  startUtcMs: number;
+  endUtcMs: number;
 }
 
-export const OPERATOR_WEEKS: OperatorWeekDef[] = [
-  {
-    key: 'W1-Oct-2026',
-    shortAr: 'Oct W1',
-    fullAr: 'Week 1 - Oct 2026',
-    fullEn: 'Week 1 - Oct 2026',
-    dateRangeAr: 'Oct 1 - 7, 2026',
-    weekIndex: 1
-  },
-  {
-    key: 'W2-Oct-2026',
-    shortAr: 'Oct W2',
-    fullAr: 'Week 2 - Oct 2026',
-    fullEn: 'Week 2 - Oct 2026',
-    dateRangeAr: 'Oct 8 - 14, 2026',
-    weekIndex: 2
-  },
-  {
-    key: 'W3-Oct-2026',
-    shortAr: 'Oct W3',
-    fullAr: 'Week 3 - Oct 2026',
-    fullEn: 'Week 3 - Oct 2026',
-    dateRangeAr: 'Oct 15 - 21, 2026',
-    weekIndex: 3
-  },
-  {
-    key: 'W4-Oct-2026',
-    shortAr: 'Oct W4',
-    fullAr: 'Week 4 - Oct 2026',
-    fullEn: 'Week 4 - Oct 2026',
-    dateRangeAr: 'Oct 22 - 28, 2026',
-    weekIndex: 4
-  },
-  {
-    key: 'W1-Nov-2026',
-    shortAr: 'Nov W1',
-    fullAr: 'Week 1 - Nov 2026',
-    fullEn: 'Week 1 - Nov 2026',
-    dateRangeAr: 'Nov 1 - 7, 2026',
-    weekIndex: 5
-  },
-  {
-    key: 'W2-Nov-2026',
-    shortAr: 'Nov W2',
-    fullAr: 'Week 2 - Nov 2026',
-    fullEn: 'Week 2 - Nov 2026',
-    dateRangeAr: 'Nov 8 - 14, 2026',
-    weekIndex: 6
-  },
-  {
-    key: 'W3-Nov-2026',
-    shortAr: 'Nov W3',
-    fullAr: 'Week 3 - Nov 2026',
-    fullEn: 'Week 3 - Nov 2026',
-    dateRangeAr: 'Nov 15 - 21, 2026',
-    weekIndex: 7
-  },
-  {
-    key: 'W4-Nov-2026',
-    shortAr: 'Nov W4',
-    fullAr: 'Week 4 - Nov 2026',
-    fullEn: 'Week 4 - Nov 2026',
-    dateRangeAr: 'Nov 22 - 28, 2026',
-    weekIndex: 8
+const MONTH_META = [
+  { en: 'Jan', ar: 'يناير' },
+  { en: 'Feb', ar: 'فبراير' },
+  { en: 'Mar', ar: 'مارس' },
+  { en: 'Apr', ar: 'أبريل' },
+  { en: 'May', ar: 'مايو' },
+  { en: 'Jun', ar: 'يونيو' },
+  { en: 'Jul', ar: 'يوليو' },
+  { en: 'Aug', ar: 'أغسطس' },
+  { en: 'Sep', ar: 'سبتمبر' },
+  { en: 'Oct', ar: 'أكتوبر' },
+  { en: 'Nov', ar: 'نوفمبر' },
+  { en: 'Dec', ar: 'ديسمبر' },
+] as const;
+
+const WEEK_ORDINAL_AR = ['الأسبوع الأول', 'الأسبوع الثاني', 'الأسبوع الثالث', 'الأسبوع الرابع'] as const;
+
+/**
+ * Dynamically generates continuous weekly buckets from Oct W1 2026 up to and including
+ * the calendar week containing `now` (never emitting future weeks beyond `now`).
+ * Each month is partitioned into 4 contiguous calendar buckets:
+ *   W1: 1–7, W2: 8–14, W3: 15–21, W4: 22–lastDayOfMonth.
+ */
+export function generateDynamicOperatorWeeks(now: Date = new Date()): OperatorWeekDef[] {
+  const todayUtcMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  // Guarantee at least through Oct 2026 W1 even if system clock were ever behind
+  const anchorEndMs = Math.max(todayUtcMs, Date.UTC(2026, 9, 1));
+
+  const weeks: OperatorWeekDef[] = [];
+  let year = 2026;
+  let month = 9; // 0-indexed: 9 = October
+  let weekIndex = 1;
+
+  // Hard safety cap of 120 months (10 years) to prevent runaway loops on invalid clocks
+  for (let mIter = 0; mIter < 120; mIter++) {
+    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    const meta = MONTH_META[month];
+    const buckets: [number, number][] = [
+      [1, 7],
+      [8, 14],
+      [15, 21],
+      [22, daysInMonth],
+    ];
+
+    for (let bIdx = 0; bIdx < buckets.length; bIdx++) {
+      const [startDay, endDay] = buckets[bIdx];
+      const startUtcMs = Date.UTC(year, month, startDay);
+      const endUtcMs = Date.UTC(year, month, endDay);
+      if (startUtcMs > anchorEndMs) {
+        return weeks;
+      }
+      const wNum = bIdx + 1;
+      weeks.push({
+        key: `W${wNum}-${meta.en}-${year}`,
+        shortAr: `${meta.en} W${wNum}`,
+        fullAr: `${meta.ar} - ${WEEK_ORDINAL_AR[bIdx]} ${year}`,
+        fullEn: `Week ${wNum} - ${meta.en} ${year}`,
+        dateRangeAr: `${meta.en} ${startDay} - ${endDay}, ${year}`,
+        weekIndex: weekIndex++,
+        startUtcMs,
+        endUtcMs,
+      });
+    }
+
+    month += 1;
+    if (month > 11) {
+      month = 0;
+      year += 1;
+    }
   }
-];
+
+  return weeks;
+}
+
+export const OPERATOR_WEEKS: OperatorWeekDef[] = generateDynamicOperatorWeeks();
 
 export const CANONICAL_DEPARTMENTS: { raw: string; canonical: string; short: string }[] = [
   { raw: 'الاداة العامة لتنفيذ شرق الدلتا 1', canonical: 'الإدارة العامة لتنفيذ شرق الدلتا 1', short: 'شرق الدلتا 1' },
@@ -1493,42 +1504,33 @@ function formatShortUtcRange(startMs: number, endMs: number): string {
   return `${s.getUTCDate()} ${sMon} - ${e.getUTCDate()} ${eMon}`;
 }
 
-const OCT_NOV_CALENDAR_BOUNDS: Record<string, { startUtcMs: number; endUtcMs: number }> = {
-  'W1-Oct-2026': { startUtcMs: Date.UTC(2026, 9, 1), endUtcMs: Date.UTC(2026, 9, 7) },
-  'W2-Oct-2026': { startUtcMs: Date.UTC(2026, 9, 8), endUtcMs: Date.UTC(2026, 9, 14) },
-  'W3-Oct-2026': { startUtcMs: Date.UTC(2026, 9, 15), endUtcMs: Date.UTC(2026, 9, 21) },
-  'W4-Oct-2026': { startUtcMs: Date.UTC(2026, 9, 22), endUtcMs: Date.UTC(2026, 9, 31) },
-  'W1-Nov-2026': { startUtcMs: Date.UTC(2026, 10, 1), endUtcMs: Date.UTC(2026, 10, 7) },
-  'W2-Nov-2026': { startUtcMs: Date.UTC(2026, 10, 8), endUtcMs: Date.UTC(2026, 10, 14) },
-  'W3-Nov-2026': { startUtcMs: Date.UTC(2026, 10, 15), endUtcMs: Date.UTC(2026, 10, 21) },
-  'W4-Nov-2026': { startUtcMs: Date.UTC(2026, 10, 22), endUtcMs: Date.UTC(2026, 10, 30) },
-};
-
 /**
  * Computes WE FTTS delivered-site windows anchored dynamically to a SPECIFIC
- * hovered/selected chart week (`weekKey`), using pure calendar-day UTC boundaries:
+ * hovered/selected chart week (`weekKey`) from the live-extended weekly timeline,
+ * using pure calendar-day UTC boundaries:
  * - thisWeek:    [hoveredWeekStart, hoveredWeekEnd]
  * - lastWeek:    preceding week bucket (or [hoveredWeekStart - 7d, hoveredWeekStart - 1d])
  * - last5Weeks:  35-day (5-week) window ending on hoveredWeekEnd ([hoveredWeekEnd - 34d, hoveredWeekEnd])
  */
 export function computeWeDeliveryWindowsForWeek(
   sites: SiteRecord[],
-  weekKey: string
+  weekKey: string,
+  now: Date = new Date()
 ): WeLiveDeliveryWindows {
-  const weekIdx = OPERATOR_WEEKS.findIndex((w) => w.key === weekKey);
-  const currentBounds = OCT_NOV_CALENDAR_BOUNDS[weekKey];
-  if (!currentBounds) {
-    return computeWeLiveDeliveryWindows(sites, new Date());
+  const dynamicWeeks = generateDynamicOperatorWeeks(now);
+  const weekIdx = dynamicWeeks.findIndex((w) => w.key === weekKey);
+  const currentDef = weekIdx >= 0 ? dynamicWeeks[weekIdx] : null;
+  if (!currentDef) {
+    return computeWeLiveDeliveryWindows(sites, now);
   }
 
-  const thisWeekStart = currentBounds.startUtcMs;
-  const thisWeekEnd = currentBounds.endUtcMs;
+  const thisWeekStart = currentDef.startUtcMs;
+  const thisWeekEnd = currentDef.endUtcMs;
 
   // Preceding week immediately before the hovered week
-  const prevWeekKey = weekIdx > 0 ? OPERATOR_WEEKS[weekIdx - 1].key : null;
-  const prevBounds = prevWeekKey ? OCT_NOV_CALENDAR_BOUNDS[prevWeekKey] : null;
-  const lastWeekStart = prevBounds ? prevBounds.startUtcMs : thisWeekStart - 7 * DAY_MS;
-  const lastWeekEnd = prevBounds ? prevBounds.endUtcMs : thisWeekStart - DAY_MS;
+  const prevDef = weekIdx > 0 ? dynamicWeeks[weekIdx - 1] : null;
+  const lastWeekStart = prevDef ? prevDef.startUtcMs : thisWeekStart - 7 * DAY_MS;
+  const lastWeekEnd = prevDef ? prevDef.endUtcMs : thisWeekStart - DAY_MS;
 
   // 5-week window ending at the hovered week's end date (35 inclusive calendar days)
   const last5WeeksStart = thisWeekEnd - 34 * DAY_MS;
@@ -1671,7 +1673,8 @@ export function computeWeLiveDeliveryWindows(
 export function getOperatorWeeklyRollout(
   companyFilter: 'Vodafone' | 'Orange' | 'WE' | 'All' = 'All',
   deptFilter?: string | string[],
-  liveSites?: SiteRecord[]
+  liveSites?: SiteRecord[],
+  now: Date = new Date()
 ): OperatorWeeklySummary {
   let targetCompanies: ('Vodafone' | 'Orange' | 'WE')[] = [];
   if (companyFilter === 'All' || !companyFilter) {
@@ -1746,16 +1749,17 @@ export function getOperatorWeeklyRollout(
       : companyScoped;
   }
 
+  const dynamicWeeks = generateDynamicOperatorWeeks(now);
   const baseline = loadFttsWeeklyBaseline();
-  const baselineWeights = OPERATOR_WEEKS.map((wDef) =>
+  const baselineWeights = dynamicWeeks.map((wDef) =>
     targetCompanies.reduce((sum, comp) => sum + (baseline[comp]?.[wDef.key] || 0), 0)
   );
   const baselineTotalWeight = baselineWeights.reduce((sum, n) => sum + n, 0) || 1;
 
-  // Partition all live completed ("تم الانتهاء" + "تم التشغيل فايبر") sites into the 8 weekly buckets
-  // so that at Nov W4, Cumulative Achieved === exact count of live completed+lit sites (100% match!)
+  // Partition all live completed ("تم الانتهاء" + "تم التشغيل فايبر") sites into the dynamic weekly buckets
+  // extending through the live current week so Cumulative Achieved === exact live completed+lit count
   const completedSites = scopedLive.filter(isFttsCompletedOrFiberActive);
-  const weekBuckets: SiteRecord[][] = OPERATOR_WEEKS.map(() => []);
+  const weekBuckets: SiteRecord[][] = dynamicWeeks.map(() => []);
   const undatedCompleted: SiteRecord[] = [];
 
   completedSites.forEach((site) => {
@@ -1764,19 +1768,20 @@ export function getOperatorWeeklyRollout(
       undatedCompleted.push(site);
       return;
     }
-    if (ms < OCT_NOV_WEEK_RANGES[0].start) {
+    if (ms < dynamicWeeks[0].startUtcMs) {
       weekBuckets[0].push(site);
       return;
     }
-    const wIdx = OCT_NOV_WEEK_RANGES.findIndex((r) => ms >= r.start && ms <= r.end);
+    const wIdx = dynamicWeeks.findIndex((w) => ms >= w.startUtcMs && ms <= w.endUtcMs);
     if (wIdx >= 0) {
       weekBuckets[wIdx].push(site);
     } else {
-      weekBuckets[OPERATOR_WEEKS.length - 1].push(site);
+      // Any dated delivery beyond the last bucket's end (e.g. same-week edge) lands in the latest active week
+      weekBuckets[dynamicWeeks.length - 1].push(site);
     }
   });
 
-  // Reconcile undated completed sites smoothly along the historical Oct-Nov weekly baseline weights
+  // Reconcile undated completed sites along historical baseline weights (leaving newly auto-extended weeks clean!)
   if (undatedCompleted.length > 0) {
     const desiredPerWeek = baselineWeights.map((w) =>
       Math.floor((w / baselineTotalWeight) * undatedCompleted.length)
@@ -1784,13 +1789,17 @@ export function getOperatorWeeklyRollout(
     let assignedCount = desiredPerWeek.reduce((s, n) => s + n, 0);
     // Distribute any rounding remainder starting from W1-Oct (prior baseline anchor)
     let remIdx = 0;
+    const weightedIndices = baselineWeights
+      .map((w, idx) => (w > 0 ? idx : -1))
+      .filter((idx) => idx >= 0);
+    const remainderTargets = weightedIndices.length > 0 ? weightedIndices : [0];
     while (assignedCount < undatedCompleted.length) {
-      desiredPerWeek[remIdx % desiredPerWeek.length] += 1;
+      desiredPerWeek[remainderTargets[remIdx % remainderTargets.length]] += 1;
       assignedCount += 1;
       remIdx += 1;
     }
     let cursor = 0;
-    for (let wIdx = 0; wIdx < OPERATOR_WEEKS.length; wIdx++) {
+    for (let wIdx = 0; wIdx < dynamicWeeks.length; wIdx++) {
       const take = desiredPerWeek[wIdx];
       for (let k = 0; k < take && cursor < undatedCompleted.length; k++) {
         weekBuckets[wIdx].push(undatedCompleted[cursor++]);
@@ -1804,7 +1813,7 @@ export function getOperatorWeeklyRollout(
 
   const runningAchievedSites: SiteRecord[] = [];
 
-  const weeksAgg: OperatorWeekAggregated[] = OPERATOR_WEEKS.map((wDef, wIdx) => {
+  const weeksAgg: OperatorWeekAggregated[] = dynamicWeeks.map((wDef, wIdx) => {
     const thisWeekSites = weekBuckets[wIdx];
     runningAchievedSites.push(...thisWeekSites);
     const achievedUpToWeek = [...runningAchievedSites];

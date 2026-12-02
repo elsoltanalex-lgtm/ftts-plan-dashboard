@@ -8,6 +8,7 @@
     "server": "node server/index.js",
     "dev:all": "concurrently \"npm run dev\" \"npm run server\"",
     "build": "vite build",
+    "test": "vitest run",
     "verify:supabase": "node scripts/verify-live-supabase.mjs",
     "seed:supabase": "node scripts/seed-all-to-supabase.mjs",
     "lint": "oxlint",
@@ -50,6 +51,7 @@
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.7",
     "concurrently": "^10.0.6",
-    "oxlint": "^1.81.0"
+    "oxlint": "^1.81.0",
+    "vitest": "^5.1.2"
   }
 }
