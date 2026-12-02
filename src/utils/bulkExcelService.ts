@@ -352,44 +352,55 @@ export async function generateBulkImportTemplate(
       };
     });
   } else {
-    // Blank template sample rows
-    for (let i = 1; i <= 3; i++) {
-      const rowNumber = i + 2;
-      const row = ws.getRow(rowNumber);
-      row.values = [
-        `WE_SITE_00${i}`,
-        'قطاع مناطق القاهرة الكبرى',
-        'مدينة نصر 1',
-        'الادارة العامة الاولى لتنفيذ شبكات القاهرة',
-        'المصرية للاتصالات',
-        'FTTS',
-        '2026',
-        'مدينة نصر',
-        'مناطق شرق القاهره',
-        'WE',
-        'جاري العمل مدني',
-        'جاري العمل مدني',
-        40,
-        'لا يوجد تعذر',
-        'لا يوجد',
-        '',
-        '',
-        '2026-12-31',
-        '',
-        'ملاحظات العمل الميداني...',
-        '',
-      ];
+    // Unified WE Bulk Import Template: 1 editable guide row + 200 ready-to-fill unlocked rows with dropdown validations
+    const sampleRow = ws.getRow(3);
+    sampleRow.values = [
+      'LALXA99001',
+      'إسكندرية و الساحل',
+      'مناطق الاسكندرية',
+      'الادارة العامة تنفيذ شبكات الاسكندريه',
+      'المصرية للاتصالات',
+      'New',
+      '2026',
+      'سيدي جابر',
+      'ادارة تنفيذ اسكندرية الاولى',
+      'WE',
+      'ON AIR',
+      'جاري العمل مدني',
+      40,
+      'لا يوجد تعذر',
+      'لا يوجد',
+      '',
+      '',
+      '2026-12-31',
+      '',
+      'مثال استرشادي — يمكنك تعديله أو حذفه وإضافة أي عدد من المواقع بالأسفل',
+      '',
+    ];
 
+    for (let r = 3; r <= 203; r++) {
+      const row = ws.getRow(r);
       for (let colIdx = 1; colIdx <= 21; colIdx++) {
         const cell = row.getCell(colIdx);
         cell.protection = { locked: !allowFullEdit && colIdx <= 10 };
-        cell.font = { name: 'Calibri', size: 10 };
+        cell.font = { name: 'Calibri', size: 10, color: r === 3 ? { argb: 'FF334155' } : undefined };
+        cell.alignment = { horizontal: colIdx === 1 ? 'center' : 'right', vertical: 'middle' };
       }
 
       row.getCell(11).dataValidation = { type: 'list', allowBlank: true, formulae: [siteStatusListFormula] };
-      row.getCell(12).dataValidation = { type: 'list', allowBlank: false, formulae: [classificationListFormula] };
+      row.getCell(12).dataValidation = { type: 'list', allowBlank: true, formulae: [classificationListFormula] };
       row.getCell(14).dataValidation = { type: 'list', allowBlank: true, formulae: [obstacleReasonsListFormula] };
       row.getCell(15).dataValidation = { type: 'list', allowBlank: true, formulae: [supportEntitiesListFormula] };
+    }
+  }
+
+  // Unlock header rows too when allowFullEdit is true so zero cells in the workbook carry locked: true
+  if (allowFullEdit) {
+    for (let r = 1; r <= 2; r++) {
+      const headerRow = ws.getRow(r);
+      for (let colIdx = 1; colIdx <= 21; colIdx++) {
+        headerRow.getCell(colIdx).protection = { locked: false };
+      }
     }
   }
 

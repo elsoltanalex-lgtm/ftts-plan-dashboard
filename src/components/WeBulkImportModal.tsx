@@ -82,6 +82,7 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
 
   // ── Handle File Selection & Validation ──
   const handleFileChange = async (file: File) => {
+    if (!canFullEdit) return;
     setParseError(null);
     setSelectedFile(file);
     setIsParsing(true);
@@ -109,7 +110,7 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
 
   // ── Execute Final Commit to Database ──
   const handleConfirmImport = async () => {
-    if (!validationSummary) return;
+    if (!canFullEdit || !validationSummary) return;
 
     // Filter which records to import based on user choices
     let targets: RowValidationResult[] = [];
@@ -274,84 +275,73 @@ export const WeBulkImportModal: React.FC<WeBulkImportModalProps> = ({
 
         {/* 3. Modal Body Content */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50/40">
-          {/* ─────────────── STEP 1: UPLOAD & TEMPLATE ─────────────── */}
-          {activeStep === 'upload' && (
+          {/* ─────────────── VIEWER RESTRICTION GUARD ─────────────── */}
+          {!canFullEdit ? (
+            <div className="max-w-xl mx-auto my-8 p-6 bg-white border border-rose-200 rounded-2xl shadow-sm text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center mx-auto">
+                <Lock className="w-6 h-6" />
+              </div>
+              <h4 className="font-black text-base text-slate-900">
+                صلاحية المشاهد (Viewer) للعرض فقط
+              </h4>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                الرفع الجماعي وإضافة أو تعديل مواقع WE متاح حصرياً لحسابات <strong>المحرر (Editor)</strong> و<strong>المدير (Admin)</strong>.
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold cursor-pointer transition"
+              >
+                إغلاق
+              </button>
+            </div>
+          ) : activeStep === 'upload' && (
             <div className="space-y-6 max-w-3xl mx-auto">
-              {/* Part A: Download Template Buttons */}
+              {/* Part A: Single Clear WE Excel Template Download */}
               <div className="pbi-card p-4 sm:p-5 bg-white border border-slate-200/90 rounded-2xl shadow-xs">
                 <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2">
                   <div className="flex items-center gap-2">
                     <FileDown className="w-4 h-4 text-emerald-600" />
                     <h4 className="font-extrabold text-sm text-slate-800">
-                      1. تحميل النموذج الاسترشادي (Download Template)
+                      1. تحميل قالب إكسيل مواقع WE (Download Excel Template)
                     </h4>
                   </div>
-                  <span className="text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
-                    موصى به
+                  <span className="text-[11px] text-emerald-700 font-bold bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200">
+                    شيت مفتوح 100% بدون أقفال ✏️
                   </span>
                 </div>
 
                 <p className="text-xs text-slate-600 leading-relaxed mb-4">
-                  {canFullEdit
-                    ? 'قم بتحميل الشيت الاسترشادي المجهز بمواقع WE الحالية أو نموذج فارغ. جميع الأعمدة مفتوحة وقابلة للتعديل بالكامل في Excel (بما في ذلك كود الموقع)، مع إمكانية إضافة مواقع جديدة أو حذف صفوف غير مطلوبة ثم رفع الملف بالأسفل:'
-                    : 'قم بتحميل ملف النموذج الاسترشادي المجهز بالمواقع الحالية وتحديث البيانات التشغيلية المطلوبة ثم رفع الملف بالأسفل:'}
+                  حمّل قالب إكسيل WE الموحد الذي يحتوي على جميع أعمدة وخصائص المواقع في أماكنها المعتمدة. جميع الخلايا مفتوحة تماماً (بما في ذلك كود الموقع) لتتمكن من إضافة مواقع جديدة أو تعديل وحذف الصفوف بحرية ثم إعادة رفعه في الخطوة التالية:
                 </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={() => generateBulkImportTemplate(baselineSites, 'with-data', canFullEdit)}
-                    className="p-3.5 rounded-xl border-2 border-emerald-500/60 bg-emerald-50/80 hover:bg-emerald-100/80 text-emerald-950 flex items-center justify-between gap-3 text-right transition cursor-pointer shadow-2xs group"
-                  >
-                    <div>
-                      <span className="font-black text-xs sm:text-sm block text-emerald-900 group-hover:text-emerald-950">
-                        تحميل الشيت الاسترشادي بالبيانات الحالية
-                      </span>
-                      <span className="text-[10px] text-emerald-700 block mt-0.5">
-                        يحتوي على مواقع WE ({baselineSites.length} موقع) — جميع الأعمدة مفتوحة للتعديل
-                      </span>
-                    </div>
-                    <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
-                      <Download className="w-4 h-4" />
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => generateBulkImportTemplate(baselineSites, 'blank', canFullEdit)}
-                    className="p-3.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 flex items-center justify-between gap-3 text-right transition cursor-pointer shadow-2xs group"
-                  >
-                    <div>
-                      <span className="font-extrabold text-xs sm:text-sm block text-slate-800 group-hover:text-slate-900">
-                        تحميل شيت إكسيل فارغ (إضافة جديدة)
-                      </span>
-                      <span className="text-[10px] text-slate-500 block mt-0.5">
-                        نموذج فارغ جاهز لإدخال مواقع جديدة مع القوائم المنسدلة المعتمدة
-                      </span>
-                    </div>
-                    <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center flex-shrink-0 border border-slate-200">
-                      <Download className="w-4 h-4" />
-                    </div>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => generateBulkImportTemplate(baselineSites, 'blank', true)}
+                  className="w-full p-4 rounded-xl border-2 border-emerald-500/70 bg-emerald-50/85 hover:bg-emerald-100/85 text-emerald-950 flex items-center justify-between gap-3 text-right transition cursor-pointer shadow-xs group"
+                >
+                  <div>
+                    <span className="font-black text-sm sm:text-base block text-emerald-900 group-hover:text-emerald-950">
+                      تحميل قالب إكسيل لمواقع WE (Download WE Excel Template)
+                    </span>
+                    <span className="text-[11px] text-emerald-700 block mt-0.5">
+                      يتضمن كافة أعمدة وخصائص المواقع والقوائم المنسدلة المعتمدة — جميع الخلايا مفتوحة وقابلة للتعديل بالكامل
+                    </span>
+                  </div>
+                  <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center flex-shrink-0 shadow-xs">
+                    <Download className="w-5 h-5" />
+                  </div>
+                </button>
 
                 {/* Editable Guidance Banner */}
-                <div className={`mt-4 p-3 rounded-xl flex items-start gap-2.5 text-xs border ${canFullEdit ? 'bg-teal-50/80 border-teal-200 text-teal-950' : 'bg-blue-50/70 border-blue-200/80 text-blue-900'}`}>
-                  {canFullEdit ? (
-                    <CheckCircle2 className="w-4 h-4 text-teal-600 flex-shrink-0 mt-0.5" />
-                  ) : (
-                    <Lock className="w-4 h-4 text-blue-600 flex-shrink-0 mt-0.5" />
-                  )}
+                <div className="mt-3.5 p-3 rounded-xl flex items-start gap-2.5 text-xs border bg-teal-50/80 border-teal-200 text-teal-950">
+                  <CheckCircle2 className="w-4 h-4 text-teal-600 flex-shrink-0 mt-0.5" />
                   <div>
                     <span className="font-bold block">
-                      {canFullEdit
-                        ? 'تحرير كامل مفتوح لصلاحية المحرر / المدير (Full Editable Sheet):'
-                        : 'حماية الثوابت (Read-Only / Locked Fields):'}
+                      جميع الخلايا مفتوحة لصلاحية المحرر (Editor) والمدير (Admin):
                     </span>
                     <span className="text-[11px] leading-relaxed block mt-0.5 opacity-90">
-                      {canFullEdit
-                        ? 'يمكنك تعديل أي خانة داخل ملف الإكسيل بحرية تامة (بما في ذلك كود الموقع، القطاع، السنترال، الإدارة العامة، التصنيف، التواريخ والملاحظات)، كما يمكنك إضافة صفوف لمواقع جديدة أو حذف أي صفوف غير مطلوبة قبل رفع الملف.'
-                        : 'البيانات الأساسية الخاصة بالموقع مقفلة برمجياً ويسمح بتحديث البيانات التشغيلية المطلوبة فقط.'}
+                      لا توجد أي خلايا مقفلة أو حماية على الشيت — يمكنك تعديل أي خانة (بما في ذلك كود الموقع، القطاع، السنترال، الإدارة العامة، التصنيف، التواريخ والملاحظات) وإضافة أو حذف الصفوف بحرية قبل الرفع.
                     </span>
                   </div>
                 </div>
