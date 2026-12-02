@@ -27,6 +27,50 @@ interface DownloadedDocument {
   name: string;
   blob: Blob;
   size: number;
+  siteCode?: string;
+  moduleName?: string;
+  sourceType?: 'Supabase Storage' | 'Embedded PDF/File' | 'External URL';
+  originalUrl?: string;
+}
+
+interface AttachmentManifestRow {
+  'كود الموقع': string;
+  'المشغل / المشروع': string;
+  'اسم المستند': string;
+  'حالة التخزين': string;
+  'مسار الملف في النسخة الاحتياطية (ZIP)': string;
+  'الرابط / المرجع': string;
+}
+
+function dataUrlToBlob(dataUrl: string): { blob: Blob; ext: string } | null {
+  try {
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx < 0) return null;
+    const header = dataUrl.slice(0, commaIdx);
+    const base64 = dataUrl.slice(commaIdx + 1);
+    const mimeMatch = header.match(/^data:([^;]+)/i);
+    const mime = (mimeMatch ? mimeMatch[1] : 'application/octet-stream').toLowerCase();
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const ext =
+      mime === 'application/pdf'
+        ? 'pdf'
+        : mime === 'image/png'
+          ? 'png'
+          : mime === 'image/jpeg' || mime === 'image/jpg'
+            ? 'jpg'
+            : mime.includes('spreadsheet') || mime.includes('excel')
+              ? 'xlsx'
+              : mime.includes('word')
+                ? 'docx'
+                : 'bin';
+    return { blob: new Blob([bytes], { type: mime }), ext };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -144,30 +188,78 @@ async function fetchAllUploadedDocuments(records: any[] = []): Promise<Downloade
     }
   }
 
-  // 2. Also inspect site records for any direct HTTP/HTTPS document URLs
+  // 2. Inspect ALL site records for direct HTTP/HTTPS URLs AND embedded Base64 Data URLs (PDFs/images/sheets)
   for (const rec of records) {
     if (!rec) continue;
     const raw = rec?.rawRecord || rec?.data || rec || {};
+    const siteCode = String(
+      rec.siteCode || raw['Site code'] || raw['site code'] || raw.site_code || raw.HUBID || raw.Code || raw['الكود'] || ''
+    ).trim();
+    const moduleName = String(rec.company || raw.company || raw['الشركة'] || 'FTTS').trim();
+    const rawDocName = String(
+      rec.documentName || raw.documentName || raw['المستند'] || raw['اسم المستند'] || raw.file_name || ''
+    )
+      .replace(/\s*\([^)]*KB\)\s*$/i, '')
+      .trim();
+
     const urlCandidates = [
+      rec.documentUrl,
+      rec.attachmentUrl,
       raw.documentUrl,
       raw.document_url,
       raw.attachmentUrl,
       raw.attachment_url,
+      raw.proofUrl,
+      raw.proof_url,
       raw.fileUrl,
       raw.file_url,
+      raw.file_data,
       raw.المستند,
       raw['المستند'],
     ];
 
     for (const val of urlCandidates) {
-      if (typeof val === 'string' && (val.startsWith('http://') || val.startsWith('https://'))) {
+      if (typeof val !== 'string') continue;
+      const trimmed = val.trim();
+      if (!trimmed) continue;
+
+      if (trimmed.startsWith('data:')) {
+        const decoded = dataUrlToBlob(trimmed);
+        if (decoded && decoded.blob.size > 0) {
+          const baseFile = rawDocName || `${siteCode || 'site'}_${Date.now()}.${decoded.ext}`;
+          const hasExt = /\.[a-z0-9]{2,5}$/i.test(baseFile);
+          const prefixed = siteCode && !baseFile.toUpperCase().includes(siteCode.toUpperCase())
+            ? `${siteCode}_${baseFile}`
+            : baseFile;
+          const cleanName = (hasExt ? prefixed : `${prefixed}.${decoded.ext}`).replace(/[\/\\?%*:|"<>]/g, '_');
+          if (!seenNames.has(cleanName)) {
+            seenNames.add(cleanName);
+            documents.push({
+              name: cleanName,
+              blob: decoded.blob,
+              size: decoded.blob.size,
+              siteCode,
+              moduleName,
+              sourceType: 'Embedded PDF/File',
+              originalUrl: `embedded:${decoded.ext}`,
+            });
+          }
+        }
+        break;
+      }
+
+      if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
         try {
-          const urlObj = new URL(val);
-          const rawName = urlObj.pathname.split('/').pop() || `document_${Date.now()}`;
-          const cleanName = decodeURIComponent(rawName).replace(/[\/\\?%*:|"<>]/g, '_');
+          const urlObj = new URL(trimmed);
+          const rawName = urlObj.pathname.split('/').pop() || rawDocName || `document_${Date.now()}`;
+          const decodedName = decodeURIComponent(rawName);
+          const prefixed = siteCode && !decodedName.toUpperCase().includes(siteCode.toUpperCase())
+            ? `${siteCode}_${decodedName}`
+            : decodedName;
+          const cleanName = prefixed.replace(/[\/\\?%*:|"<>]/g, '_');
 
           if (!seenNames.has(cleanName)) {
-            const res = await fetch(val);
+            const res = await fetch(trimmed);
             if (res.ok) {
               const blob = await res.blob();
               seenNames.add(cleanName);
@@ -175,12 +267,17 @@ async function fetchAllUploadedDocuments(records: any[] = []): Promise<Downloade
                 name: cleanName,
                 blob,
                 size: blob.size,
+                siteCode,
+                moduleName,
+                sourceType: 'External URL',
+                originalUrl: trimmed,
               });
             }
           }
         } catch {
           // Ignore URL fetch errors safely
         }
+        break;
       }
     }
   }
@@ -511,14 +608,47 @@ export async function exportFullDatabaseBackup(options: ExportBackupOptions = {}
     grandTotal: totalSites,
   };
 
-  // 8. Fetch all uploaded PDF files and documents from Supabase Storage
-  const allRecords = [...weList, ...vodafoneList, ...orangeList, ...etahaList];
+  // 8. Fetch all uploaded PDF files and documents from Supabase Storage & site records (including Orange & Tahawol)
+  const allRecords = [
+    ...weList,
+    ...vodafoneList,
+    ...orangeList,
+    ...etahaList,
+    ...tahawolList,
+    ...orangeSites,
+    ...liveWeSites,
+    ...vodafoneSites,
+    ...etahaSites,
+    ...tahawolSites,
+  ];
   let uploadedDocs: DownloadedDocument[] = [];
   try {
     uploadedDocs = await fetchAllUploadedDocuments(allRecords);
   } catch (err) {
     console.warn('Notice: Could not query Supabase storage for documents, proceeding with data tables:', err);
     uploadedDocs = [];
+  }
+
+  // 8b. Add Attachments & Documents Manifest Sheet ("المرفقات والمستندات") into the Backup Excel Workbook
+  const manifestRows: AttachmentManifestRow[] = uploadedDocs.map((d) => ({
+    'كود الموقع': d.siteCode || 'عام / Storage',
+    'المشغل / المشروع': d.moduleName || 'FTTS',
+    'اسم المستند': d.name,
+    'حالة التخزين': d.sourceType || 'Supabase Storage',
+    'مسار الملف في النسخة الاحتياطية (ZIP)': `documents/${d.name}`,
+    'الرابط / المرجع': d.originalUrl || `documents/${d.name}`,
+  }));
+  if (manifestRows.length > 0) {
+    const wsDocs = XLSX.utils.json_to_sheet(manifestRows);
+    wsDocs['!cols'] = [
+      { wch: 18 },
+      { wch: 18 },
+      { wch: 36 },
+      { wch: 22 },
+      { wch: 42 },
+      { wch: 52 },
+    ];
+    XLSX.utils.book_append_sheet(wb, wsDocs, 'المرفقات والمستندات');
   }
 
   // 9. Generate Excel binary buffer

@@ -163,6 +163,48 @@ export function getSiteProofDocument(record: any): ProofDocumentInfo | null {
 }
 
 /**
+ * Returns the recorded document filename when a site has attachment metadata recorded
+ * (e.g., from an earlier upload before Storage/5MB persistence was enabled) but no stored URL/binary yet.
+ * Returns null if the site genuinely has no attachment.
+ */
+export function getSiteDocumentMetadataOnly(record: any): { name: string } | null {
+  if (!record || typeof record !== 'object') return null;
+  if (getSiteProofDocument(record)) return null;
+
+  const sources: Record<string, any>[] = [record];
+  if (record.rawRecord && typeof record.rawRecord === 'object') {
+    sources.push(record.rawRecord);
+    if (record.rawRecord.data && typeof record.rawRecord.data === 'object') {
+      sources.push(record.rawRecord.data);
+    }
+  }
+  if (record.data && typeof record.data === 'object') {
+    sources.push(record.data);
+  }
+
+  for (const src of sources) {
+    for (const key of NAME_FIELD_CANDIDATES) {
+      const val = src[key];
+      if (typeof val === 'string') {
+        const cleaned = val.trim();
+        if (
+          cleaned &&
+          cleaned !== '-' &&
+          cleaned !== '0' &&
+          cleaned !== 'لم يتم الارفاق' &&
+          cleaned !== 'بدون مستند' &&
+          !cleaned.startsWith('Doc-Orange-') &&
+          !isValidDocumentUrl(cleaned)
+        ) {
+          return { name: cleaned };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * Converts a Base64 Data URL to a Blob so large PDFs/images open cleanly without browser blocks
  */
 export function dataUrlToBlobUrl(dataUrl: string): string | null {

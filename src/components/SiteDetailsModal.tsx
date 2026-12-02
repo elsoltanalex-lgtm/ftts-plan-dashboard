@@ -27,7 +27,7 @@ import {
 import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
 import { getLastModifiedInfoForSite } from '../utils/auditService';
-import { getSiteProofDocument, type ProofDocumentInfo } from '../utils/proofDocument';
+import { getSiteProofDocument, getSiteDocumentMetadataOnly, type ProofDocumentInfo } from '../utils/proofDocument';
 import { ProofDocumentModal } from './ProofDocumentModal';
 import { isRecordInSector } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
@@ -721,6 +721,7 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                         <td className="py-2.5 px-3 text-center bg-slate-50/70 border-l border-r border-slate-200">
                           {(() => {
                             const proofDoc = getSiteProofDocument(site);
+                            const orangeMetaOnly = !proofDoc && site.company === 'Orange' ? getSiteDocumentMetadataOnly(site) : null;
                             return (
                               <div className="flex items-center justify-center gap-1.5 flex-wrap">
                                 {/* 0. زر عرض مستند إثبات الموقف (متاح لجميع المستخدمين عند وجود مرفق) */}
@@ -735,10 +736,28 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                       })
                                     }
                                     className="px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-all cursor-pointer flex items-center gap-1 shadow-xs hover:shadow-emerald-600/25 active:scale-95 whitespace-nowrap"
-                                    title={`مستند إثبات الموقف: ${proofDoc.name}`}
+                                    title={`عرض المستند: ${proofDoc.name}`}
                                   >
                                     <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
-                                    <span>مستند إثبات الموقف</span>
+                                    <span>عرض المستند</span>
+                                  </button>
+                                ) : orangeMetaOnly ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (onEditSite && user?.role !== 'viewer') {
+                                        const code = site?.siteCode ? String(site.siteCode).trim() : '';
+                                        if (code) {
+                                          onClose();
+                                          onEditSite(code);
+                                        }
+                                      }
+                                    }}
+                                    className="px-2 py-1 text-[10px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-lg transition cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                                    title={`مستند مسجل (${orangeMetaOnly.name}) — انقر لإعادة رفعه وحفظ نسخة كاملة قابلة للعرض والتنزيل`}
+                                  >
+                                    <FileText className="w-3 h-3 text-amber-600 shrink-0" />
+                                    <span>مرفق مسجل (أعد الرفع للعرض)</span>
                                   </button>
                                 ) : (
                                   <span

@@ -87,6 +87,8 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [successMessage, setSuccessMessage] = useState('');
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [isUploadingDoc, setIsUploadingDoc] = useState(false);
+  const uploadPromiseRef = useRef<Promise<string> | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sitesDataRef = useRef(sitesData);
   sitesDataRef.current = sitesData;
@@ -196,11 +198,12 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
     return allSiteCodes.filter((c) => String(c || '').toLowerCase().includes(q)).slice(0, 40);
   }, [allSiteCodes, siteCodeSearch]);
 
-  // Handle Document Upload
+  // Handle Document Upload (tracks in-flight promise so Save always awaits real URL/DataURL persistence)
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setPendingFile(file);
+    setIsUploadingDoc(true);
     const fileName = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
     setFormData((prev) => ({
       ...prev,
@@ -212,18 +215,28 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       delete next['المستند'];
       return next;
     });
-    // Background upload to Supabase Storage
-    uploadAttachment(file, 'documents')
+    const p = uploadAttachment(file, 'documents')
       .then((res) => {
         if (res.success && res.url) {
           setFormData((prev) => ({ ...prev, documentUrl: res.url }));
+          return res.url;
         }
+        return '';
       })
-      .catch((err) => console.warn('Supabase attachment upload:', err));
+      .catch((err) => {
+        console.warn('Supabase attachment upload:', err);
+        return '';
+      })
+      .finally(() => {
+        setIsUploadingDoc(false);
+      });
+    uploadPromiseRef.current = p;
   };
 
   const handleRemoveDocument = () => {
     setPendingFile(null);
+    setIsUploadingDoc(false);
+    uploadPromiseRef.current = null;
     setFormData((prev) => ({
       ...prev,
       المستند: '',
@@ -538,6 +551,14 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       );
 
       let docUrl = formData.documentUrl || '';
+      if (!docUrl && uploadPromiseRef.current) {
+        try {
+          const resolvedUrl = await uploadPromiseRef.current;
+          if (resolvedUrl) docUrl = resolvedUrl;
+        } catch {
+          // fallback below
+        }
+      }
       if (pendingFile && !docUrl) {
         try {
           const uploadRes = await uploadAttachment(pendingFile, 'documents');

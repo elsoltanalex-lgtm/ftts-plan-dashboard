@@ -31,8 +31,9 @@ export const STORAGE_BUCKETS = {
   DATASETS: 'excel-uploads',
 } as const;
 
-// Max raw size (bytes) for direct Base64 Data URL fallback when Storage upload is unavailable
-const MAX_INLINE_DATA_URL_BYTES = 350 * 1024; // 350 KB
+// Max raw size (bytes) for direct Base64 Data URL persistence in Supabase JSONB when Storage bucket is unavailable
+// Raised to 5 MB so real scanned PDFs (e.g. 450 KB – 4.5 MB) persist cleanly in live Supabase and survive reloads
+const MAX_INLINE_DATA_URL_BYTES = 5 * 1024 * 1024; // 5 MB
 
 /**
  * Compress an image File via HTMLCanvasElement so Base64 fallback stays lightweight & safe for JSONB
