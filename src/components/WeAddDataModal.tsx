@@ -798,61 +798,114 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
     return val;
   }, [formData['Exc sector'], formData['قطاع التنفيذ'], formData['Sectores']]);
 
+// ── WE General Execution Department Normalization & Deduplication Helpers ──
+function normalizeWeGenAdminKey(val: unknown): string {
+  return String(val ?? '')
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/الاداه/g, 'الاداره')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function cleanWeGenAdminLabel(val: unknown): string {
+  return String(val ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^الاداة\s+العامة/, 'الادارة العامة')
+    .replace(/^الإداة\s+العامة/, 'الإدارة العامة')
+    .trim();
+}
+
+function deduplicateWeGenAdmins(items: string[]): string[] {
+  const map = new Map<string, string>();
+  for (const raw of items) {
+    const cleaned = cleanWeGenAdminLabel(raw);
+    if (!cleaned || cleaned === '-' || cleaned === '0') continue;
+    const key = normalizeWeGenAdminKey(cleaned);
+    if (!map.has(key)) {
+      map.set(key, cleaned);
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'ar'));
+}
+
+function matchWeGenAdminOption(value: string, options: string[]): string {
+  const cleaned = cleanWeGenAdminLabel(value);
+  if (!cleaned) return '';
+  const targetKey = normalizeWeGenAdminKey(cleaned);
+  const matched = options.find((opt) => normalizeWeGenAdminKey(opt) === targetKey);
+  return matched || cleaned;
+}
+
+function lookupWeCompAdminsByGenAdmin(genAdmin: string): string[] | undefined {
+  if (!genAdmin) return undefined;
+  if (WE_GEN_TO_COMP_ADMINS[genAdmin]) return WE_GEN_TO_COMP_ADMINS[genAdmin];
+  const targetKey = normalizeWeGenAdminKey(genAdmin);
+  for (const [k, v] of Object.entries(WE_GEN_TO_COMP_ADMINS)) {
+    if (normalizeWeGenAdminKey(k) === targetKey) return v;
+  }
+  return undefined;
+}
+
   // Available General Administrations cascading based on currentSector
   const availableGenAdmins = useMemo(() => {
     if (!currentSector) return [];
-    let list: string[] = [];
+    const list: string[] = [];
 
     if (currentSector.includes('الإسكندرية') || currentSector.includes('اسكندر') || currentSector.includes('الساحل')) {
-      list = ['تنفيذ شبكات الاسكندريه', 'تنفيذ شبكات الساحل'];
+      list.push('تنفيذ شبكات الاسكندريه', 'تنفيذ شبكات الساحل');
     } else if (currentSector.includes('الغربية') || currentSector.includes('غرب') || currentSector.includes('وسط')) {
-      list = ['الادارة العامة لتنفيذ شبكات غرب الدلتا', 'الادارة العامة لتنفيذ شبكات وسط الدلتا'];
+      list.push('الادارة العامة لتنفيذ شبكات غرب الدلتا', 'الادارة العامة لتنفيذ شبكات وسط الدلتا');
     } else if (currentSector.includes('الشرقية') || currentSector.includes('شرق') || currentSector.includes('القناة')) {
-      list = ['الاداة العامة لتنفيذ شرق الدلتا 1', 'الادارة العامة لتنفيذ شرق الدلتا 2', 'الادارة العامة لتنفيذ مدن القناة وسيناء'];
+      list.push('الادارة العامة لتنفيذ شرق الدلتا 1', 'الادارة العامة لتنفيذ شرق الدلتا 2', 'الادارة العامة لتنفيذ مدن القناة وسيناء');
     } else if (currentSector.includes('القاهرة') || currentSector.includes('الجيزة')) {
-      list = [
+      list.push(
         'الإداره العامه الأولي القاهره الكبري',
         'الإداره العامه الثانية القاهره الكبري',
         'الادارة العامة لتنفيذ شرق الدلتا 2',
         'السلام',
-        'القاهره الجديده',
-      ];
+        'القاهره الجديده'
+      );
     } else if (currentSector.includes('الجنوبية') || currentSector.includes('قبلي') || currentSector.includes('الصعيد')) {
-      list = [
+      list.push(
         'الادارة العامة الاولي تنفيذ قبلي',
         'الادارة العامة الثانية تنفيذ قبلي',
-        'الادارة العامة الثالثة تنفيذ قبلي',
-      ];
+        'الادارة العامة الثالثة تنفيذ قبلي'
+      );
     }
 
-    // Inspect live sitesData to augment if extra gen admins exist
+    // Inspect live sitesData to augment if extra gen admins exist (deduplicated with Arabic & whitespace normalization)
     if (Array.isArray(sitesData)) {
-      const set = new Set(list);
       sitesData.forEach((s) => {
         const sec = String(s['قطاع التنفيذ'] || s['Exc sector'] || s['Sectores'] || s.sector || '').trim();
-        const gen = String(s['الادارة العامة لتنفيذ الشبكات'] || s['الادارة العامة للمنطقة'] || s['الادارة العامة'] || s.generalAdmin || '').trim();
+        const gen = String(s['الادارة العامة لتنفيذ الشبكات'] || s['الادارة العامة للتنفيذ'] || s['الادارة العامة'] || s.generalAdmin || '').trim();
         if (sec === currentSector && gen && gen !== '-' && gen !== '0') {
-          set.add(gen);
+          list.push(gen);
         }
       });
-      list = Array.from(set);
     }
 
-    return list.sort((a, b) => a.localeCompare(b, 'ar'));
+    return deduplicateWeGenAdmins(list);
   }, [currentSector, sitesData]);
 
-  // Current General Admin
+  // Current General Admin (matched cleanly to the single deduplicated option label)
   const currentGenAdmin = useMemo(() => {
-    return String(formData['الادارة العامة لتنفيذ الشبكات'] || formData['الادارة العامة للمنطقة'] || formData['الادارة العامة'] || '').trim();
-  }, [formData['الادارة العامة لتنفيذ الشبكات'], formData['الادارة العامة للمنطقة'], formData['الادارة العامة']]);
+    const raw = String(formData['الادارة العامة لتنفيذ الشبكات'] || formData['الادارة العامة للمنطقة'] || formData['الادارة العامة'] || '').trim();
+    return matchWeGenAdminOption(raw, availableGenAdmins);
+  }, [formData['الادارة العامة لتنفيذ الشبكات'], formData['الادارة العامة للمنطقة'], formData['الادارة العامة'], availableGenAdmins]);
 
   // Available Competent Administrations cascading based on currentSector and filtered by currentGenAdmin
   const availableCompAdmins = useMemo(() => {
     if (!currentSector) return [];
 
     // If a specific General Admin is chosen and has mapped competent admins, filter by it
-    if (currentGenAdmin && WE_GEN_TO_COMP_ADMINS[currentGenAdmin]) {
-      return [...WE_GEN_TO_COMP_ADMINS[currentGenAdmin]].sort((a, b) => a.localeCompare(b, 'ar'));
+    const mappedComps = lookupWeCompAdminsByGenAdmin(currentGenAdmin);
+    if (mappedComps) {
+      return [...mappedComps].sort((a, b) => a.localeCompare(b, 'ar'));
     }
 
     // Otherwise, show all competent admins belonging to currentSector
@@ -1069,57 +1122,56 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
   }, [formData['Exc sector'], formData['قطاع التنفيذ'], masterRecord]);
 
   const editGenAdminOptions = useMemo(() => {
-    let list: string[] = [];
+    const list: string[] = [];
     if (editCurrentSector.includes('الإسكندرية') || editCurrentSector.includes('اسكندر') || editCurrentSector.includes('الساحل')) {
-      list = ['تنفيذ شبكات الاسكندريه', 'تنفيذ شبكات الساحل'];
+      list.push('تنفيذ شبكات الاسكندريه', 'تنفيذ شبكات الساحل');
     } else if (editCurrentSector.includes('الغربية') || editCurrentSector.includes('غرب') || editCurrentSector.includes('وسط')) {
-      list = ['الادارة العامة لتنفيذ شبكات غرب الدلتا', 'الادارة العامة لتنفيذ شبكات وسط الدلتا'];
+      list.push('الادارة العامة لتنفيذ شبكات غرب الدلتا', 'الادارة العامة لتنفيذ شبكات وسط الدلتا');
     } else if (editCurrentSector.includes('الشرقية') || editCurrentSector.includes('شرق') || editCurrentSector.includes('القناة')) {
-      list = ['الاداة العامة لتنفيذ شرق الدلتا 1', 'الادارة العامة لتنفيذ شرق الدلتا 2', 'الادارة العامة لتنفيذ مدن القناة وسيناء'];
+      list.push('الادارة العامة لتنفيذ شرق الدلتا 1', 'الادارة العامة لتنفيذ شرق الدلتا 2', 'الادارة العامة لتنفيذ مدن القناة وسيناء');
     } else if (editCurrentSector.includes('القاهرة') || editCurrentSector.includes('الجيزة')) {
-      list = [
+      list.push(
         'الإداره العامه الأولي القاهره الكبري',
         'الإداره العامه الثانية القاهره الكبري',
         'الادارة العامة لتنفيذ شرق الدلتا 2',
         'السلام',
-        'القاهره الجديده',
-      ];
+        'القاهره الجديده'
+      );
     } else if (editCurrentSector.includes('الجنوبية') || editCurrentSector.includes('قبلي') || editCurrentSector.includes('الصعيد')) {
-      list = [
+      list.push(
         'الادارة العامة الاولي تنفيذ قبلي',
         'الادارة العامة الثانية تنفيذ قبلي',
-        'الادارة العامة الثالثة تنفيذ قبلي',
-      ];
+        'الادارة العامة الثالثة تنفيذ قبلي'
+      );
     } else {
-      list = Object.keys(WE_GEN_TO_COMP_ADMINS);
+      list.push(...Object.keys(WE_GEN_TO_COMP_ADMINS));
     }
 
     if (Array.isArray(sitesData)) {
-      const set = new Set(list);
       sitesData.forEach((s) => {
         const sec = String(s['قطاع التنفيذ'] || s['Exc sector'] || s['Sectores'] || s.sector || '').trim();
-        const gen = String(s['الادارة العامة لتنفيذ الشبكات'] || s['الادارة العامة للمنطقة'] || s['الادارة العامة'] || s.generalAdmin || '').trim();
+        const gen = String(s['الادارة العامة لتنفيذ الشبكات'] || s['الادارة العامة للتنفيذ'] || s['الادارة العامة'] || s.generalAdmin || '').trim();
         if (sec === editCurrentSector && gen && gen !== '-' && gen !== '0') {
-          set.add(gen);
+          list.push(gen);
         }
       });
-      list = Array.from(set);
     }
 
     const cur = String(formData['الادارة العامة لتنفيذ الشبكات'] || formData['الادارة العامة للمنطقة'] || masterRecord?.['الادارة العامة لتنفيذ الشبكات'] || '').trim();
-    const set = new Set(list);
-    if (cur && cur !== '-' && cur !== '0') set.add(cur);
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ar'));
+    if (cur && cur !== '-' && cur !== '0') list.push(cur);
+    return deduplicateWeGenAdmins(list);
   }, [editCurrentSector, formData['الادارة العامة لتنفيذ الشبكات'], formData['الادارة العامة للمنطقة'], masterRecord, sitesData]);
 
   const editCurrentGenAdmin = useMemo(() => {
-    return String(formData['الادارة العامة لتنفيذ الشبكات'] || formData['الادارة العامة للمنطقة'] || masterRecord?.['الادارة العامة لتنفيذ الشبكات'] || '').trim();
-  }, [formData['الادارة العامة لتنفيذ الشبكات'], formData['الادارة العامة للمنطقة'], masterRecord]);
+    const raw = String(formData['الادارة العامة لتنفيذ الشبكات'] || formData['الادارة العامة للمنطقة'] || masterRecord?.['الادارة العامة لتنفيذ الشبكات'] || '').trim();
+    return matchWeGenAdminOption(raw, editGenAdminOptions);
+  }, [formData['الادارة العامة لتنفيذ الشبكات'], formData['الادارة العامة للمنطقة'], masterRecord, editGenAdminOptions]);
 
   const editCompAdminOptions = useMemo(() => {
     let list: string[] = [];
-    if (editCurrentGenAdmin && WE_GEN_TO_COMP_ADMINS[editCurrentGenAdmin]) {
-      list = [...WE_GEN_TO_COMP_ADMINS[editCurrentGenAdmin]];
+    const mappedComps = lookupWeCompAdminsByGenAdmin(editCurrentGenAdmin);
+    if (mappedComps) {
+      list = [...mappedComps];
     } else if (editCurrentSector) {
       if (editCurrentSector.includes('الإسكندرية') || editCurrentSector.includes('اسكندر') || editCurrentSector.includes('الساحل')) {
         list = [
@@ -1223,11 +1275,12 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
   };
 
   const handleEditGenAdminChange = (newGen: string) => {
+    const cleanedGen = cleanWeGenAdminLabel(newGen);
     setFormData((prev) => ({
       ...prev,
-      'الادارة العامة لتنفيذ الشبكات': newGen,
-      'الادارة العامة للمنطقة': newGen,
-      'Exc Zone': newGen,
+      'الادارة العامة لتنفيذ الشبكات': cleanedGen,
+      'الادارة العامة للتنفيذ': cleanedGen,
+      'Exc Zone': cleanedGen,
       // reset sub execution department when general admin changes
       'ادارة التنفيذ الفرعية': '',
       'اداره التنفيذ المختصه': '',
