@@ -1,13 +1,15 @@
 // src/utils/vodafoneBulkExcelService.ts
-// Professional Excel generator & parser for Vodafone FTTS bulk import using ExcelJS with locked constants & data validations
+// Unlocked, formatted Excel template generator & parser for Vodafone FTTS multi-site bulk import
 
 import * as XLSX from 'xlsx';
 import ExcelJS from 'exceljs';
 import type { SiteRecord } from '../types/dashboard';
 import type { VodafoneRecord } from '../types/vodafone';
+import { normalizeVodafoneStalledLabel } from './vodafoneNormalizer';
 
 export interface VodafoneExcelRow {
   rowNumber: number;
+  rowAction: 'INSERT' | 'UPDATE';
   siteCode: string;
   sector: string;
   executionSector: string;
@@ -40,6 +42,8 @@ export interface VodafoneExcelRow {
 export interface VodafoneValidationReport {
   totalRows: number;
   validRows: number;
+  newCount: number;
+  updateCount: number;
   invalidRows: number;
   tamperedRows: number;
   recordsToImport: VodafoneRecord[];
@@ -49,19 +53,53 @@ export interface VodafoneValidationReport {
 }
 
 export const VODAFONE_APPROVED_STATUSES = [
+  'تم الانتهاء',
+  'تم التشغيل فايبر',
+  'تم مدني',
   'تم التسليم',
-  'جاري  تصاريح',
+  'جاري تصاريح',
   'معوقات',
-  'متعذرات',
+  'متعذر',
   'جاري العمل مدني',
   'جاري العمل كهربي',
   'جاري المعاينة',
 ];
 
+export const VODAFONE_TEMPLATE_HEADERS = [
+  { text: 'كود الموقع', key: 'siteCode', width: 16 },
+  { text: 'رئاسة قطاعات التنفيذ', key: 'sector', width: 22 },
+  { text: 'قطاع التنفيذ', key: 'executionSector', width: 22 },
+  { text: 'قطاع المناطق', key: 'areasSector', width: 22 },
+  { text: 'الادارة العامة للمنطقة', key: 'generalAreaAdmin', width: 26 },
+  { text: 'الادارة العامة لتنفيذ الشبكات', key: 'generalAdmin', width: 30 },
+  { text: 'ادارة التنفيذ الفرعية', key: 'competentAdmin', width: 24 },
+  { text: 'مسئولية التنفيذ', key: 'responsibility', width: 16 },
+  { text: 'سنترال الربط', key: 'central', width: 20 },
+  { text: 'المحافظة', key: 'governorate', width: 16 },
+  { text: 'سنة الخطة', key: 'planYear', width: 14 },
+  { text: 'خط العرض', key: 'lat', width: 16 },
+  { text: 'خط الطول', key: 'lng', width: 16 },
+  { text: 'التصنيف', key: 'classification', width: 22 },
+  { text: 'أسباب التعذر أو المعوقات', key: 'obstacleReason', width: 28 },
+  { text: 'الملاحظات الميدانية', key: 'notes', width: 32 },
+  { text: 'التاريخ المتوقع للانتهاء', key: 'expectedDate', width: 20 },
+  { text: 'تكلفة أعمال', key: 'workCost', width: 16 },
+  { text: 'تكلفة مهمات', key: 'materialCost', width: 16 },
+  { text: 'تكلفة استخراج تصاريح', key: 'permitCost', width: 18 },
+  { text: 'التصنيف (مدني)', key: 'civilClassification', width: 20 },
+  { text: 'تأكيد التسليم للمنطقة', key: 'areaDelivery', width: 20 },
+  { text: 'التصنيف (كهربي)', key: 'electricalClassification', width: 20 },
+  { text: 'المرحلة الكهربية', key: 'electricalStage', width: 20 },
+] as const;
+
 /**
- * Generate a protected, formatted Excel workbook template for Vodafone Bulk Import
+ * Generates an unlocked, formatted Excel template for Vodafone Multi-Site Bulk Import.
+ * Zero sheet protection & `locked: false` on all cells so authorized editors can freely
+ * fill in new sites, edit any field (including Site Code), and add/remove rows.
  */
-export async function generateVodafoneBulkImportTemplate(sites: SiteRecord[]): Promise<Uint8Array> {
+export async function generateVodafoneBulkImportTemplate(
+  _sites: SiteRecord[] = []
+): Promise<Uint8Array> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Fiber Tracking Port - Vodafone System';
   workbook.created = new Date();
@@ -73,14 +111,14 @@ export async function generateVodafoneBulkImportTemplate(sites: SiteRecord[]): P
   // 1. Group Headers (Row 1)
   ws.mergeCells('A1:M1');
   const group1 = ws.getCell('A1');
-  group1.value = '🔒 البيانات الأساسية الثابتة والمحمية لخطة فودافون (Read-Only - غير مسموح بالتعديل من القطاع)';
-  group1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF991B1B' } }; // Rose/Red header
+  group1.value = '✏️ البيانات الأساسية لمواقع فودافون — مفتوحة للتعديل الكامل (FULLY EDITABLE)';
+  group1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFBE123C' } };
   group1.font = { name: 'Segoe UI', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
   group1.alignment = { horizontal: 'center', vertical: 'middle' };
 
   ws.mergeCells('N1:Q1');
   const group2 = ws.getCell('N1');
-  group2.value = '✏️ الموقف الميداني وتفاصيل التعذر (متاح للتعديل)';
+  group2.value = '📋 الموقف الميداني وتفاصيل التعذر';
   group2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFC2410C' } };
   group2.font = { name: 'Segoe UI', size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
   group2.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -102,141 +140,91 @@ export async function generateVodafoneBulkImportTemplate(sites: SiteRecord[]): P
   ws.getRow(1).height = 28;
 
   // 2. Column Sub-headers (Row 2)
-  const headers = [
-    { text: 'كود الموقع [ثابت مقفل]', key: 'siteCode', width: 14, locked: true },
-    { text: 'رئاسة قطاعات التنفيذ [ثابت مقفل]', key: 'sector', width: 20, locked: true },
-    { text: 'قطاع التنفيذ [ثابت مقفل]', key: 'executionSector', width: 22, locked: true },
-    { text: 'قطاع المناطق [ثابت مقفل]', key: 'areasSector', width: 22, locked: true },
-    { text: 'الادارة العامة للمنطقة [ثابت مقفل]', key: 'generalAreaAdmin', width: 26, locked: true },
-    { text: 'الادارة العامة لتنفيذ الشبكات [ثابت مقفل]', key: 'generalAdmin', width: 30, locked: true },
-    { text: 'ادارة التنفيذ الفرعية [ثابت مقفل]', key: 'competentAdmin', width: 24, locked: true },
-    { text: 'مسئولية التنفيذ [ثابت مقفل]', key: 'responsibility', width: 16, locked: true },
-    { text: 'سنترال الربط [ثابت مقفل]', key: 'central', width: 20, locked: true },
-    { text: 'المحافظة [ثابت مقفل]', key: 'governorate', width: 16, locked: true },
-    { text: 'سنة الخطة [ثابت مقفل]', key: 'planYear', width: 14, locked: true },
-    { text: 'خط العرض [ثابت مقفل]', key: 'lat', width: 16, locked: true },
-    { text: 'خط الطول [ثابت مقفل]', key: 'lng', width: 16, locked: true },
-    { text: 'التصنيف [تعديل - قائمة منسدلة]', key: 'classification', width: 22, locked: false },
-    { text: 'أسباب التعذر أو المعوقات [تعديل]', key: 'obstacleReason', width: 28, locked: false },
-    { text: 'الملاحظات الميدانية [تعديل]', key: 'notes', width: 30, locked: false },
-    { text: 'التاريخ المتوقع للانتهاء [تعديل]', key: 'expectedDate', width: 20, locked: false },
-    { text: 'تكلفة أعمال [تعديل]', key: 'workCost', width: 16, locked: false },
-    { text: 'تكلفة مهمات [تعديل]', key: 'materialCost', width: 16, locked: false },
-    { text: 'تكلفة استخراج تصاريح [تعديل]', key: 'permitCost', width: 18, locked: false },
-    { text: 'التصنيف (مدني) [تعديل]', key: 'civilClassification', width: 20, locked: false },
-    { text: 'تأكيد التسليم للمنطقة [تعديل]', key: 'areaDelivery', width: 20, locked: false },
-    { text: 'التصنيف (كهربي) [تعديل]', key: 'electricalClassification', width: 20, locked: false },
-    { text: 'المرحلة الكهربية [تعديل]', key: 'electricalStage', width: 20, locked: false },
-  ];
-
   const headerRow = ws.getRow(2);
-  headerRow.height = 26;
+  headerRow.height = 28;
 
-  headers.forEach((h, idx) => {
+  VODAFONE_TEMPLATE_HEADERS.forEach((h, idx) => {
     const colNumber = idx + 1;
     ws.getColumn(colNumber).width = h.width;
     const cell = headerRow.getCell(colNumber);
     cell.value = h.text;
+    cell.protection = { locked: false };
     cell.font = { name: 'Segoe UI', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
     cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     cell.fill = {
       type: 'pattern',
       pattern: 'solid',
       fgColor: {
-        argb: h.locked ? 'FF334155' : colNumber <= 17 ? 'FFC2410C' : colNumber <= 20 ? 'FF0F766E' : 'FF065F46',
+        argb: colNumber <= 13 ? 'FF9F1239' : colNumber <= 17 ? 'FFC2410C' : colNumber <= 20 ? 'FF0F766E' : 'FF065F46',
       },
     };
     cell.border = {
       top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
-      bottom: { style: 'medium', color: { argb: 'FF000000' } },
+      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
       left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
       right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
     };
   });
 
-  // Populate Rows
-  sites.forEach((site, rIdx) => {
-    const rowNum = rIdx + 3;
-    const row = ws.getRow(rowNum);
+  // 3. Row 3: Editable Example Guide Row + Rows 4..203: Ready-to-fill unlocked rows with dropdown validation
+  const sampleRow = ws.getRow(3);
+  sampleRow.values = [
+    'ALX9901',
+    'إسكندرية و الساحل',
+    'قطاع تنفيذ الاسكندرية والساحل',
+    'مناطق الاسكندرية',
+    'المنطقة الاولى اسكندرية',
+    'الادارة العامة تنفيذ شبكات الاسكندريه',
+    'ادارة تنفيذ اسكندرية الاولى',
+    'التنفيذ',
+    'سيدي جابر',
+    'الاسكندرية',
+    '2026',
+    '31.2156',
+    '29.9553',
+    'جاري العمل مدني',
+    '',
+    'مثال استرشادي — يمكنك تعديله أو حذفه وإضافة أي عدد من المواقع بالأسفل',
+    '2026-12-31',
+    0,
+    0,
+    0,
+    'جاري مدني',
+    'لم يتم التسليم',
+    '',
+    '',
+  ];
+
+  const statusFormula = `"${VODAFONE_APPROVED_STATUSES.join(',')}"`;
+
+  for (let r = 3; r <= 203; r++) {
+    const row = ws.getRow(r);
     row.height = 22;
-
-    const raw = site.rawRecord || {};
-    const rowData = [
-      site.siteCode,
-      site.sector || raw['رئاسة قطاعات التنفيذ'] || '',
-      site.executionSector || raw['قطاع التنفيذ'] || '',
-      site.subSector || raw['قطاع المناطق'] || '',
-      raw['الادارة العامة للمنطقة'] || '',
-      site.generalAdmin || raw['الادارة العامة لتنفيذ الشبكات'] || '',
-      site.competentAdmin || raw['ادارة التنفيذ الفرعية'] || '',
-      site.responsibility || raw['مسئولية التنفيذ'] || 'التنفيذ',
-      site.central || raw['سنترال الربط'] || '',
-      site.governorate || raw['المحافظه'] || '',
-      raw['خطة'] || '2026',
-      site.lat || raw['احدثيات خط العرض'] || '',
-      site.lng || raw['احدثيات خط الطول'] || '',
-      raw['التصنيف'] || site.classification || 'جاري المعاينة',
-      site.obstacleReason && site.obstacleReason !== 'لا يوجد تعذر' ? site.obstacleReason : (raw['اسباب التعّذر'] || ''),
-      site.notes || raw['الملاحظات'] || '',
-      site.expectedDate || raw['التاريخ المتوقع للانتهاء'] || '2026-12-31',
-      raw['تكلفة اعمال'] ?? 0,
-      raw['تكلفة مهمات'] ?? 0,
-      raw['تكلفة استخراج تصاريح'] ?? 0,
-      raw['التصنيف (مدني)'] || '',
-      site.deliveryArea || raw['تاكيد التسليم للمنطقه'] || 'لم يتم التسليم',
-      raw['التصنيف (كهربي)'] || '',
-      raw['المرحله الكهربيه'] || '',
-    ];
-
-    row.values = rowData;
-
-    // Apply formatting & protections
-    headers.forEach((h, cIdx) => {
-      const colNum = cIdx + 1;
+    for (let colNum = 1; colNum <= VODAFONE_TEMPLATE_HEADERS.length; colNum++) {
       const cell = row.getCell(colNum);
-      cell.protection = { locked: h.locked };
-      cell.font = { name: 'Segoe UI', size: 9.5, color: { argb: h.locked ? 'FF475569' : 'FF0F172A' } };
+      cell.protection = { locked: false };
+      cell.font = { name: 'Segoe UI', size: 9.5, color: { argb: 'FF0F172A' } };
       cell.alignment = { horizontal: 'center', vertical: 'middle' };
-
-      if (h.locked) {
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: rIdx % 2 === 0 ? 'FFF8FAFC' : 'FFF1F5F9' } };
-      } else {
-        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
-      }
-
       cell.border = {
-        top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+        top: { style: 'hair', color: { argb: 'FFE2E8F0' } },
+        bottom: { style: 'hair', color: { argb: 'FFE2E8F0' } },
         left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
         right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
       };
-    });
+    }
 
-    // Add validation for classification (column 14)
     row.getCell(14).dataValidation = {
       type: 'list',
-      allowBlank: false,
-      formulae: ['"تم التسليم,جاري  تصاريح,معوقات,متعذرات,جاري العمل مدني,جاري العمل كهربي,جاري المعاينة"'],
-      showErrorMessage: true,
-      errorTitle: 'تصنيف غير صحيح',
-      error: 'يرجى اختيار تصنيف معتمد من القائمة فقط',
+      allowBlank: true,
+      formulae: [statusFormula],
+      showErrorMessage: false,
     };
-  });
+  }
 
-  // Enable Sheet Protection (protect locked cells, allow editing unlocked)
-  await ws.protect('FTTS_Vodafone_2026', {
-    selectLockedCells: true,
-    selectUnlockedCells: true,
-    formatCells: false,
-    formatColumns: false,
-    formatRows: false,
-    insertRows: false,
-    insertColumns: false,
-    deleteRows: false,
-    deleteColumns: false,
-    sort: true,
-    autoFilter: true,
-  });
+  // Ensure Row 1 cells are also unlocked (zero locked cells anywhere in workbook)
+  for (let colNum = 1; colNum <= VODAFONE_TEMPLATE_HEADERS.length; colNum++) {
+    ws.getRow(1).getCell(colNum).protection = { locked: false };
+  }
 
   const buffer = await workbook.xlsx.writeBuffer();
   return new Uint8Array(buffer);
@@ -265,12 +253,19 @@ function extractCell(row: Record<string, any>, candidateHeaders: string[]): stri
   return '';
 }
 
+function normalizeVodafoneImportStatus(raw: string): string {
+  const collapsed = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!collapsed) return 'جاري المعاينة';
+  return normalizeVodafoneStalledLabel(collapsed);
+}
+
 /**
- * Parse and validate uploaded Vodafone bulk Excel file
+ * Parse and validate uploaded Vodafone bulk Excel file (supports both new sites & updates)
  */
 export function parseAndValidateVodafoneBulkExcel(
   fileBuffer: ArrayBuffer,
-  baselineSites: SiteRecord[]
+  baselineSites: SiteRecord[],
+  allowFullEdit: boolean = true
 ): VodafoneValidationReport {
   const wb = XLSX.read(fileBuffer, { type: 'array' });
   const sheetName = wb.SheetNames[0];
@@ -281,12 +276,17 @@ export function parseAndValidateVodafoneBulkExcel(
     throw new Error('الملف فارغ أو لا يحتوي على صفوف بيانات.');
   }
 
-  // Detect header row
+  // Detect true column header row (skipping Row 0 merged group banner)
   let headerRowIndex = 0;
-  for (let i = 0; i < Math.min(rawMatrix.length, 5); i++) {
+  for (let i = 0; i < Math.min(rawMatrix.length, 6); i++) {
     const row = rawMatrix[i] || [];
+    const nonEmptyCount = row.filter((c) => String(c ?? '').trim() !== '').length;
     const text = row.map(cleanKey).join(' ');
-    if (text.includes('كود') || text.includes('sitecode') || text.includes('رئاسةقطاعاتالتنفيذ')) {
+    if (
+      nonEmptyCount >= 3 &&
+      (text.includes('كود') || text.includes('sitecode')) &&
+      (text.includes('قطاع') || text.includes('تصنيف') || text.includes('سنترال') || text.includes('رئاسة'))
+    ) {
       headerRowIndex = i;
       break;
     }
@@ -313,17 +313,23 @@ export function parseAndValidateVodafoneBulkExcel(
   const warnings: string[] = [];
   let tamperedCount = 0;
   let validCount = 0;
+  let newCount = 0;
+  let updateCount = 0;
 
   rawRows.forEach((row, idx) => {
+    // Skip completely empty rows cleanly
+    const hasAnyValue = Object.values(row).some((v) => String(v ?? '').trim() !== '');
+    if (!hasAnyValue) return;
+
     const rowNum = headerRowIndex + idx + 2;
 
     const siteCode = extractCell(row, ['site code', 'sitecode', 'كود الموقع', 'كود', 'code', 'site']);
     const sector = extractCell(row, ['رئاسة قطاعات التنفيذ', 'رئاسة القطاعات', 'القطاع', 'sector']);
     const executionSector = extractCell(row, ['قطاع التنفيذ', 'executionsector']);
     const areasSector = extractCell(row, ['قطاع المناطق', 'areasector']);
-    const generalAreaAdmin = extractCell(row, ['الادارة العامة للمنطقة', 'منطقة']);
-    const generalAdmin = extractCell(row, ['الادارة العامة لتنفيذ الشبكات', 'الإدارة العامة لتنفيذ الشبكات', 'الادارة العامة']);
-    const competentAdmin = extractCell(row, ['ادارة التنفيذ الفرعية', 'إدارة التنفيذ الفرعية', 'ادارة التنفيذ']);
+    const generalAreaAdmin = extractCell(row, ['الادارة العامة للمنطقة', 'الإدارة العامة للمنطقة']);
+    const generalAdmin = extractCell(row, ['الادارة العامة لتنفيذ الشبكات', 'الإدارة العامة لتنفيذ الشبكات', 'الادارة العامة للتنفيذ', 'الإدارة العامة للتنفيذ', 'الادارة العامة']);
+    const competentAdmin = extractCell(row, ['ادارة التنفيذ الفرعية', 'إدارة التنفيذ الفرعية', 'إدارة التنفيذ المختصة', 'ادارة التنفيذ المختصة', 'ادارة التنفيذ']);
     const responsibility = extractCell(row, ['مسئولية التنفيذ', 'مسؤولية التنفيذ']) || 'التنفيذ';
     const central = extractCell(row, ['سنترال الربط', 'السنترال', 'central']);
     const governorate = extractCell(row, ['المحافظه', 'المحافظة', 'governorate']);
@@ -331,8 +337,9 @@ export function parseAndValidateVodafoneBulkExcel(
     const lat = extractCell(row, ['احدثيات خط العرض', 'خط العرض', 'latitude', 'lat']);
     const lng = extractCell(row, ['احدثيات خط الطول', 'خط الطول', 'longitude', 'lng']);
 
-    // Editable fields
-    const classification = extractCell(row, ['التصنيف', 'classification']) || 'جاري المعاينة';
+    // Editable operational fields (normalized status preserving Vodafone conventions e.g. "متعذر")
+    const rawClassification = extractCell(row, ['التصنيف', 'classification']);
+    const classification = normalizeVodafoneImportStatus(rawClassification);
     const obstacleReason = extractCell(row, ['أسباب التعذر أو المعوقات', 'اسباب التعّذر', 'اسباب التعذر', 'سبب التعذر']);
     const notes = extractCell(row, ['الملاحظات الميدانية', 'الملاحظات', 'ملاحظات', 'notes']);
     const expectedDate = extractCell(row, ['التاريخ المتوقع للانتهاء', 'التاريخ المتوقع', 'expecteddate']);
@@ -352,45 +359,57 @@ export function parseAndValidateVodafoneBulkExcel(
     }
 
     const baseline = baselineMap.get((siteCode || '').toUpperCase());
+    const rowAction: 'INSERT' | 'UPDATE' = baseline ? 'UPDATE' : 'INSERT';
 
-    // Compare immutable constants with baseline if baseline exists
-    if (baseline) {
+    if (baseline && !allowFullEdit) {
       if (sector && baseline.sector && cleanKey(sector) !== cleanKey(baseline.sector)) {
-        tamperedFields.push(`رئاسة قطاعات التنفيذ (القيمة المرفوعة: ${sector} | الأصل: ${baseline.sector})`);
+        tamperedFields.push(`رئاسة قطاعات التنفيذ (${sector})`);
       }
       if (generalAdmin && baseline.generalAdmin && cleanKey(generalAdmin) !== cleanKey(baseline.generalAdmin)) {
-        tamperedFields.push(`الإدارة العامة (القيمة المرفوعة: ${generalAdmin} | الأصل: ${baseline.generalAdmin})`);
+        tamperedFields.push(`الإدارة العامة (${generalAdmin})`);
       }
       if (competentAdmin && baseline.competentAdmin && cleanKey(competentAdmin) !== cleanKey(baseline.competentAdmin)) {
-        tamperedFields.push(`إدارة التنفيذ الفرعية (القيمة المرفوعة: ${competentAdmin} | الأصل: ${baseline.competentAdmin})`);
+        tamperedFields.push(`إدارة التنفيذ الفرعية (${competentAdmin})`);
       }
     }
 
     if (tamperedFields.length > 0) {
       tamperedCount++;
-      warnings.push(`صف ${rowNum} (${siteCode}): تم اكتشاف محاولة تعديل ثوابت محمية، وسيتم تثبيت القيم الأصلية.`);
+      warnings.push(`صف ${rowNum} (${siteCode}): تم رصد تعديل على ثوابت محمية.`);
     }
 
     const now = new Date().toISOString();
+    const resolvedSector = allowFullEdit ? (sector || baseline?.sector || '') : (baseline?.sector || sector);
+    const resolvedExecSector = allowFullEdit ? (executionSector || resolvedSector || baseline?.executionSector || '') : (baseline?.executionSector || executionSector);
+    const resolvedAreasSector = allowFullEdit ? (areasSector || baseline?.subSector || '') : (baseline?.subSector || areasSector);
+    const resolvedGeneralArea = allowFullEdit ? (generalAreaAdmin || baseline?.rawRecord?.['الادارة العامة للمنطقة'] || '') : (baseline?.rawRecord?.['الادارة العامة للمنطقة'] || generalAreaAdmin);
+    const resolvedGeneralAdmin = allowFullEdit ? (generalAdmin || baseline?.generalAdmin || '') : (baseline?.generalAdmin || generalAdmin);
+    const resolvedCompetentAdmin = allowFullEdit ? (competentAdmin || baseline?.competentAdmin || '') : (baseline?.competentAdmin || competentAdmin);
+    const resolvedResponsibility = allowFullEdit ? (responsibility || baseline?.responsibility || 'التنفيذ') : (baseline?.responsibility || responsibility);
+    const resolvedCentral = allowFullEdit ? (central || baseline?.central || '') : (baseline?.central || central);
+    const resolvedGov = allowFullEdit ? (governorate || baseline?.governorate || '') : (baseline?.governorate || governorate);
+    const resolvedPlanYear = allowFullEdit ? (planYear || baseline?.rawRecord?.['خطة'] || '2026') : (baseline?.rawRecord?.['خطة'] || planYear);
+    const resolvedLat = allowFullEdit ? (lat || baseline?.lat || '') : (baseline?.lat || lat);
+    const resolvedLng = allowFullEdit ? (lng || baseline?.lng || '') : (baseline?.lng || lng);
+
     const sanitizedRecord: VodafoneRecord = {
       ...(baseline?.rawRecord || {}),
-      ' Site code': baseline?.siteCode || siteCode,
-      'Site code': baseline?.siteCode || siteCode,
-      'site code': baseline?.siteCode || siteCode,
-      site_code: baseline?.siteCode || siteCode,
-      'رئاسة قطاعات التنفيذ': baseline?.sector || sector,
-      'قطاع التنفيذ': baseline?.executionSector || executionSector,
-      'قطاع المناطق': baseline?.subSector || areasSector,
-      'الادارة العامة للمنطقة': (baseline?.rawRecord && baseline.rawRecord['الادارة العامة للمنطقة']) || generalAreaAdmin,
-      'الادارة العامة لتنفيذ الشبكات': baseline?.generalAdmin || generalAdmin,
-      'ادارة التنفيذ الفرعية': baseline?.competentAdmin || competentAdmin,
-      'مسئولية التنفيذ': baseline?.responsibility || responsibility,
-      'سنترال الربط': baseline?.central || central,
-      'المحافظه': baseline?.governorate || governorate,
-      'خطة': (baseline?.rawRecord && baseline.rawRecord['خطة']) || planYear,
-      'احدثيات خط العرض': baseline?.lat || lat,
-      'احدثيات خط الطول': baseline?.lng || lng,
-      // Editable values from uploaded sheet
+      ' Site code': siteCode,
+      'Site code': siteCode,
+      'site code': siteCode,
+      site_code: siteCode,
+      'رئاسة قطاعات التنفيذ': resolvedSector,
+      'قطاع التنفيذ': resolvedExecSector,
+      'قطاع المناطق': resolvedAreasSector,
+      'الادارة العامة للمنطقة': resolvedGeneralArea,
+      'الادارة العامة لتنفيذ الشبكات': resolvedGeneralAdmin,
+      'ادارة التنفيذ الفرعية': resolvedCompetentAdmin,
+      'مسئولية التنفيذ': resolvedResponsibility,
+      'سنترال الربط': resolvedCentral,
+      'المحافظه': resolvedGov,
+      'خطة': resolvedPlanYear,
+      'احدثيات خط العرض': resolvedLat,
+      'احدثيات خط الطول': resolvedLng,
       'التصنيف': classification,
       'اسباب التعّذر': obstacleReason,
       'اسباب التعذر': obstacleReason,
@@ -403,12 +422,14 @@ export function parseAndValidateVodafoneBulkExcel(
       'تاكيد التسليم للمنطقه': areaDelivery,
       'التصنيف (كهربي)': electricalClassification,
       'المرحله الكهربيه': electricalStage,
-      _id: `VODAFONE-${siteCode}`,
+      _id: baseline?.rawRecord?._id || `VODAFONE-${siteCode}`,
       _updatedAt: now,
     };
 
     if (validationErrors.length === 0) {
       validCount++;
+      if (rowAction === 'INSERT') newCount++;
+      else updateCount++;
       recordsToImport.push(sanitizedRecord);
     } else {
       errors.push(`صف ${rowNum}: ${validationErrors.join(', ')}`);
@@ -416,19 +437,20 @@ export function parseAndValidateVodafoneBulkExcel(
 
     parsedRows.push({
       rowNumber: rowNum,
+      rowAction,
       siteCode,
-      sector,
-      executionSector,
-      areasSector,
-      generalAreaAdmin,
-      generalAdmin,
-      competentAdmin,
-      responsibility,
-      central,
-      governorate,
-      planYear,
-      lat,
-      lng,
+      sector: resolvedSector,
+      executionSector: resolvedExecSector,
+      areasSector: resolvedAreasSector,
+      generalAreaAdmin: resolvedGeneralArea,
+      generalAdmin: resolvedGeneralAdmin,
+      competentAdmin: resolvedCompetentAdmin,
+      responsibility: resolvedResponsibility,
+      central: resolvedCentral,
+      governorate: resolvedGov,
+      planYear: String(resolvedPlanYear),
+      lat: String(resolvedLat),
+      lng: String(resolvedLng),
       classification,
       obstacleReason,
       notes,
@@ -446,9 +468,15 @@ export function parseAndValidateVodafoneBulkExcel(
     });
   });
 
+  if (parsedRows.length === 0) {
+    throw new Error('لم يتم العثور على أي صفوف تحتوي على بيانات في ملف الإكسيل.');
+  }
+
   return {
-    totalRows: rawRows.length,
+    totalRows: parsedRows.length,
     validRows: validCount,
+    newCount,
+    updateCount,
     invalidRows: errors.length,
     tamperedRows: tamperedCount,
     recordsToImport,
@@ -457,4 +485,3 @@ export function parseAndValidateVodafoneBulkExcel(
     warnings,
   };
 }
-

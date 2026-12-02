@@ -809,6 +809,33 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
           </div>
         </div>
 
+        {/* Dual-Option Switcher (Single Site vs. Multi-Site Bulk Excel Import — Editors & Admins only) */}
+        {onSwitchToBulk && user?.role !== 'viewer' && (
+          <div className="bg-slate-100/90 border-b border-slate-200 px-4 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="px-3.5 py-1.5 rounded-xl text-xs font-black text-white bg-gradient-to-r from-rose-600 to-red-700 border border-rose-600 shadow-sm cursor-default flex items-center gap-1.5"
+              >
+                <span>✍️ {activeMode === 'add' ? 'إضافة موقع واحد (يدوي)' : 'تعديل موقع واحد (يدوي)'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onSwitchToBulk}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-rose-800 hover:text-rose-950 bg-white hover:bg-rose-50 border border-rose-300 transition-all cursor-pointer flex items-center gap-1.5 shadow-2xs"
+                title="تحميل نموذج إكسيل ورفع مواقع متعددة لفودافون دفعة واحدة"
+              >
+                <span>📤 إضافة مواقع متعددة (إكسيل / Bulk Import)</span>
+              </button>
+            </div>
+
+            <span className="text-[11px] text-slate-500 font-medium hidden md:inline">
+              شيت إكسيل مفتوح للتعديل الكامل ✏️
+            </span>
+          </div>
+        )}
+
         {/* Body Content */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-50/60">
           {/* General Error Notification */}
