@@ -20,6 +20,53 @@ export function extractWeSectorLabel(site: SiteRecord): string {
   return getCanonicalSiteSector(site, false);
 }
 
+/**
+ * Extracts WE's General Execution Department ("الإدارة العامة للتنفيذ") from Excel / `we_records`.
+ * Strictly excludes Area/Region fields ("الادارة العامة للمنطقة", "المنطقة", "قطاع المناطق", etc.).
+ */
+export function extractWeGeneralExecAdminLabel(site: SiteRecord): string {
+  const raw = (site.rawRecord && typeof site.rawRecord === 'object' ? site.rawRecord : {}) as Record<string, any>;
+  const cleanStr = (v: unknown) =>
+    String(v ?? '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const areaOnlyValues = new Set(
+    [raw['الادارة العامة للمنطقة'], raw['الإدارة العامة للمنطقة'], raw['المنطقة'], raw['قطاع المناطق']]
+      .map(cleanStr)
+      .filter(Boolean)
+      .map(normKey)
+  );
+
+  const candidates = [
+    raw['الادارة العامة للتنفيذ'],
+    raw['الإدارة العامة للتنفيذ'],
+    raw['الادارة العامة لتنفيذ الشبكات'],
+    raw['الإدارة العامة لتنفيذ الشبكات'],
+    raw['الادارة العامة المنفذة'],
+    raw['الإدارة العامة المنفذة'],
+    raw['الادارة العامة'],
+    raw['الإدارة العامة'],
+    raw['Exc Zone'],
+  ];
+
+  for (const c of candidates) {
+    const cleaned = cleanStr(c);
+    if (cleaned && cleaned !== '0' && cleaned !== '-' && cleaned !== 'غير محدد') {
+      return cleaned;
+    }
+  }
+
+  // Fallback to site.generalAdmin only if it does not come from an Area/Region field
+  const ga = cleanStr(site.generalAdmin);
+  if (ga && ga !== '0' && ga !== '-' && ga !== 'غير محدد' && !areaOnlyValues.has(normKey(ga))) {
+    return ga;
+  }
+
+  return 'غير محدد';
+}
+
 export function extractWeAreaLabel(site: SiteRecord): string {
   const raw = (site.rawRecord && typeof site.rawRecord === 'object' ? site.rawRecord : {}) as Record<string, any>;
   const candidates = [
@@ -70,6 +117,7 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
   onSelectSites,
 }) => {
   const isObstacles = categoryKind === 'obstacles';
+  const isWeModule = String(moduleLabel || '').trim().toUpperCase() === 'WE';
   const categoryTitle = isObstacles ? `معوقات ${moduleLabel}` : `متعذرات ${moduleLabel}`;
   const [expandedSectors, setExpandedSectors] = useState<Set<string>>(new Set());
 
@@ -94,7 +142,8 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
       }
       sEntry.sites.push(site);
 
-      const areaLabel = extractWeAreaLabel(site);
+      // For WE module: group under Execution Sector by "الإدارة العامة للتنفيذ" (NOT "الإدارة العامة للمنطقة")
+      const areaLabel = isWeModule ? extractWeGeneralExecAdminLabel(site) : extractWeAreaLabel(site);
       const aKey = areaLabel === 'غير محدد' ? '__unspecified_area__' : normKey(areaLabel);
       let aEntry = sEntry.areas.get(aKey);
       if (!aEntry) {
@@ -137,7 +186,7 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
         if (b.count !== a.count) return b.count - a.count;
         return a.sector.localeCompare(b.sector, 'ar');
       });
-  }, [sites]);
+  }, [sites, isWeModule]);
 
   // Auto-expand the top sector on open for immediate clarity
   useEffect(() => {
@@ -257,7 +306,7 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
                           {sec.sector}
                         </span>
                         <span className="text-[10px] font-semibold text-slate-400">
-                          ({sec.areas.length} منطقة)
+                          ({sec.areas.length} {isWeModule ? 'إدارة عامة للتنفيذ' : 'منطقة'})
                         </span>
                       </div>
 
@@ -336,7 +385,11 @@ export const SectorAreaBreakdownModal: React.FC<SectorAreaBreakdownModalProps> =
 
         {/* Footer */}
         <div className="px-5 py-3 bg-white border-t border-slate-200 flex items-center justify-between text-xs text-slate-500 shrink-0">
-          <span>انقر على أي قطاع لعرض مناطقه، أو انقر على أي منطقة لفتح قائمة المواقع</span>
+          <span>
+            {isWeModule
+              ? 'انقر على أي قطاع لعرض الإدارات العامة للتنفيذ، أو انقر على أي إدارة لفتح قائمة المواقع'
+              : 'انقر على أي قطاع لعرض مناطقه، أو انقر على أي منطقة لفتح قائمة المواقع'}
+          </span>
           <button
             type="button"
             onClick={onClose}
