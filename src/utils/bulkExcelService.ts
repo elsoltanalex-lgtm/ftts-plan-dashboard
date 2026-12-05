@@ -497,11 +497,22 @@ function cleanStr(str: any): string {
 
 function getCellValue(row: Record<string, any>, candidateNames: string[]): string {
   const keys = Object.keys(row);
+  // Pass 1: exact normalized header match (skipping empty cells so subsequent aliases still resolve)
   for (const cand of candidateNames) {
     const cleanCand = cleanStr(cand);
-    const matchedKey = keys.find((k) => cleanStr(k) === cleanCand || cleanStr(k).includes(cleanCand));
+    const matchedKey = keys.find((k) => cleanStr(k) === cleanCand);
     if (matchedKey && row[matchedKey] !== undefined && row[matchedKey] !== null) {
-      return String(row[matchedKey]).trim();
+      const val = String(row[matchedKey]).trim();
+      if (val !== '') return val;
+    }
+  }
+  // Pass 2: substring match fallback
+  for (const cand of candidateNames) {
+    const cleanCand = cleanStr(cand);
+    const matchedKey = keys.find((k) => cleanStr(k).includes(cleanCand));
+    if (matchedKey && row[matchedKey] !== undefined && row[matchedKey] !== null) {
+      const val = String(row[matchedKey]).trim();
+      if (val !== '') return val;
     }
   }
   return '';
@@ -570,6 +581,8 @@ export function parseAndValidateBulkExcel(
     const siteName = getCellValue(row, ['اسم الموقع', 'sitename', 'اسم', 'الموقع']);
     const company = getCellValue(row, ['المشغل', 'company', 'الشركة', 'operator']) || 'WE';
     const sector = getCellValue(row, ['رئاسة قطاعات التنفيذ', 'رئاسة القطاعات', 'القطاع', 'قطاع التنفيذ', 'sector', 'القطاع التنفيذي', 'exc sector']);
+    const execSector = getCellValue(row, ['قطاع التنفيذ', 'القطاع التنفيذي', 'exc sector', 'رئاسة قطاعات التنفيذ', 'القطاع', 'sector']);
+    const areasSector = getCellValue(row, ['قطاع المناطق', 'areasector']);
     const central = getCellValue(row, ['سنترال الربط', 'السنترال', 'central']);
     const generalAdmin = getCellValue(row, [
       'إدارة الشبكات',
@@ -744,8 +757,9 @@ export function parseAndValidateBulkExcel(
       status = 'WARNING_TAMPER';
     }
 
-    // Resolve final field values: honor uploaded edits when allowFullEdit is true
-    const finalSector = allowFullEdit ? (sector || baseline?.sector || '') : (baseline?.sector || sector);
+    // Resolve final field values: preserve exact trimmed sector name from uploaded Excel (never invent "قطاع عام")
+    const finalSector = allowFullEdit ? (sector || execSector || baseline?.sector || '') : (baseline?.sector || sector || execSector);
+    const finalExecSector = allowFullEdit ? (execSector || sector || baseline?.executionSector || '') : (baseline?.executionSector || execSector || sector);
     const finalCentral = allowFullEdit ? (central || baseline?.central || '') : (baseline?.central || central);
     const finalGeneralAdmin = allowFullEdit ? (generalAdmin || baseline?.generalAdmin || '') : (baseline?.generalAdmin || generalAdmin);
     const finalCompetentAdmin = allowFullEdit ? (competentAdmin || baseline?.competentAdmin || '') : (baseline?.competentAdmin || competentAdmin);
@@ -757,7 +771,11 @@ export function parseAndValidateBulkExcel(
     const sanitizedRecord: WeRecord = {
       'site code': siteCode || baseline?.siteCode || '',
       ...(siteName ? { 'اسم الموقع': siteName } : {}),
-      'Exc sector': finalSector,
+      'رئاسة قطاعات التنفيذ': finalSector,
+      'قطاع التنفيذ': finalExecSector,
+      ...(areasSector ? { 'قطاع المناطق': areasSector } : {}),
+      'Exc Sectores': finalSector,
+      'Exc sector': finalExecSector || finalSector,
       'Sectores': finalSector,
       'Sectore': finalSector,
       'السنترال': finalCentral,
@@ -780,6 +798,7 @@ export function parseAndValidateBulkExcel(
       'التاريخ الفعلى للانتهاء': actualDate || '',
       'الملاحظات': notes || baseline?.notes || '',
       'مرجع_المستند': documentRef || '',
+      ...(sector || execSector ? { _preserveExactSector: true } : {}),
       _id: baseline?.id,
     };
 

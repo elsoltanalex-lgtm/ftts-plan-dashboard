@@ -350,7 +350,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
     >();
 
     sites.forEach((site) => {
-      const sec = String(site.sector || 'قطاع عام').trim();
+      const sec = String(site.sector || 'غير محدد').trim();
       const admin = String(site.generalAdmin || 'الإدارة العامة المختصة').trim();
       const comp = String(site.competentAdmin || 'إدارة التنفيذ المختصة').trim();
 

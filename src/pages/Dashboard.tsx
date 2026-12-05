@@ -175,8 +175,19 @@ function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
   const company: 'WE' | 'Vodafone' | 'Orange' = 'WE';
 
   const central = String(r['سنترال الربط'] || r['السنترال'] || r['قطاع المناطق'] || 'سنترال رئيسي').trim();
-  const rawSectore = r['رئاسة قطاعات التنفيذ'] || r['Sectore'] || r['Sectores'] || r['Exc sector'] || r['Zone'] || '';
-  const sector = normalizeSectorName(String(rawSectore).trim()) || 'قطاع عام';
+  const rawSectore = String(
+    r['رئاسة قطاعات التنفيذ'] ||
+      r['Sectore'] ||
+      r['Sectores'] ||
+      r['Exc sector'] ||
+      r['Exc Sectores'] ||
+      r['قطاع التنفيذ'] ||
+      (r as any)['القطاع'] ||
+      r['Zone'] ||
+      ''
+  ).trim();
+  const preserveExactSector = Boolean((r as any)._preserveExactSector);
+  const sector = (preserveExactSector ? rawSectore : normalizeSectorName(rawSectore)) || 'غير محدد';
 
   const generalAdmin = String(r['الادارة العامة لتنفيذ الشبكات'] || r['الادارة العامة للمنطقة'] || r['اداره التنفيذ المختصه'] || r['Exc Zone'] || 'الإدارة العامة لتنفيذ الشبكات').trim();
   const competentAdmin = String(r['ادارة التنفيذ الفرعية'] || r['إدارة التنفيذ المختصة'] || r['اداره التنفيذ المختصه'] || r['Area'] || 'إدارة التنفيذ والمسارات').trim();
@@ -214,7 +225,9 @@ function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
     civilContractor: String(r['مسئولية التنفيذ'] || r['المسئولية'] || 'WE').trim(),
     notes: String(r['الملاحظات'] || r['اسباب التعّذر'] || r['اسباب التعذر'] || r['الجهة المطلوب الدعم منها'] || '').trim(),
     subSector: String(r['قطاع المناطق'] || '').trim(),
-    executionSector: normalizeSectorName(String(r['قطاع التنفيذ'] || '').trim()),
+    executionSector: preserveExactSector
+      ? String(r['قطاع التنفيذ'] || rawSectore || '').trim()
+      : normalizeSectorName(String(r['قطاع التنفيذ'] || '').trim()),
     address: String(r['Address'] || '').trim(),
     responsibility: String(r['مسئولية التنفيذ'] || 'WE').trim(),
     lat: r['NLatitude'] || '',

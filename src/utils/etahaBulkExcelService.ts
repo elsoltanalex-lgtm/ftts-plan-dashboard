@@ -238,11 +238,22 @@ function cleanStr(str: any): string {
 
 function extractCell(row: Record<string, any>, candidateHeaders: string[]): string {
   const rowKeys = Object.keys(row);
+  // Pass 1: exact normalized header match (skipping empty cells so subsequent aliases still resolve)
   for (const cand of candidateHeaders) {
     const cleanCand = cleanStr(cand);
-    const matched = rowKeys.find((k) => cleanStr(k) === cleanCand || cleanStr(k).includes(cleanCand));
+    const matched = rowKeys.find((k) => cleanStr(k) === cleanCand);
     if (matched && row[matched] !== undefined && row[matched] !== null) {
-      return String(row[matched]).trim();
+      const val = String(row[matched]).trim();
+      if (val !== '') return val;
+    }
+  }
+  // Pass 2: substring match fallback
+  for (const cand of candidateHeaders) {
+    const cleanCand = cleanStr(cand);
+    const matched = rowKeys.find((k) => cleanStr(k).includes(cleanCand));
+    if (matched && row[matched] !== undefined && row[matched] !== null) {
+      const val = String(row[matched]).trim();
+      if (val !== '') return val;
     }
   }
   return '';
@@ -253,7 +264,8 @@ function extractCell(row: Record<string, any>, candidateHeaders: string[]): stri
  */
 export function parseAndValidateEtahaBulkExcel(
   fileBuffer: ArrayBuffer,
-  baselineSites: SiteRecord[]
+  baselineSites: SiteRecord[],
+  allowFullEdit: boolean = true
 ): EtahaValidationReport {
   const wb = XLSX.read(fileBuffer, { type: 'array' });
   const sheetName = wb.SheetNames.find((s) => s.includes('Details') || s.includes('الإتاحة') || s.includes('Etaha')) || wb.SheetNames[0];
@@ -298,6 +310,9 @@ export function parseAndValidateEtahaBulkExcel(
   let validCount = 0;
 
   rawRows.forEach((row, idx) => {
+    const hasAnyValue = Object.values(row).some((v) => String(v ?? '').trim() !== '');
+    if (!hasAnyValue) return;
+
     const rowNum = headerRowIndex + idx + 2;
 
     const siteCode = extractCell(row, ['code', 'كود المشروع', 'كود', 'sitecode']);
@@ -305,9 +320,9 @@ export function parseAndValidateEtahaBulkExcel(
     const clientName = extractCell(row, ['اسم العميل', 'العميل', 'client']);
     const branchName = extractCell(row, ['اسم الفرع', 'الفرع', 'branch']);
     const address = extractCell(row, ['العنوان', 'address']);
-    const sector = extractCell(row, ['القطاعات', 'القطاع', 'sector']);
+    const sector = extractCell(row, ['القطاعات', 'القطاع', 'رئاسة قطاعات التنفيذ', 'sector']);
     const generalAdmin = extractCell(row, ['الادارة العامة المنفذة', 'الإدارة العامة المنفذة', 'الإدارة العامة']);
-    const executionSector = extractCell(row, ['قطاع التنفيذ', 'executionsector']);
+    const executionSector = extractCell(row, ['قطاع التنفيذ', 'القطاع', 'القطاعات', 'executionsector', 'sector']);
     const governorate = extractCell(row, ['المحافظة', 'المحافظه', 'governorate']);
     const responsibility = extractCell(row, ['مسئوليه التنفيذ', 'مسؤولية التنفيذ']) || 'التنفيذ';
     const executionAdmin = extractCell(row, ['ادارة التنفيذ', 'إدارة التنفيذ', 'ادارة']);
@@ -339,8 +354,8 @@ export function parseAndValidateEtahaBulkExcel(
 
     const baseline = baselineMap.get((siteCode || '').toUpperCase());
 
-    // Compare immutable constants with baseline if baseline exists
-    if (baseline) {
+    // Compare immutable constants with baseline if constant-lock is active
+    if (baseline && !allowFullEdit) {
       if (clientName && baseline.rawRecord?.['اسم العميل'] && cleanStr(clientName) !== cleanStr(baseline.rawRecord['اسم العميل'])) {
         tamperedFields.push(`اسم العميل (القيمة المرفوعة: ${clientName} | الأصل: ${baseline.rawRecord['اسم العميل']})`);
       }
@@ -358,19 +373,21 @@ export function parseAndValidateEtahaBulkExcel(
     }
 
     const now = new Date().toISOString();
+    const resolvedSector = allowFullEdit ? (sector || executionSector || baseline?.rawRecord?.['القطاعات'] || '') : (baseline?.rawRecord?.['القطاعات'] || sector || executionSector);
+    const resolvedExecSector = allowFullEdit ? (executionSector || sector || baseline?.executionSector || '') : (baseline?.executionSector || executionSector || sector);
     const sanitizedRecord: EtahaRecord = {
       ...(baseline?.rawRecord || {}),
-      Code: baseline?.siteCode || siteCode,
+      Code: allowFullEdit ? siteCode : (baseline?.siteCode || siteCode),
       'المشروع': projectName,
-      'اسم العميل': baseline?.rawRecord?.['اسم العميل'] || clientName,
-      'اسم الفرع': baseline?.rawRecord?.['اسم الفرع'] || branchName,
-      'العنوان': baseline?.rawRecord?.['العنوان'] || address,
-      'القطاعات': baseline?.rawRecord?.['القطاعات'] || sector,
-      'الادارة العامة المنفذة': baseline?.generalAdmin || generalAdmin,
-      'قطاع التنفيذ': baseline?.executionSector || executionSector,
-      'المحافظة': baseline?.governorate || governorate,
-      'مسئوليه التنفيذ': baseline?.responsibility || responsibility,
-      'ادارة التنفيذ': baseline?.competentAdmin || executionAdmin,
+      'اسم العميل': allowFullEdit ? (clientName || baseline?.rawRecord?.['اسم العميل'] || '') : (baseline?.rawRecord?.['اسم العميل'] || clientName),
+      'اسم الفرع': allowFullEdit ? (branchName || baseline?.rawRecord?.['اسم الفرع'] || '') : (baseline?.rawRecord?.['اسم الفرع'] || branchName),
+      'العنوان': allowFullEdit ? (address || baseline?.rawRecord?.['العنوان'] || '') : (baseline?.rawRecord?.['العنوان'] || address),
+      'القطاعات': resolvedSector,
+      'الادارة العامة المنفذة': allowFullEdit ? (generalAdmin || baseline?.generalAdmin || '') : (baseline?.generalAdmin || generalAdmin),
+      'قطاع التنفيذ': resolvedExecSector,
+      'المحافظة': allowFullEdit ? (governorate || baseline?.governorate || '') : (baseline?.governorate || governorate),
+      'مسئوليه التنفيذ': allowFullEdit ? (responsibility || baseline?.responsibility || '') : (baseline?.responsibility || responsibility),
+      'ادارة التنفيذ': allowFullEdit ? (executionAdmin || baseline?.competentAdmin || '') : (baseline?.competentAdmin || executionAdmin),
       'اسم ورقم تليفون مدير الادارة': managerContact || baseline?.rawRecord?.['اسم ورقم تليفون مدير الادارة'] || '',
       '  Order Service': orderService || baseline?.rawRecord?.['  Order Service'] || '',
       'تاريخ السداد و البدء فى التنفيذ': startDate || baseline?.rawRecord?.['تاريخ السداد و البدء فى التنفيذ'] || baseline?.rawRecord?.['تاريخ السداد والبدء في التنفيذ'] || '',
@@ -384,7 +401,8 @@ export function parseAndValidateEtahaBulkExcel(
       'موقف التسليم': deliveryStatus,
       'المسار الخارجي': externalPath,
       'موقف اللحامات': splicingStatus,
-      _id: `ETAHA-${siteCode}`,
+      ...(sector || executionSector ? { _preserveExactSector: true } : {}),
+      _id: baseline?.rawRecord?._id || `ETAHA-${siteCode}`,
       _updatedAt: now,
     };
 

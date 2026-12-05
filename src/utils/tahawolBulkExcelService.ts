@@ -228,7 +228,8 @@ export function parseAndValidateTahawolBulkExcel(
 
     seenUploadCodes.add(codeUpper);
 
-    const execSector = extractByAliases(row, ['قطاع التنفيذ', 'القطاع', 'Sector', 'sector']);
+    const execSector = extractByAliases(row, ['قطاع التنفيذ', 'القطاع', 'القطاعات', 'رئاسة قطاعات التنفيذ', 'رئاسة القطاعات', 'Sector', 'sector']);
+    const sectorHead = extractByAliases(row, ['رئاسة القطاعات', 'رئاسة قطاعات التنفيذ']) || inferSectorHead(execSector);
     const ministry = extractByAliases(row, ['اسم الوزارة', 'الوزارة', 'Ministry']);
     const entity = extractByAliases(row, ['الجهة', 'الجهات', 'Entity']);
     const building = extractByAliases(row, ['المبنى', 'اسم الموقع', 'Site Name', 'site_name']);
@@ -251,13 +252,13 @@ export function parseAndValidateTahawolBulkExcel(
       'الكود': code,
       'Target': extractByAliases(row, ['Target', 'المستهدف']) || 'Target 2026',
       'المرحلة النهائية': extractByAliases(row, ['المرحلة النهائية', 'المرحلة']) || 'الرابعة',
-      'قطاع التنفيذ': execSector || 'قطاع عام',
+      'قطاع التنفيذ': execSector,
       'مسئولية المسار الداخلي': extractByAliases(row, ['مسئولية المسار الداخلي', 'مسؤولية المسار الداخلي']) || 'مسئولية العميل',
       'اسم الوزارة': ministry,
       'الجهات': entity,
       'الجهة': entity,
       'المحافظة': governorate,
-      'رئاسة القطاعات': inferSectorHead(execSector),
+      'رئاسة القطاعات': sectorHead,
       'الادارة العامة للتنفيذ': generalAdmin,
       'اداره التنفيذ المختصة': competentAdmin,
       'المبنى': building || `موقع تحول رقمي ${code}`,

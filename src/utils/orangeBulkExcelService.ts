@@ -248,11 +248,22 @@ function cleanKey(str: any): string {
 
 function extractCell(row: Record<string, any>, candidateHeaders: string[]): string {
   const rowKeys = Object.keys(row);
+  // Pass 1: exact normalized header match (skipping empty cells so subsequent aliases still resolve)
   for (const cand of candidateHeaders) {
     const cleanCand = cleanKey(cand);
-    const matched = rowKeys.find((k) => cleanKey(k) === cleanCand || cleanKey(k).includes(cleanCand));
+    const matched = rowKeys.find((k) => cleanKey(k) === cleanCand);
     if (matched && row[matched] !== undefined && row[matched] !== null) {
-      return String(row[matched]).trim();
+      const val = String(row[matched]).trim();
+      if (val !== '') return val;
+    }
+  }
+  // Pass 2: substring match fallback
+  for (const cand of candidateHeaders) {
+    const cleanCand = cleanKey(cand);
+    const matched = rowKeys.find((k) => cleanKey(k).includes(cleanCand));
+    if (matched && row[matched] !== undefined && row[matched] !== null) {
+      const val = String(row[matched]).trim();
+      if (val !== '') return val;
     }
   }
   return '';
@@ -263,7 +274,8 @@ function extractCell(row: Record<string, any>, candidateHeaders: string[]): stri
  */
 export async function parseAndValidateOrangeBulkExcel(
   fileBuffer: ArrayBuffer,
-  baselineSites: SiteRecord[]
+  baselineSites: SiteRecord[],
+  allowFullEdit: boolean = true
 ): Promise<OrangeValidationReport> {
   const wb = XLSX.read(fileBuffer, { type: 'array' });
   const sheetName = wb.SheetNames[0];
@@ -308,11 +320,14 @@ export async function parseAndValidateOrangeBulkExcel(
   let validCount = 0;
 
   rawRows.forEach((row, idx) => {
+    const hasAnyValue = Object.values(row).some((v) => String(v ?? '').trim() !== '');
+    if (!hasAnyValue) return;
+
     const rowNum = headerRowIndex + idx + 2;
 
     const siteCode = extractCell(row, ['site code', 'sitecode', 'كود الموقع', 'كود', 'code', 'hubid', 'site']);
-    const sector = extractCell(row, ['رئاسة قطاعات التنفيذ', 'رئاسة القطاعات', 'رئاسة القطاعات ', 'sector']);
-    const executionSector = extractCell(row, ['قطاع التنفيذ', 'executionsector']);
+    const sector = extractCell(row, ['رئاسة قطاعات التنفيذ', 'رئاسة القطاعات', 'رئاسة القطاعات ', 'القطاع', 'sector']);
+    const executionSector = extractCell(row, ['قطاع التنفيذ', 'القطاع', 'رئاسة قطاعات التنفيذ', 'executionsector', 'sector']);
     const areasSector = extractCell(row, ['قطاع المناطق', 'areasector']);
     const generalAreaAdmin = extractCell(row, ['الادارة العامة للمنطقة', 'منطقة']);
     const generalAdmin = extractCell(row, ['الادارة العامة لتنفيذ الشبكات', 'الادارة العامة للتنفيذ', 'الإدارة العامة لتنفيذ الشبكات', 'الادارة العامة']);
@@ -346,8 +361,8 @@ export async function parseAndValidateOrangeBulkExcel(
 
     const baseline = baselineMap.get((siteCode || '').toUpperCase());
 
-    // Compare immutable constants with baseline if baseline exists
-    if (baseline) {
+    // Compare immutable constants with baseline if constant-lock is active
+    if (baseline && !allowFullEdit) {
       if (sector && baseline.sector && cleanKey(sector) !== cleanKey(baseline.sector)) {
         tamperedFields.push(`رئاسة قطاعات التنفيذ (القيمة المرفوعة: ${sector} | الأصل: ${baseline.sector})`);
       }
@@ -365,28 +380,31 @@ export async function parseAndValidateOrangeBulkExcel(
     }
 
     const now = new Date().toISOString();
+    const resolvedSector = allowFullEdit ? (sector || executionSector || baseline?.sector || '') : (baseline?.sector || sector || executionSector);
+    const resolvedExecSector = allowFullEdit ? (executionSector || sector || baseline?.executionSector || '') : (baseline?.executionSector || executionSector || sector);
     const sanitizedRecord: OrangeRecord = {
       ...(baseline?.rawRecord || {}),
-      ' Site code': baseline?.siteCode || siteCode,
-      'Site code': baseline?.siteCode || siteCode,
-      'site code': baseline?.siteCode || siteCode,
-      site_code: baseline?.siteCode || siteCode,
-      'رئاسة قطاعات التنفيذ': baseline?.sector || sector,
-      'رئاسة القطاعات ': baseline?.sector || sector,
-      'قطاع التنفيذ': baseline?.executionSector || executionSector,
-      'قطاع المناطق': baseline?.subSector || areasSector,
-      'الادارة العامة للمنطقة': (baseline?.rawRecord && baseline.rawRecord['الادارة العامة للمنطقة']) || generalAreaAdmin,
-      'الادارة العامة لتنفيذ الشبكات': baseline?.generalAdmin || generalAdmin,
-      'الادارة العامة للتنفيذ': baseline?.generalAdmin || generalAdmin,
-      'ادارة التنفيذ الفرعية': baseline?.competentAdmin || competentAdmin,
-      'المنطقة': baseline?.competentAdmin || competentAdmin,
-      'مسئولية التنفيذ': baseline?.responsibility || responsibility,
-      'مسئوليه التنفيذ': baseline?.responsibility || responsibility,
-      'سنترال الربط': baseline?.central || central,
-      'المحافظه': baseline?.governorate || governorate,
-      'خطة': (baseline?.rawRecord && baseline.rawRecord['خطة']) || planYear,
-      'احدثيات خط العرض': baseline?.lat || lat,
-      'احدثيات خط الطول': baseline?.lng || lng,
+      ' Site code': allowFullEdit ? siteCode : (baseline?.siteCode || siteCode),
+      'Site code': allowFullEdit ? siteCode : (baseline?.siteCode || siteCode),
+      'site code': allowFullEdit ? siteCode : (baseline?.siteCode || siteCode),
+      site_code: allowFullEdit ? siteCode : (baseline?.siteCode || siteCode),
+      'رئاسة قطاعات التنفيذ': resolvedSector,
+      'رئاسة القطاعات ': resolvedSector,
+      'رئاسة القطاعات': resolvedSector,
+      'قطاع التنفيذ': resolvedExecSector,
+      'قطاع المناطق': allowFullEdit ? (areasSector || baseline?.subSector || '') : (baseline?.subSector || areasSector),
+      'الادارة العامة للمنطقة': allowFullEdit ? (generalAreaAdmin || baseline?.rawRecord?.['الادارة العامة للمنطقة'] || '') : ((baseline?.rawRecord && baseline.rawRecord['الادارة العامة للمنطقة']) || generalAreaAdmin),
+      'الادارة العامة لتنفيذ الشبكات': allowFullEdit ? (generalAdmin || baseline?.generalAdmin || '') : (baseline?.generalAdmin || generalAdmin),
+      'الادارة العامة للتنفيذ': allowFullEdit ? (generalAdmin || baseline?.generalAdmin || '') : (baseline?.generalAdmin || generalAdmin),
+      'ادارة التنفيذ الفرعية': allowFullEdit ? (competentAdmin || baseline?.competentAdmin || '') : (baseline?.competentAdmin || competentAdmin),
+      'المنطقة': allowFullEdit ? (competentAdmin || baseline?.competentAdmin || '') : (baseline?.competentAdmin || competentAdmin),
+      'مسئولية التنفيذ': allowFullEdit ? (responsibility || baseline?.responsibility || '') : (baseline?.responsibility || responsibility),
+      'مسئوليه التنفيذ': allowFullEdit ? (responsibility || baseline?.responsibility || '') : (baseline?.responsibility || responsibility),
+      'سنترال الربط': allowFullEdit ? (central || baseline?.central || '') : (baseline?.central || central),
+      'المحافظه': allowFullEdit ? (governorate || baseline?.governorate || '') : (baseline?.governorate || governorate),
+      'خطة': allowFullEdit ? (planYear || baseline?.rawRecord?.['خطة'] || '2026') : ((baseline?.rawRecord && baseline.rawRecord['خطة']) || planYear),
+      'احدثيات خط العرض': allowFullEdit ? (lat || baseline?.lat || '') : (baseline?.lat || lat),
+      'احدثيات خط الطول': allowFullEdit ? (lng || baseline?.lng || '') : (baseline?.lng || lng),
       // Editable values from uploaded sheet
       'التصنيف': classification,
       'التصنيف (مدني)': civilClassification || classification,
@@ -400,7 +418,8 @@ export async function parseAndValidateOrangeBulkExcel(
       'تاكيد التسليم للمنطقه': areaDelivery,
       'التصنيف (كهربي)': electricalClassification,
       'المرحله الكهربيه': electricalStage,
-      _id: `ORANGE-${siteCode}`,
+      ...(sector || executionSector ? { _preserveExactSector: true } : {}),
+      _id: baseline?.rawRecord?._id || `ORANGE-${siteCode}`,
       _updatedAt: now,
     };
 

@@ -863,7 +863,7 @@ export function useEtahaAPI() {
           'التصنيف': finalRec['التصنيف'] || finalRec.classification || finalRec['موقف التسليم'] || '',
           'الجهة': finalRec['الجهة'] || '',
           'السنترال': finalRec['سنترال الربط'] || finalRec.central || '',
-          'القطاع': finalRec['رئاسة قطاعات التنفيذ'] || finalRec.sector || '',
+          'القطاع': finalRec['قطاع التنفيذ'] || finalRec['القطاعات'] || finalRec['رئاسة قطاعات التنفيذ'] || finalRec.sector || '',
           'المحافظة': finalRec['المحافظه'] || finalRec.governorate || '',
           'الملاحظات': finalRec['الملاحظات'] || finalRec.notes || '',
           data: finalRec,

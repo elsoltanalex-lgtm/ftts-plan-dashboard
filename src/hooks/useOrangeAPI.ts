@@ -103,10 +103,13 @@ export function normalizeOrangeRecord(raw: any): OrangeRecord {
 
   const code = extractOrangeSiteCode(base);
   const siteName = extractOrangeSiteName(base);
-  const sec = normalizeSectorName(
+  const preserveExactSector = Boolean(base._preserveExactSector);
+  const rawSec = String(
     base['رئاسة قطاعات التنفيذ'] || base['رئاسة القطاعات '] || base['رئاسة القطاعات'] || base.sector || ''
-  );
-  const execSec = normalizeSectorName(base['قطاع التنفيذ'] || base.execution_sector || sec || '');
+  ).trim();
+  const rawExecSec = String(base['قطاع التنفيذ'] || base.execution_sector || rawSec || '').trim();
+  const sec = preserveExactSector ? rawSec : normalizeSectorName(rawSec);
+  const execSec = preserveExactSector ? rawExecSec : normalizeSectorName(rawExecSec);
   const central = String(base['سنترال الربط'] ?? base.central ?? '').trim();
   const governorate = String(base['المحافظه'] ?? base['المحافظة'] ?? base.governorate ?? '').trim();
   const status = normalizeOrangeStalledLabel(
@@ -198,17 +201,18 @@ export function mapOrangeRecordToSiteRecord(rawInput: OrangeRecord, index = 0): 
   const central = String(r['سنترال الربط'] || 'سنترال رئيسي').trim();
   const explicitName = extractOrangeSiteName(r);
   const displayName = explicitName || `موقع ${code} - ${central}`;
-  const sector = normalizeSectorName(
-    String(
-      r['قطاع التنفيذ'] ||
-      r['رئاسة قطاعات التنفيذ'] ||
-      r['رئاسة القطاعات '] ||
-      r['رئاسة القطاعات'] ||
-      'قطاع الشرقية'
-    ).trim()
-  ) || 'قطاع الشرقية';
+  const preserveExactSector = Boolean((r as any)._preserveExactSector);
+  const rawMainSec = String(
+    r['قطاع التنفيذ'] ||
+    r['رئاسة قطاعات التنفيذ'] ||
+    r['رئاسة القطاعات '] ||
+    r['رئاسة القطاعات'] ||
+    ''
+  ).trim();
+  const sector = (preserveExactSector ? rawMainSec : normalizeSectorName(rawMainSec)) || 'غير محدد';
   const generalAdmin = String(r['الادارة العامة لتنفيذ الشبكات'] || r['الادارة العامة للتنفيذ'] || r['الادارة العامة'] || 'الإدارة العامة لتنفيذ الشبكات').trim();
-  const subSector = normalizeSectorName(String(r['قطاع التنفيذ'] || r['قطاع المناطق'] || r['القطاع'] || 'إدارة مختصة').trim()) || 'إدارة مختصة';
+  const rawSubSec = String(r['قطاع التنفيذ'] || r['قطاع المناطق'] || r['القطاع'] || '').trim();
+  const subSector = (preserveExactSector ? rawSubSec : normalizeSectorName(rawSubSec)) || 'إدارة مختصة';
   const competentAdmin = String(r['ادارة التنفيذ الفرعية'] || r['الادارة العامة للمنطقة'] || r['المنطقة'] || 'إدارة المنطقة').trim();
   const obstacleReason = String(
     r['نوع المعوق المدني'] ||
@@ -235,7 +239,9 @@ export function mapOrangeRecordToSiteRecord(rawInput: OrangeRecord, index = 0): 
     generalAdmin, // الإدارة العامة للتنفيذ
     subSector, // الإدارة المختصة
     competentAdmin, // إدارة المنطقة
-    executionSector: normalizeSectorName(String(r['قطاع التنفيذ'] || '').trim()),
+    executionSector: preserveExactSector
+      ? String(r['قطاع التنفيذ'] || rawMainSec || '').trim()
+      : normalizeSectorName(String(r['قطاع التنفيذ'] || '').trim()),
     governorate: String(r['المحافظه'] || '').trim(),
     central,
     civilContractor: String(r['مسئولية التنفيذ'] || r['مسئوليه التنفيذ'] || 'التنفيذ').trim(),
@@ -473,10 +479,10 @@ export function useOrangeAPI() {
 
       let idx = isRenamingCode
         ? current.findIndex(
-            (r) =>
-              normalizeOrangeCodeKey(extractOrangeSiteCode(r)) === originalCodeKey ||
-              (record._id && r._id && String(r._id) === String(record._id))
-          )
+          (r) =>
+            normalizeOrangeCodeKey(extractOrangeSiteCode(r)) === originalCodeKey ||
+            (record._id && r._id && String(r._id) === String(record._id))
+        )
         : current.findIndex((r) => normalizeOrangeCodeKey(extractOrangeSiteCode(r)) === codeKey);
       if (idx < 0 && record._id && isUUID(record._id)) {
         idx = current.findIndex((r) => String(r._id || '') === String(record._id));
@@ -977,6 +983,10 @@ export function useOrangeAPI() {
         const payload: any = {
           site_code: code,
           'site code': code,
+          'Exc Sectores': finalRec['رئاسة قطاعات التنفيذ'] || finalRec['قطاع التنفيذ'] || '',
+          'Sectores': finalRec['رئاسة قطاعات التنفيذ'] || finalRec['قطاع التنفيذ'] || '',
+          'Exc sector': finalRec['قطاع التنفيذ'] || finalRec['رئاسة قطاعات التنفيذ'] || '',
+          'Sectore': finalRec['رئاسة قطاعات التنفيذ'] || finalRec['قطاع التنفيذ'] || '',
           'Site Status': finalRec['التصنيف (مدني)'] || finalRec['التصنيف'] || 'جاري',
           data: finalRec,
           updated_at: now,

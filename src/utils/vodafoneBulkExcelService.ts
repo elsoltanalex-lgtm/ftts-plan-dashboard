@@ -243,11 +243,22 @@ function cleanKey(str: any): string {
 
 function extractCell(row: Record<string, any>, candidateHeaders: string[]): string {
   const rowKeys = Object.keys(row);
+  // Pass 1: exact normalized header match (skipping empty cells so subsequent aliases still resolve)
   for (const cand of candidateHeaders) {
     const cleanCand = cleanKey(cand);
-    const matched = rowKeys.find((k) => cleanKey(k) === cleanCand || cleanKey(k).includes(cleanCand));
+    const matched = rowKeys.find((k) => cleanKey(k) === cleanCand);
     if (matched && row[matched] !== undefined && row[matched] !== null) {
-      return String(row[matched]).trim();
+      const val = String(row[matched]).trim();
+      if (val !== '') return val;
+    }
+  }
+  // Pass 2: substring match fallback
+  for (const cand of candidateHeaders) {
+    const cleanCand = cleanKey(cand);
+    const matched = rowKeys.find((k) => cleanKey(k).includes(cleanCand));
+    if (matched && row[matched] !== undefined && row[matched] !== null) {
+      const val = String(row[matched]).trim();
+      if (val !== '') return val;
     }
   }
   return '';
@@ -324,8 +335,8 @@ export function parseAndValidateVodafoneBulkExcel(
     const rowNum = headerRowIndex + idx + 2;
 
     const siteCode = extractCell(row, ['site code', 'sitecode', 'كود الموقع', 'كود', 'code', 'site']);
-    const sector = extractCell(row, ['رئاسة قطاعات التنفيذ', 'رئاسة القطاعات', 'القطاع', 'sector']);
-    const executionSector = extractCell(row, ['قطاع التنفيذ', 'executionsector']);
+    const sector = extractCell(row, ['رئاسة قطاعات التنفيذ', 'رئاسة القطاعات', 'القطاع', 'قطاع التنفيذ', 'sector']);
+    const executionSector = extractCell(row, ['قطاع التنفيذ', 'القطاع', 'رئاسة قطاعات التنفيذ', 'executionsector', 'sector']);
     const areasSector = extractCell(row, ['قطاع المناطق', 'areasector']);
     const generalAreaAdmin = extractCell(row, ['الادارة العامة للمنطقة', 'الإدارة العامة للمنطقة']);
     const generalAdmin = extractCell(row, ['الادارة العامة لتنفيذ الشبكات', 'الإدارة العامة لتنفيذ الشبكات', 'الادارة العامة للتنفيذ', 'الإدارة العامة للتنفيذ', 'الادارة العامة']);
@@ -379,7 +390,7 @@ export function parseAndValidateVodafoneBulkExcel(
     }
 
     const now = new Date().toISOString();
-    const resolvedSector = allowFullEdit ? (sector || baseline?.sector || '') : (baseline?.sector || sector);
+    const resolvedSector = allowFullEdit ? (sector || executionSector || baseline?.sector || '') : (baseline?.sector || sector || executionSector);
     const resolvedExecSector = allowFullEdit ? (executionSector || resolvedSector || baseline?.executionSector || '') : (baseline?.executionSector || executionSector);
     const resolvedAreasSector = allowFullEdit ? (areasSector || baseline?.subSector || '') : (baseline?.subSector || areasSector);
     const resolvedGeneralArea = allowFullEdit ? (generalAreaAdmin || baseline?.rawRecord?.['الادارة العامة للمنطقة'] || '') : (baseline?.rawRecord?.['الادارة العامة للمنطقة'] || generalAreaAdmin);
@@ -422,6 +433,7 @@ export function parseAndValidateVodafoneBulkExcel(
       'تاكيد التسليم للمنطقه': areaDelivery,
       'التصنيف (كهربي)': electricalClassification,
       'المرحله الكهربيه': electricalStage,
+      ...(sector || executionSector ? { _preserveExactSector: true } : {}),
       _id: baseline?.rawRecord?._id || `VODAFONE-${siteCode}`,
       _updatedAt: now,
     };

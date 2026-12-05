@@ -112,7 +112,7 @@ export function normalizeSectorName(sector?: string | null): string {
  */
 export function getCanonicalSiteSector(site: any, isEtahaOrTahawol = false): string {
   if (!site || typeof site !== 'object') return 'غير محدد';
-  const raw = (site.rawRecord && typeof site.rawRecord === 'object' ? site.rawRecord : {}) as Record<string, any>;
+  const raw = (site.rawRecord && typeof site.rawRecord === 'object' ? site.rawRecord : site) as Record<string, any>;
 
   if (isEtahaOrTahawol) {
     const etahaSec = String(
@@ -120,6 +120,9 @@ export function getCanonicalSiteSector(site: any, isEtahaOrTahawol = false): str
         raw['قطاع التنفيذ'] ||
         site.sector ||
         raw['القطاعات'] ||
+        raw['رئاسة القطاعات'] ||
+        raw['رئاسة قطاعات التنفيذ'] ||
+        raw['القطاع'] ||
         ''
     )
       .replace(/\s+/g, ' ')
@@ -143,6 +146,7 @@ export function getCanonicalSiteSector(site: any, isEtahaOrTahawol = false): str
       raw['رئاسة القطاعات '] ||
       raw['رئاسة القطاعات'] ||
       raw['القطاعات'] ||
+      raw['القطاع'] ||
       raw['Sectore'] ||
       raw['Sectores'] ||
       ''
@@ -163,6 +167,10 @@ export function getCanonicalSiteSector(site: any, isEtahaOrTahawol = false): str
     (site.company === 'Orange' || isCombinedParentHeader) && rawExec && rawExec !== 'غير محدد'
       ? rawExec
       : rawMain || rawExec;
+
+  if ((site._preserveExactSector || raw._preserveExactSector) && chosen) {
+    return chosen;
+  }
 
   const normalized = normalizeSectorName(chosen);
   return normalized || chosen || 'غير محدد';

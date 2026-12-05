@@ -48,10 +48,16 @@ export function normalizeRecord(row: Record<string, any>): WeRecord {
   const docName = base['المستند'] || row['المستند'] || (docUrl ? `Doc-${siteCode}.pdf` : '');
   const isSpecial = isWeSpecialTarget(row);
 
-  const normExcSector = normalizeSectorName(base['Exc sector'] || row['Exc sector'] || base['قطاع التنفيذ'] || row['قطاع التنفيذ'] || '');
-  const normSectores = normalizeSectorName(base['Sectores'] || row['Sectores'] || normExcSector);
-  const normSectore = normalizeSectorName(base['Sectore'] || row['Sectore'] || normExcSector);
-  const normPresidency = normalizeSectorName(base['رئاسة قطاعات التنفيذ'] || row['رئاسة قطاعات التنفيذ'] || base['Exc Sectores'] || row['Exc Sectores'] || '');
+  const preserveExactSector = Boolean(base._preserveExactSector || row._preserveExactSector);
+  const rawExcSector = String(base['Exc sector'] || row['Exc sector'] || base['قطاع التنفيذ'] || row['قطاع التنفيذ'] || '').trim();
+  const rawSectores = String(base['Sectores'] || row['Sectores'] || rawExcSector).trim();
+  const rawSectore = String(base['Sectore'] || row['Sectore'] || rawExcSector).trim();
+  const rawPresidency = String(base['رئاسة قطاعات التنفيذ'] || row['رئاسة قطاعات التنفيذ'] || base['Exc Sectores'] || row['Exc Sectores'] || '').trim();
+
+  const normExcSector = preserveExactSector ? rawExcSector : normalizeSectorName(rawExcSector);
+  const normSectores = preserveExactSector ? rawSectores : normalizeSectorName(rawSectores);
+  const normSectore = preserveExactSector ? rawSectore : normalizeSectorName(rawSectore);
+  const normPresidency = preserveExactSector ? rawPresidency : normalizeSectorName(rawPresidency);
 
   return {
     ...row,
@@ -691,22 +697,34 @@ export async function saveRecord(
       ? { ...fullData, attachmentUrl: '' }
       : fullData;
 
-    const buildSafePayload = (dataObj: WeRecord): Record<string, any> => ({
-      site_code: siteCode,
-      'site code': siteCode,
-      'Exc Sectores': record['Exc Sectores'] || record['Exc sector'] || '',
-      'Sectores': record['Sectores'] || record['Exc sector'] || '',
-      'Exc sector': record['Exc sector'] || record['Sectores'] || '',
-      'Sectore': record['Sectore'] || record['Exc sector'] || '',
-      'Exc Zone': record['Exc Zone'] || record['Zone'] || '',
-      'Zone': record['Zone'] || record['Exc Zone'] || '',
-      'Type': record['Type'] || '',
-      'Site Status': record['Site Status'] || record['التصنيف'] || '',
-      'NLongitude': record['NLongitude'] || '',
-      'NLatitude': record['NLatitude'] || '',
-      data: dataObj,
-      updated_at: now,
-    });
+    const buildSafePayload = (dataObj: WeRecord): Record<string, any> => {
+      const resolvedSector = String(
+        record['Exc Sectores'] ||
+          record['Sectores'] ||
+          record['Exc sector'] ||
+          record['Sectore'] ||
+          (record as any)['رئاسة قطاعات التنفيذ'] ||
+          (record as any)['قطاع التنفيذ'] ||
+          (record as any).sector ||
+          ''
+      ).trim();
+      return {
+        site_code: siteCode,
+        'site code': siteCode,
+        'Exc Sectores': record['Exc Sectores'] || record['Exc sector'] || resolvedSector,
+        'Sectores': record['Sectores'] || record['Exc sector'] || resolvedSector,
+        'Exc sector': record['Exc sector'] || record['Sectores'] || resolvedSector,
+        'Sectore': record['Sectore'] || record['Exc sector'] || resolvedSector,
+        'Exc Zone': record['Exc Zone'] || record['Zone'] || '',
+        'Zone': record['Zone'] || record['Exc Zone'] || '',
+        'Type': record['Type'] || '',
+        'Site Status': record['Site Status'] || record['التصنيف'] || '',
+        'NLongitude': record['NLongitude'] || '',
+        'NLatitude': record['NLatitude'] || '',
+        data: dataObj,
+        updated_at: now,
+      };
+    };
 
     // Candidate payloads: first with full attachment, then without inline Base64 data URL if payload was rejected
     const payloadVariants: Record<string, any>[] = [buildSafePayload(cloudData)];

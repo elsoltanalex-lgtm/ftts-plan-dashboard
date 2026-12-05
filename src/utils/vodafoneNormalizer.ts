@@ -141,8 +141,13 @@ export function normalizeVodafoneRecord(raw: any): VodafoneRecord {
     base['قطاع التنفيذ'] ?? base.execution_sector ?? base['Exc sector'] ?? base['Exc Sectores'] ?? ''
   ).trim();
 
-  const canonSector = normalizeSectorName(rawSector || rawExecSector);
-  const canonExecSector = normalizeSectorName(rawExecSector || rawSector);
+  const preserveExactSector = Boolean(base._preserveExactSector);
+  const canonSector = preserveExactSector
+    ? rawSector || rawExecSector
+    : normalizeSectorName(rawSector || rawExecSector);
+  const canonExecSector = preserveExactSector
+    ? rawExecSector || rawSector
+    : normalizeSectorName(rawExecSector || rawSector);
 
   const central = String(base['سنترال الربط'] ?? base.central ?? base.exchange ?? '').trim();
   const governorate = String(base['المحافظه'] ?? base['المحافظة'] ?? base.governorate ?? '').trim();

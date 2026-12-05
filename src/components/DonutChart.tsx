@@ -190,7 +190,7 @@ export const DonutChart: React.FC<DonutChartProps> = ({
         const map: Record<string, number> = {};
 
         filtered.forEach((s) => {
-          const sec = String(s.sector || 'قطاع عام').trim();
+          const sec = String(s.sector || 'غير محدد').trim();
           map[sec] = (map[sec] || 0) + 1;
         });
 
@@ -607,51 +607,51 @@ export const DonutChart: React.FC<DonutChartProps> = ({
                 الموقف العام {!isSectorAll ? `(${activeSector})` : '(كافة القطاعات)'}
               </button>
 
-          {drillLevel >= 1 && (
-            <>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <button
-                onClick={() => {
-                  setDrillLevel(1);
-                  setDrilledSector('');
-                  setDrilledGeneralAdmin('');
-                  setDrilledCompetentAdmin('');
-                  setHoveredSlice(null);
-                }}
-                className={`hover:text-purple-700 transition cursor-pointer font-bold ${drillLevel === 1 ? 'text-purple-800' : 'text-slate-600'
-                  }`}
-              >
-                {drilledStatus} {isSectorAll ? '(القطاعات)' : '(الإدارات العامة)'}
-              </button>
-            </>
-          )}
+              {drillLevel >= 1 && (
+                <>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <button
+                    onClick={() => {
+                      setDrillLevel(1);
+                      setDrilledSector('');
+                      setDrilledGeneralAdmin('');
+                      setDrilledCompetentAdmin('');
+                      setHoveredSlice(null);
+                    }}
+                    className={`hover:text-purple-700 transition cursor-pointer font-bold ${drillLevel === 1 ? 'text-purple-800' : 'text-slate-600'
+                      }`}
+                  >
+                    {drilledStatus} {isSectorAll ? '(القطاعات)' : '(الإدارات العامة)'}
+                  </button>
+                </>
+              )}
 
-          {drillLevel >= 2 && (
-            <>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <button
-                onClick={() => {
-                  setDrillLevel(2);
-                  setDrilledGeneralAdmin('');
-                  setDrilledCompetentAdmin('');
-                  setHoveredSlice(null);
-                }}
-                className={`hover:text-purple-700 transition cursor-pointer font-bold ${drillLevel === 2 ? 'text-purple-800' : 'text-slate-600'
-                  }`}
-              >
-                {isSectorAll ? `${drilledSector} (الإدارات العامة)` : `${drilledGeneralAdmin} (إدارات التنفيذ المختصة)`}
-              </button>
-            </>
-          )}
+              {drillLevel >= 2 && (
+                <>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <button
+                    onClick={() => {
+                      setDrillLevel(2);
+                      setDrilledGeneralAdmin('');
+                      setDrilledCompetentAdmin('');
+                      setHoveredSlice(null);
+                    }}
+                    className={`hover:text-purple-700 transition cursor-pointer font-bold ${drillLevel === 2 ? 'text-purple-800' : 'text-slate-600'
+                      }`}
+                  >
+                    {isSectorAll ? `${drilledSector} (الإدارات العامة)` : `${drilledGeneralAdmin} (إدارات التنفيذ المختصة)`}
+                  </button>
+                </>
+              )}
 
-          {drillLevel >= 3 && isSectorAll && (
-            <>
-              <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <span className="text-purple-900 font-extrabold truncate">
-                {drilledGeneralAdmin} (إدارات التنفيذ المختصة)
-              </span>
-            </>
-          )}
+              {drillLevel >= 3 && isSectorAll && (
+                <>
+                  <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span className="text-purple-900 font-extrabold truncate">
+                    {drilledGeneralAdmin} (إدارات التنفيذ المختصة)
+                  </span>
+                </>
+              )}
             </>
           )}
         </div>
