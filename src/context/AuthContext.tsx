@@ -239,7 +239,7 @@ interface AuthContextType {
   cloudUsersSynced: boolean;
   refreshUsers: () => Promise<void>;
   createUser: (input: CreateUserInput) => Promise<{ success: boolean; error?: string }>;
-  updateUser: (userId: string, updates: UpdateUserInput) => Promise<{ success: boolean; error?: string }>;
+  updateUser: (userId: string, updates: UpdateUserInput) => Promise<{ success: boolean; cloudSynced?: boolean; error?: string }>;
   changeUserPassword: (userId: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
   deleteUser: (userId: string) => Promise<{ success: boolean; error?: string }>;
   isUserManagementOpen: boolean;
@@ -255,6 +255,8 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 async function fetchUsersFromSupabase(): Promise<ManagedUser[] | null> {
   // 1. Try dedicated `app_users` table first (prioritizing live fallback DB fzdmdvgmorzifysygkhp.supabase.co)
+  let appUsersMapped: ManagedUser[] | null = null;
+  let hasMissingPermCols = false;
   for (const client of supabaseClients) {
     try {
       const { data, error } = await client.from(USERS_TABLE_NAME).select('*').limit(500);
@@ -268,6 +270,9 @@ async function fetchUsersFromSupabase(): Promise<ManagedUser[] | null> {
               ? (row.role || payload.role)
               : 'viewer') as UserRole;
             const rawAllowed = row.allowed_sectors ?? payload.allowedSectors ?? payload.allowed_sectors;
+            if (row.allowed_sectors === undefined || row.can_add === undefined || row.can_edit === undefined) {
+              hasMissingPermCols = true;
+            }
             const allowedSectors = Array.isArray(rawAllowed) && rawAllowed.length > 0
               ? rawAllowed.map((s: any) => String(s || '').trim()).filter(Boolean)
               : [String(row.sector || payload.sector || 'ALL')];
@@ -292,30 +297,60 @@ async function fetchUsersFromSupabase(): Promise<ManagedUser[] | null> {
             } as ManagedUser;
           })
           .filter(Boolean) as ManagedUser[];
-        return mapped;
+        appUsersMapped = mapped;
+        break;
       }
     } catch {
       // try next client
     }
   }
 
-  // 2. Live cloud fallback via reserved sentinel record in `we_records` so cross-device sync works immediately even before SQL migration
-  for (const client of [supabaseFallback, ...supabaseClients]) {
-    try {
-      const { data, error } = await client
-        .from('we_records')
-        .select('id, data')
-        .eq('id', SYNC_APP_USERS_ID)
-        .maybeSingle();
-      if (!error && data && data.data && Array.isArray(data.data.users)) {
-        return data.data.users as ManagedUser[];
+  // 2. Live cloud sentinel record in `we_records` (`SYNC_APP_USERS_ID`) — serves both as fallback
+  // when `app_users` table is unavailable AND enriches granular permission fields if `app_users`
+  // lacks `allowed_sectors` / `can_add` / `can_edit` / `can_delete` columns.
+  let sentinelUsers: ManagedUser[] | null = null;
+  if (appUsersMapped === null || hasMissingPermCols) {
+    for (const client of [supabaseFallback, ...supabaseClients]) {
+      try {
+        const { data, error } = await client
+          .from('we_records')
+          .select('id, data')
+          .eq('id', SYNC_APP_USERS_ID)
+          .maybeSingle();
+        if (!error && data && data.data && Array.isArray(data.data.users)) {
+          sentinelUsers = data.data.users as ManagedUser[];
+          break;
+        }
+      } catch {
+        // continue
       }
-    } catch {
-      // continue
     }
   }
 
-  return null;
+  if (appUsersMapped !== null) {
+    if (sentinelUsers && sentinelUsers.length > 0 && hasMissingPermCols) {
+      const sentinelById = new Map<string, ManagedUser>();
+      sentinelUsers.forEach((su) => {
+        if (su?.id) sentinelById.set(String(su.id), su);
+        if (su?.username) sentinelById.set(`u:${normalizeIdentifier(su.username)}`, su);
+      });
+      return appUsersMapped.map((u) => {
+        const sMatch = sentinelById.get(String(u.id)) || sentinelById.get(`u:${normalizeIdentifier(u.username)}`);
+        if (!sMatch) return u;
+        return {
+          ...u,
+          allowedSectors: Array.isArray(sMatch.allowedSectors) && sMatch.allowedSectors.length > 0 ? sMatch.allowedSectors : u.allowedSectors,
+          sector: sMatch.sector || u.sector,
+          canAdd: typeof sMatch.canAdd === 'boolean' ? sMatch.canAdd : u.canAdd,
+          canEdit: typeof sMatch.canEdit === 'boolean' ? sMatch.canEdit : u.canEdit,
+          canDelete: typeof sMatch.canDelete === 'boolean' ? sMatch.canDelete : u.canDelete,
+        };
+      });
+    }
+    return appUsersMapped;
+  }
+
+  return sentinelUsers;
 }
 
 async function mirrorUsersToCloudSentinel(users: ManagedUser[]): Promise<boolean> {
@@ -502,10 +537,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.removeItem(SESSION_STORAGE_KEY);
       return;
     }
+    const matchAllowed = normalizeUserAllowedSectors(match, match.role);
+    const matchCanAdd = match.role === 'admin' ? true : Boolean(match.canAdd);
+    const matchCanEdit = match.role === 'admin' ? true : Boolean(match.canEdit);
+    const matchCanDelete = match.role === 'admin' ? true : Boolean(match.canDelete);
     if (
       match.role !== user.role ||
       match.displayName !== user.displayName ||
-      match.sector !== user.sector
+      match.sector !== user.sector ||
+      matchCanAdd !== Boolean(user.canAdd) ||
+      matchCanEdit !== Boolean(user.canEdit) ||
+      matchCanDelete !== Boolean(user.canDelete) ||
+      JSON.stringify(matchAllowed) !== JSON.stringify(user.allowedSectors)
     ) {
       const updatedSession = toAuthUser(match);
       setUser(updatedSession);
@@ -674,7 +717,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: true };
   }, []);
 
-  const updateUser = useCallback(async (userId: string, updates: UpdateUserInput): Promise<{ success: boolean; error?: string }> => {
+  const updateUser = useCallback(async (userId: string, updates: UpdateUserInput): Promise<{ success: boolean; cloudSynced?: boolean; error?: string }> => {
     const current = loadLocalUsers();
     const target = current.find((u) => u.id === userId);
     if (!target) return { success: false, error: 'المستخدم غير موجود' };
@@ -724,9 +767,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     const synced = await upsertUserToSupabase(updatedUser, next);
-    if (synced) setCloudUsersSynced(true);
+    setCloudUsersSynced(synced);
 
-    return { success: true };
+    return { success: true, cloudSynced: synced };
   }, []);
 
   const changeUserPassword = useCallback(async (userId: string, newPassword: string): Promise<{ success: boolean; error?: string }> => {
@@ -750,9 +793,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setManagedUsers(next);
 
     const synced = await upsertUserToSupabase(updatedUser, next);
-    if (synced) setCloudUsersSynced(true);
+    setCloudUsersSynced(synced);
 
-    return { success: true };
+    return { success: true, cloudSynced: synced };
   }, []);
 
   const deleteUser = useCallback(async (userId: string): Promise<{ success: boolean; error?: string }> => {
