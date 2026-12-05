@@ -325,6 +325,14 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         المستند: matchedSite.documentRef || matchedSite.documentName || (matchedSite.documentUrl ? `Doc-Orange-${matchedSite.siteCode}.pdf` : ''),
         documentUrl: matchedSite.documentUrl || matchedSite.attachmentUrl || '',
         'التاريخ المتوقع للانتهاء': matchedSite.expectedDate || '',
+        'تاريخ التسليم': String(
+          matchedSite.deliveryDate ||
+          rawRec['تاريخ التسليم'] ||
+          rawRec['تاريخ التسليم '] ||
+          rawRec['التاريخ الفعلى للانتهاء'] ||
+          rawRec['التاريخ الفعلي للانتهاء'] ||
+          ''
+        ).slice(0, 10),
         الملاحظات: matchedSite.notes || '',
         _id: validRawUuid || matchedSite.id,
       };
@@ -373,6 +381,8 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       'احدثيات خط العرض': '',
       'احدثيات خط الطول': '',
       'التاريخ المتوقع للانتهاء': `${new Date().getFullYear()}-12-31`,
+      'تاريخ التسليم': '',
+      deliveryDate: '',
       'التصنيف (مدني)': 'جاري المعاينة',
       'التصنيف': 'جاري المعاينة',
       'تاكيد التسليم للمنطقه': 'لم يتم التسليم',
@@ -419,6 +429,14 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         (initialRecord as any)['أسباب المعوق'] ||
         ''
       ).trim();
+      const initialDelDate = String(
+        initialRecord['تاريخ التسليم'] ||
+        (initialRecord as any)['تاريخ التسليم '] ||
+        (initialRecord as any).deliveryDate ||
+        initialRecord['التاريخ الفعلى للانتهاء'] ||
+        (initialRecord as any)['التاريخ الفعلي للانتهاء'] ||
+        ''
+      ).slice(0, 10);
       setFormData({
         ...initialRecord,
         ...(canonSec ? {
@@ -430,6 +448,8 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
+        'تاريخ التسليم': initialDelDate,
+        deliveryDate: initialDelDate,
         'التصنيف (مدني)': normalizeOrangeClassification(initialRecord['التصنيف (مدني)'] || initialRecord['التصنيف']),
         'نوع المعوق المدني': hydratedInitialReason,
       });
@@ -601,8 +621,19 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         ? String(formData['توضيح تفاصيل المعوق و المتعذر '] || (formData as any).obstacleDetails || '').trim()
         : '';
 
+      const manualDelDate = String(
+        formData['تاريخ التسليم'] ||
+        (formData as any)['تاريخ التسليم '] ||
+        (formData as any).deliveryDate ||
+        formData['التاريخ الفعلى للانتهاء'] ||
+        ''
+      ).trim().slice(0, 10);
+
       const payload: OrangeRecord = {
         ...formData,
+        'تاريخ التسليم': manualDelDate,
+        'التاريخ الفعلى للانتهاء': manualDelDate,
+        deliveryDate: manualDelDate,
         ...(existingUuid ? { _id: existingUuid } : {}),
         ...(isRenamingCode ? { _originalSiteCode: originalCode } : {}),
         'Site code': finalCode,
@@ -1089,7 +1120,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                   </h3>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   {/* Classification Dropdown */}
                   <div>
                     <label className="text-xs font-bold text-slate-800 flex items-center justify-between mb-1.5">
@@ -1123,6 +1154,35 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                       <option value="لم يتم التسليم لاورنچ">لم يتم التسليم لاورنچ</option>
                       <option value="تم التسليم لاورنچ">تم التسليم لاورنچ</option>
                     </select>
+                  </div>
+
+                  {/* Delivery Date */}
+                  <div>
+                    <label className="text-xs font-bold text-slate-800 flex items-center justify-between mb-1.5">
+                      <span>تاريخ التسليم</span>
+                      <span className="text-slate-400 font-normal text-[10px]">اختياري</span>
+                    </label>
+                    <input
+                      type="date"
+                      name="تاريخ التسليم"
+                      value={String(
+                        formData['تاريخ التسليم'] ||
+                        (formData as any)['تاريخ التسليم '] ||
+                        (formData as any).deliveryDate ||
+                        formData['التاريخ الفعلى للانتهاء'] ||
+                        ''
+                      ).slice(0, 10)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFormData((prev) => ({
+                          ...prev,
+                          'تاريخ التسليم': val,
+                          'التاريخ الفعلى للانتهاء': val,
+                          deliveryDate: val,
+                        }));
+                      }}
+                      className="w-full bg-white border-2 border-slate-300 rounded-xl px-3.5 py-2 text-sm font-mono font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-orange-400 shadow-xs"
+                    />
                   </div>
                 </div>
 

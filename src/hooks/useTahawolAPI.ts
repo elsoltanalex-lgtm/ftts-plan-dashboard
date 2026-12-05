@@ -371,8 +371,18 @@ export function mapTahawolRecordToSiteRecord(r: TahawolRecord, index = 0): SiteR
     deliveryArea: deliveryStatus || '',
     externalPath,
     internalPath,
-    deliveryDate: String(d['تاريخ تنفيذ المسار الداخلي'] || d['تاريخ تنفيذ المسار الخارجي'] || '').trim(),
+    deliveryDate: String(
+      d['تاريخ التسليم'] ||
+      d['تاريخ التسليم '] ||
+      d.deliveryDate ||
+      d.delivery_date ||
+      d['تاريخ تنفيذ المسار الداخلي'] ||
+      d['تاريخ تنفيذ المسار الخارجي'] ||
+      ''
+    ).trim(),
     expectedDate: String(d['تاريخ التكليف'] || '').trim() || '2026-12-31',
+    createdAt: String(d._createdAt || d.created_at || '').trim() || undefined,
+    updatedAt: String(d._lastModifiedAt || d._updatedAt || d.updated_at || '').trim() || undefined,
     progressPercent,
     notes,
     specialTarget: isSpecial,
@@ -412,7 +422,14 @@ export function useTahawolAPI() {
                       ? row.tags
                       : rowData.tags ?? row.tags ?? prev.tags
                   );
-                  baseMap.set(code, { ...prev, ...rowData, 'الكود': code, tags: mergedTags });
+                  baseMap.set(code, {
+                    ...prev,
+                    ...rowData,
+                    'الكود': code,
+                    tags: mergedTags,
+                    ...(row.created_at ? { _createdAt: row.created_at } : {}),
+                    ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
+                  });
                 }
               });
               const merged = Array.from(baseMap.values()).filter((r) => {
@@ -437,7 +454,7 @@ export function useTahawolAPI() {
           let dtErr: any = null;
           const withTagsRes = await client
             .from('we_records')
-            .select('id, site_code, tags, data, updated_at')
+            .select('id, site_code, tags, data, created_at, updated_at')
             .ilike('site_code', 'DT-%')
             .limit(5000);
           if (!withTagsRes.error) {
@@ -445,7 +462,7 @@ export function useTahawolAPI() {
           } else {
             const fallbackRes = await client
               .from('we_records')
-              .select('id, site_code, data, updated_at')
+              .select('id, site_code, data, created_at, updated_at')
               .ilike('site_code', 'DT-%')
               .limit(5000);
             dtRows = fallbackRes.data;
@@ -469,7 +486,15 @@ export function useTahawolAPI() {
                     ? row.tags
                     : rowData.tags ?? row.tags ?? prev.tags
                 );
-                baseMap.set(upper, { ...prev, ...rowData, 'الكود': cleanCode, tags: mergedTags, _id: row.id || prev._id });
+                baseMap.set(upper, {
+                  ...prev,
+                  ...rowData,
+                  'الكود': cleanCode,
+                  tags: mergedTags,
+                  _id: row.id || prev._id,
+                  ...(row.created_at ? { _createdAt: row.created_at } : {}),
+                  ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
+                });
               }
             });
             const merged = Array.from(baseMap.values()).filter((r) => {

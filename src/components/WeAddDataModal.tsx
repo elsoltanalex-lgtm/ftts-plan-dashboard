@@ -1397,6 +1397,9 @@ function lookupWeCompAdminsByGenAdmin(genAdmin: string): string[] | undefined {
       'اسباب التعذر': 'لا يوجد تعذر',
       'خطة': new Date().getFullYear().toString(),
       'التاريخ المتوقع للانتهاء': `${new Date().getFullYear()}-12-31`,
+      'تاريخ التسليم': '',
+      'التاريخ الفعلى للانتهاء': '',
+      deliveryDate: '',
     };
 
     setMasterRecord(blank);
@@ -1702,6 +1705,24 @@ function lookupWeCompAdminsByGenAdmin(genAdmin: string): string[] | undefined {
         'اسباب التعذر': normalizeWeObstacleReason(initialRecord['اسباب التعذر'] || (initialRecord as any)['اسباب التعّذر'] || inMemorySite?.obstacleReason || ''),
         'الملاحظات': initialRecord['الملاحظات'] || inMemorySite?.notes || '',
         'التاريخ المتوقع للانتهاء': initialRecord['التاريخ المتوقع للانتهاء'] || inMemorySite?.expectedDate || '',
+        'تاريخ التسليم': String(
+          initialRecord['تاريخ التسليم'] ||
+          (initialRecord as any)['تاريخ التسليم '] ||
+          initialRecord['التاريخ الفعلى للانتهاء'] ||
+          (initialRecord as any)['التاريخ الفعلي للانتهاء'] ||
+          (initialRecord as any).deliveryDate ||
+          inMemorySite?.deliveryDate ||
+          ''
+        ).slice(0, 10),
+        'التاريخ الفعلى للانتهاء': String(
+          initialRecord['التاريخ الفعلى للانتهاء'] ||
+          (initialRecord as any)['التاريخ الفعلي للانتهاء'] ||
+          initialRecord['تاريخ التسليم'] ||
+          (initialRecord as any)['تاريخ التسليم '] ||
+          (initialRecord as any).deliveryDate ||
+          inMemorySite?.deliveryDate ||
+          ''
+        ).slice(0, 10),
       };
       if (docVal) {
         normRecord['المستند'] = docVal;
@@ -1917,14 +1938,19 @@ function lookupWeCompAdminsByGenAdmin(genAdmin: string): string[] | undefined {
         dataToSave['Exc Sectores'] = user.sector;
       }
 
-      // Record actual completion date when status transitions to Completed / Fiber Active if not already set
-      const savedClassification = String(dataToSave['التصنيف'] || '').trim();
-      if (
-        (savedClassification === 'تم الانتهاء' || savedClassification === 'تم التشغيل فايبر') &&
-        !String(dataToSave['التاريخ الفعلى للانتهاء'] || '').trim()
-      ) {
-        dataToSave['التاريخ الفعلى للانتهاء'] = new Date().toISOString().slice(0, 10);
-      }
+      // Sync manual "تاريخ التسليم" aliases without fabricating a manual date if left blank
+      // (blank values safely fall back to system entry/record timestamp in charts & tooltips)
+      const manualDeliveryDate = String(
+        dataToSave['تاريخ التسليم'] ||
+        (dataToSave as any)['تاريخ التسليم '] ||
+        dataToSave['التاريخ الفعلى للانتهاء'] ||
+        (dataToSave as any)['التاريخ الفعلي للانتهاء'] ||
+        (dataToSave as any).deliveryDate ||
+        ''
+      ).trim().slice(0, 10);
+      dataToSave['تاريخ التسليم'] = manualDeliveryDate;
+      dataToSave['التاريخ الفعلى للانتهاء'] = manualDeliveryDate;
+      (dataToSave as any).deliveryDate = manualDeliveryDate;
 
       // Ensure any in-flight or pending attachment upload completes safely without ever blocking record save
       if (uploadPromiseRef.current) {
@@ -2739,17 +2765,17 @@ function lookupWeCompAdminsByGenAdmin(genAdmin: string): string[] | undefined {
                               </h4>
                             </div>
                             <span className="text-[11px] bg-emerald-200 text-emerald-900 px-2.5 py-0.5 rounded-full font-bold">
-                              التاريخ الفعلي + الملاحظات (باقي الحقول مغلقة)
+                              تاريخ التسليم + الملاحظات (باقي الحقول مغلقة)
                             </span>
                           </div>
 
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                            {/* خانة التاريخ الفعلي */}
+                            {/* خانة تاريخ التسليم */}
                             <div className="flex flex-col">
                               <label className="text-xs font-bold text-slate-800 mb-1.5 flex items-center justify-between">
                                 <span className="flex items-center gap-1.5">
-                                  <span>📅 خانة التاريخ الفعلي</span>
-                                  <span className="text-slate-400 text-[11px] font-normal">(Actual Date)</span>
+                                  <span>📅 تاريخ التسليم</span>
+                                  <span className="text-slate-400 text-[11px] font-normal">(Delivery Date)</span>
                                 </span>
                                 <span className="text-emerald-700 text-[10px] font-bold bg-emerald-100 px-2 py-0.2 rounded-full">
                                   مفتوح للتعديل
@@ -2757,14 +2783,32 @@ function lookupWeCompAdminsByGenAdmin(genAdmin: string): string[] | undefined {
                               </label>
                               <input
                                 type="date"
-                                name="التاريخ الفعلى للانتهاء"
+                                name="تاريخ التسليم"
                                 id="field-actual-date"
                                 readOnly={isReadOnly}
                                 disabled={isReadOnly}
-                                value={formData['التاريخ الفعلى للانتهاء'] || formData['التاريخ المتوقع للانتهاء'] || ''}
-                                onChange={(e) => handleFieldChange('التاريخ الفعلى للانتهاء', e.target.value)}
+                                value={String(
+                                  formData['تاريخ التسليم'] ||
+                                  (formData as any)['تاريخ التسليم '] ||
+                                  formData['التاريخ الفعلى للانتهاء'] ||
+                                  (formData as any)['التاريخ الفعلي للانتهاء'] ||
+                                  (formData as any).deliveryDate ||
+                                  ''
+                                ).slice(0, 10)}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setFormData((prev) => ({
+                                    ...prev,
+                                    'تاريخ التسليم': val,
+                                    'التاريخ الفعلى للانتهاء': val,
+                                    deliveryDate: val,
+                                  }));
+                                }}
                                 className="border-2 border-emerald-300 bg-white text-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-400 font-mono shadow-xs font-bold"
                               />
+                              <span className="text-[10px] text-emerald-800/80 mt-1">
+                                يُعتمد تلقائياً في التقارير؛ وإذا تُرك فارغاً يُحتسب بتاريخ التسجيل على المنظومة.
+                              </span>
                             </div>
 
                             {/* خانة الملاحظات */}

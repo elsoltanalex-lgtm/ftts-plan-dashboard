@@ -834,14 +834,6 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
   const handleDeliveryChange = (newDel: string) => {
     const normDel = normalizeEtahaDeliveryStatus(newDel) || newDel;
     handleInputChange('موقف التسليم', normDel);
-    if (normDel === 'تم التسليم') {
-      const existingDelDate = formData['تاريخ التسليم'] || formData['تاريخ التسليم '] || formData.deliveryDate;
-      if (!existingDelDate) {
-        const today = new Date().toISOString().slice(0, 10);
-        handleInputChange('تاريخ التسليم', today);
-        handleInputChange('deliveryDate', today);
-      }
-    }
   };
 
   // Special handler for classification changes with conditional cleanup
@@ -861,12 +853,6 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
     if (newCls === 'تم الانتهاء والتسليم' || newCls === 'تم التسليم') {
       handleInputChange('موقف التسليم', 'تم التسليم');
       handleInputChange('deliveryStatus', 'تم التسليم');
-      const existingDelDate = formData['تاريخ التسليم'] || formData['تاريخ التسليم '] || formData.deliveryDate;
-      if (!existingDelDate) {
-        const today = new Date().toISOString().slice(0, 10);
-        handleInputChange('تاريخ التسليم', today);
-        handleInputChange('deliveryDate', today);
-      }
     }
   };
 
@@ -1036,9 +1022,10 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         'تاريخ السداد و البدء فى التنفيذ': paymentDate,
         paymentAndStartDate: paymentDate,
         payment_and_start_date: paymentDate,
-        'تاريخ التسليم': delDate || (delVal === 'تم التسليم' ? new Date().toISOString().slice(0, 10) : ''),
-        deliveryDate: delDate || (delVal === 'تم التسليم' ? new Date().toISOString().slice(0, 10) : ''),
-        delivery_date: delDate || (delVal === 'تم التسليم' ? new Date().toISOString().slice(0, 10) : ''),
+        'تاريخ التسليم': delDate,
+        'تاريخ التسليم ': delDate,
+        deliveryDate: delDate,
+        delivery_date: delDate,
         Code: code,
         المشروع: 'اتاحة',
         ...(masterRecord?._id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(masterRecord._id))
@@ -2096,6 +2083,7 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                         value={parseToDateInputValue(formData['تاريخ التسليم'] || formData['تاريخ التسليم '] || formData.deliveryDate)}
                         onChange={(e) => {
                           handleInputChange('تاريخ التسليم', e.target.value);
+                          handleInputChange('تاريخ التسليم ', e.target.value);
                           handleInputChange('deliveryDate', e.target.value);
                         }}
                         className={`w-full px-3 py-2 border rounded-xl text-xs font-mono font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 text-slate-800 ${formData['موقف التسليم'] === 'تم التسليم'

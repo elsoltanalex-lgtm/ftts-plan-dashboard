@@ -109,6 +109,17 @@ export function mapVodafoneRecordToSiteRecord(rawInput: VodafoneRecord, index = 
     classification: rawTasneef || 'FTTS Rollout',
     obstacleReason,
     expectedDate,
+    deliveryDate: String(
+      r['تاريخ التسليم'] ||
+      (r as any)['تاريخ التسليم '] ||
+      (r as any).deliveryDate ||
+      (r as any).delivery_date ||
+      r['التاريخ الفعلى للانتهاء'] ||
+      (r as any)['التاريخ الفعلي للانتهاء'] ||
+      ''
+    ).trim(),
+    createdAt: String(r._createdAt || (r as any).created_at || '').trim() || undefined,
+    updatedAt: String((r as any)._lastModifiedAt || r._updatedAt || (r as any).updated_at || '').trim() || undefined,
     progressPercent,
     civilContractor: String(r['مسئولية التنفيذ'] || 'التنفيذ').trim(),
     responsibility: String(r['مسئولية التنفيذ'] || 'التنفيذ').trim(),
@@ -265,6 +276,7 @@ export function useVodafoneAPI() {
               ...prev,
               ...normCloud,
               _id: isUUID(row.id) ? row.id : (normCloud._id || prev._id),
+              ...(row.created_at ? { _createdAt: row.created_at } : {}),
               ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
             });
             baseMap.set(key, mergedRow);

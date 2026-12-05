@@ -616,7 +616,16 @@ export function parseAndValidateBulkExcel(
     const supportRequired = getCellValue(row, ['الجهة المطلوب الدعم منها', 'الدعم المطلوب', 'support']);
     const rawProgress = getCellValue(row, ['نسبة الإنجاز %', 'نسبة الإنجاز', 'الانجاز', 'progress']);
     const expectedDate = getCellValue(row, ['التاريخ المتوقع للانتهاء', 'التاريخ المتوقع', 'expecteddate', 'duedate']);
-    const actualDate = getCellValue(row, ['التاريخ الفعلي للانتهاء', 'التاريخ الفعلي', 'actualdate']);
+    const actualDate = getCellValue(row, [
+      'تاريخ التسليم',
+      'تاريخ التسليم الفعلي',
+      'التاريخ الفعلي للانتهاء',
+      'التاريخ الفعلى للانتهاء',
+      'التاريخ الفعلي',
+      'actualdate',
+      'deliverydate',
+      'delivery_date',
+    ]);
     const notes = getCellValue(row, ['الملاحظات', 'الملاحظات الميدانية', 'ملاحظات', 'notes', 'comments']);
     const documentRef = getCellValue(row, ['مرجع محضر الاستلام أو المستند', 'مرجع المستند', 'المستند', 'docref']);
 
@@ -796,6 +805,8 @@ export function parseAndValidateBulkExcel(
       'نسبة الإنجاز %': progressPercent,
       'التاريخ المتوقع للانتهاء': expectedDate || baseline?.expectedDate || '',
       'التاريخ الفعلى للانتهاء': actualDate || '',
+      'تاريخ التسليم': actualDate || '',
+      deliveryDate: actualDate || '',
       'الملاحظات': notes || baseline?.notes || '',
       'مرجع_المستند': documentRef || '',
       ...(sector || execSector ? { _preserveExactSector: true } : {}),

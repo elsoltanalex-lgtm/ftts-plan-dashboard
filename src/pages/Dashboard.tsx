@@ -221,6 +221,17 @@ function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
     classification,
     obstacleReason,
     expectedDate,
+    deliveryDate: String(
+      r['تاريخ التسليم'] ||
+      (r as any)['تاريخ التسليم '] ||
+      r['التاريخ الفعلى للانتهاء'] ||
+      (r as any)['التاريخ الفعلي للانتهاء'] ||
+      (r as any)['تاريخ الانتهاء الفعلي'] ||
+      (r as any).deliveryDate ||
+      ''
+    ).trim(),
+    createdAt: String(r._createdAt || (r as any).created_at || '').trim() || undefined,
+    updatedAt: String(r._lastModifiedAt || r._updatedAt || (r as any).updated_at || '').trim() || undefined,
     progressPercent,
     civilContractor: String(r['مسئولية التنفيذ'] || r['المسئولية'] || 'WE').trim(),
     notes: String(r['الملاحظات'] || r['اسباب التعّذر'] || r['اسباب التعذر'] || r['الجهة المطلوب الدعم منها'] || '').trim(),

@@ -1450,22 +1450,81 @@ export function parseCalendarDateUtcMs(val: unknown): number | null {
   return null;
 }
 
-function parseDeliveryDateMs(site: SiteRecord): number | null {
+export interface ResolvedDeliveryDateInfo {
+  ms: number | null;
+  iso: string;
+  source: 'manual' | 'entry' | 'none';
+}
+
+/**
+ * Resolves a site's effective delivery date with strict precedence:
+ * 1) Explicit manual "تاريخ التسليم" / completion date entered by user/Excel when valid.
+ * 2) System entry / recording / update timestamp fallback (`_lastModifiedAt` -> `_updatedAt` /
+ *    `updated_at` -> `_createdAt` / `created_at`) when manual delivery date is blank/empty,
+ *    preserving untouched Nov-12 baseline seed rows (`_createdBy === 'bulk-excel-import'`) so
+ *    historical October/November baseline distribution remains intact.
+ */
+export function resolveSiteDeliveryDateInfo(site: SiteRecord): ResolvedDeliveryDateInfo {
+  if (!site) return { ms: null, iso: '', source: 'none' };
   const raw = (site.rawRecord || {}) as Record<string, any>;
-  const candidates = [
+
+  const manualCandidates = [
+    raw['تاريخ التسليم'],
+    raw['تاريخ التسليم '],
+    raw.deliveryDate,
+    raw.delivery_date,
+    raw['تاريخ_التسليم'],
+    site.deliveryDate,
+    (site as any).delivery_date,
     raw['التاريخ الفعلى للانتهاء'],
     raw['التاريخ الفعلي للانتهاء'],
     raw['تاريخ الانتهاء الفعلي'],
     raw['تاريخ التشغيل فايبر'],
-    site.deliveryDate,
-    raw['تاريخ التسليم'],
-    raw['تاريخ التسليم '],
+    raw['تاريخ تنفيذ المسار الداخلي'],
+    raw['تاريخ تنفيذ المسار الخارجي'],
   ];
-  for (const val of candidates) {
+  for (const val of manualCandidates) {
     const ms = parseCalendarDateUtcMs(val);
-    if (ms !== null) return ms;
+    if (ms !== null) {
+      return { ms, iso: formatUtcIso(ms), source: 'manual' };
+    }
   }
-  return null;
+
+  // Do not treat untouched static Oct/Nov seed generator timestamps (2026-11-12) as manual delivery dates
+  const isUntouchedOperatorBaselineSeed =
+    raw._createdBy === 'bulk-excel-import' &&
+    !raw._lastModifiedAt &&
+    String(raw._createdAt || '').startsWith('2026-11-12') &&
+    (!raw._updatedAt || String(raw._updatedAt).startsWith('2026-11-12')) &&
+    !site.createdAt &&
+    !(site as any).created_at &&
+    !raw.created_at;
+
+  if (!isUntouchedOperatorBaselineSeed) {
+    const entryCandidates = [
+      raw._lastModifiedAt,
+      raw._updatedAt,
+      raw.updated_at,
+      site.updatedAt,
+      (site as any).updated_at,
+      raw._createdAt,
+      raw.created_at,
+      site.createdAt,
+      (site as any).created_at,
+    ];
+    for (const val of entryCandidates) {
+      const ms = parseCalendarDateUtcMs(val);
+      if (ms !== null) {
+        return { ms, iso: formatUtcIso(ms), source: 'entry' };
+      }
+    }
+  }
+
+  return { ms: null, iso: '', source: 'none' };
+}
+
+export function parseDeliveryDateMs(site: SiteRecord): number | null {
+  return resolveSiteDeliveryDateInfo(site).ms;
 }
 
 export interface WeDeliveryWindowBucket {

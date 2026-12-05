@@ -41,6 +41,8 @@ import {
   getOperatorWeeklyRollout,
   generateDynamicOperatorWeeks,
   parseCalendarDateUtcMs,
+  parseDeliveryDateMs,
+  resolveSiteDeliveryDateInfo,
   computeWeLiveDeliveryWindows,
   computeWeDeliveryWindowsForWeek,
   type OperatorWeeklySummary,
@@ -203,6 +205,15 @@ function getWeekNumber(d: Date): { year: number; week: number } {
   return { year: date.getUTCFullYear(), week: Math.max(1, Math.min(52, weekNo)) };
 }
 
+function getWeekNumberFromUtcMs(utcMs: number): { year: number; week: number } {
+  const date = new Date(utcMs);
+  const dayNum = date.getUTCDay() || 7;
+  const shifted = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 4 - dayNum));
+  const yearStart = new Date(Date.UTC(shifted.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((shifted.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
+  return { year: shifted.getUTCFullYear(), week: Math.max(1, Math.min(52, weekNo)) };
+}
+
 // Generate smooth cubic bezier SVG path clamped strictly within vertical plot bounds
 function getSmoothCurvePath(
   points: { x: number; y: number }[],
@@ -355,7 +366,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
         s.generalAdmin || raw['الإدارة العامة'] || raw['الإدارة العامة للتنفيذ'] || '',
         s.paymentAndStartDate || raw['تاريخ السداد والبدء في التنفيذ'] || '',
         delStatus,
-        s.deliveryDate || (s as any).delivery_date || raw['تاريخ التسليم'] || raw['تاريخ التسليم '] || '',
+        resolveSiteDeliveryDateInfo(s).iso || '',
         s.internalPath || raw['موقف المسار الداخلي'] || '',
         s.externalPath || raw['موقف المسار الخارجي'] || '',
         (s as any).splicingStatus || raw['موقف اللحامات'] || '',
@@ -488,14 +499,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
       scopedSites.forEach((s) => {
         if (!isDigitalTransformationOverallDone(s)) return;
         totalDeliveredNow += 1;
-        const raw = (s.rawRecord || {}) as Record<string, any>;
-        const dStr =
-          raw['تاريخ تنفيذ المسار الداخلي'] ||
-          raw['تاريخ تنفيذ المسار الخارجي'] ||
-          s.deliveryDate ||
-          raw['تاريخ التسليم'] ||
-          raw._updatedAt;
-        const t = parseCalendarDateUtcMs(dStr);
+        const t = parseDeliveryDateMs(s);
         if (t === null || t < dynamicWeeks[0].startUtcMs) {
           baselinePriorSites.push(s);
           return;
@@ -633,16 +637,9 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
         raw['تاريخ السداد'] ||
         raw.paymentAndStartDate ||
         raw.payment_and_start_date;
-      const dVal =
-        site.deliveryDate ||
-        (site as any).delivery_date ||
-        raw['تاريخ التسليم '] ||
-        raw['تاريخ التسليم'] ||
-        raw.deliveryDate ||
-        raw.delivery_date;
 
       const pDate = parseDateSafe(pVal);
-      const dDate = parseDateSafe(dVal);
+      const delUtcMs = parseDeliveryDateMs(site);
 
       // 1. Delivery Status Rule: Strictly from "موقف التسليم" column
       // "تم التسليم" = delivered, "لم يتم" = not delivered
@@ -700,11 +697,11 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
         }
       }
 
-      // 4. Delivery Week: Week when the site was delivered
+      // 4. Delivery Week: Manual "تاريخ التسليم" first -> system entry date fallback
       let deliveryWeek: number | null = null;
       if (isDelivered) {
-        if (dDate) {
-          const dInfo = getWeekNumber(dDate);
+        if (delUtcMs !== null) {
+          const dInfo = getWeekNumberFromUtcMs(delUtcMs);
           if (dInfo.year < 2026 || dInfo.week <= 1) {
             deliveryWeek = 1;
           } else if (dInfo.year === 2026) {
@@ -3275,7 +3272,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                           (s.status === 'تم التسليم' ? 'تم التسليم' : 'لم يتم')
                         ).trim();
                         const isDel = delStatus === 'تم التسليم';
-                        const dDate = s.deliveryDate || (s as any).delivery_date || raw['تاريخ التسليم'] || raw['تاريخ التسليم '] || '—';
+                        const dDate = resolveSiteDeliveryDateInfo(s).iso || '—';
                         const intPath = s.internalPath || raw['موقف المسار الداخلي'] || '—';
                         const extPath = s.externalPath || raw['موقف المسار الخارجي'] || '—';
                         const splicing = (s as any).splicingStatus || raw['موقف اللحامات'] || '—';

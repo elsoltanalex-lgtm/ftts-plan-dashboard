@@ -113,6 +113,8 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
     'اسباب المعوق': '',
     'الجهة المطلوب الدعم منها': '',
     'التاريخ المتوقع للانتهاء': '',
+    'تاريخ التسليم': '',
+    deliveryDate: '',
     'الملاحظات': '',
   });
 
@@ -364,6 +366,8 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
         'اسباب المعوق': '',
         'الجهة المطلوب الدعم منها': '',
         'التاريخ المتوقع للانتهاء': '',
+        'تاريخ التسليم': '',
+        deliveryDate: '',
         'الملاحظات': '',
       });
     } else {
@@ -381,12 +385,22 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
           false
         );
         const docUrl = initialRecord.documentUrl || (initialRecord as any).attachmentUrl || '';
+        const initDelDate = String(
+          initialRecord['تاريخ التسليم'] ||
+          (initialRecord as any)['تاريخ التسليم '] ||
+          initialRecord['التاريخ الفعلى للانتهاء'] ||
+          (initialRecord as any)['التاريخ الفعلي للانتهاء'] ||
+          (initialRecord as any).deliveryDate ||
+          ''
+        ).slice(0, 10);
         setFormData({
           ...initialRecord,
           'التصنيف': normalizeVodafoneStalledLabel(initialRecord['التصنيف'] || '') || 'جاري العمل مدني',
           specialTarget: isSpecial,
           special_target: isSpecial,
           'سبيشال تارجت': isSpecial,
+          'تاريخ التسليم': initDelDate,
+          deliveryDate: initDelDate,
           'اسباب التعذر': stalledVal,
           'اسباب التعّذر': stalledVal,
           'اسباب المعوق': obstacleVal,
@@ -470,6 +484,15 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
       });
     } else {
       const stalledVal = normalizeReasonOptionText(site?.obstacleReason);
+      const rawSite: Record<string, any> = site?.rawRecord || {};
+      const resolvedDel = String(
+        site?.deliveryDate ||
+        rawSite['تاريخ التسليم'] ||
+        rawSite['تاريخ التسليم '] ||
+        rawSite['التاريخ الفعلى للانتهاء'] ||
+        rawSite['التاريخ الفعلي للانتهاء'] ||
+        ''
+      ).slice(0, 10);
       setFormData((prev) => ({
         ...prev,
         'Site code': code,
@@ -483,6 +506,8 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
         'الادارة العامة لتنفيذ الشبكات': site?.generalAdmin || '',
         'ادارة التنفيذ الفرعية': site?.competentAdmin || '',
         'التصنيف': site?.classification || 'جاري العمل مدني',
+        'تاريخ التسليم': resolvedDel,
+        deliveryDate: resolvedDel,
         'اسباب التعذر': stalledVal,
         'اسباب التعّذر': stalledVal,
         'اسباب المعوق': site?.classification?.includes('معوق') ? stalledVal : '',
@@ -686,6 +711,13 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
 
       const { data: _stripStaleNestedData, ...cleanFormData } = formData as any;
       const chosenClassification = String(formData['التصنيف'] || '').replace(/\s+/g, ' ').trim();
+      const manualDelDate = String(
+        formData['تاريخ التسليم'] ||
+        (formData as any)['تاريخ التسليم '] ||
+        (formData as any).deliveryDate ||
+        formData['التاريخ الفعلى للانتهاء'] ||
+        ''
+      ).trim().slice(0, 10);
 
       const payload: VodafoneRecord = {
         ...cleanFormData,
@@ -694,6 +726,9 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
         general_status: chosenClassification,
         status: chosenClassification,
         'Site Status': chosenClassification,
+        'تاريخ التسليم': manualDelDate,
+        'التاريخ الفعلى للانتهاء': manualDelDate,
+        deliveryDate: manualDelDate,
         documentUrl: docUrl,
         specialTarget: isSpecial,
         special_target: isSpecial,
@@ -1183,6 +1218,38 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
                       />
                     </div>
                   )}
+
+                  {/* تاريخ التسليم الفعلي */}
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      تاريخ التسليم
+                    </label>
+                    <input
+                      type="date"
+                      name="تاريخ التسليم"
+                      value={String(
+                        formData['تاريخ التسليم'] ||
+                        (formData as any)['تاريخ التسليم '] ||
+                        (formData as any).deliveryDate ||
+                        formData['التاريخ الفعلى للانتهاء'] ||
+                        ''
+                      ).slice(0, 10)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFormData((prev) => ({
+                          ...prev,
+                          'تاريخ التسليم': val,
+                          'التاريخ الفعلى للانتهاء': val,
+                          deliveryDate: val,
+                        }));
+                      }}
+                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-500/20 ${
+                        normClassification.includes('انتهاء') || normClassification.includes('تسليم') || normClassification.includes('تشغيل فايبر')
+                          ? 'bg-emerald-50 border-emerald-400 text-emerald-950'
+                          : 'bg-slate-50 border-slate-300'
+                      }`}
+                    />
+                  </div>
 
                   {/* الجهة المطلوب الدعم منها */}
                   <div>

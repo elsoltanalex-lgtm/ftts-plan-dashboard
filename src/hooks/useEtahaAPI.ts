@@ -239,6 +239,8 @@ export function mapEtahaRecordToSiteRecord(r: EtahaRecord, index = 0): SiteRecor
     splicingStatus,
     deliveryStatus,
     deliveryDate,
+    createdAt: String(d._createdAt || d.created_at || '').trim() || undefined,
+    updatedAt: String(d._lastModifiedAt || d._updatedAt || d.updated_at || '').trim() || undefined,
     excelStatus: rawStatus || 'إتاحة',
     paymentAndStartDate: parseToDateInputValue(
       d['تاريخ السداد والبدء في التنفيذ'] ||
@@ -319,6 +321,7 @@ export function useEtahaAPI() {
               Code: code,
               code,
               _id: isUUID(row.id) ? row.id : (rowData._id || prev?._id),
+              ...(row.created_at ? { _createdAt: row.created_at } : {}),
               ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
             });
             baseMap.set(code, mergedRow);
@@ -480,13 +483,15 @@ export function useEtahaAPI() {
       }
       if (delDate) {
         enriched['تاريخ التسليم'] = delDate;
+        enriched['تاريخ التسليم '] = delDate;
         enriched.deliveryDate = delDate;
         enriched.delivery_date = delDate;
-      } else if (delVal === 'تم التسليم' && !enriched['تاريخ التسليم']) {
-        const today = new Date().toISOString().slice(0, 10);
-        enriched['تاريخ التسليم'] = today;
-        enriched.deliveryDate = today;
-        enriched.delivery_date = today;
+      } else {
+        // Leave manual delivery date blank so charts cleanly fall back to system entry/record timestamp
+        enriched['تاريخ التسليم'] = '';
+        enriched['تاريخ التسليم '] = '';
+        enriched.deliveryDate = '';
+        enriched.delivery_date = '';
       }
 
       // 1. Purge any deleted-code variants before saving

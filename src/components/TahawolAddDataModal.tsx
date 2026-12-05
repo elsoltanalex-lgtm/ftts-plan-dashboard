@@ -125,6 +125,8 @@ const BLANK_RECORD: TahawolRecord = {
   'ملاحظات المسار الداخلي': '',
   'تاريخ تنفيذ المسار الداخلي': '',
   'موقف التسليم': 'لم يتم التسليم',
+  'تاريخ التسليم': '',
+  deliveryDate: '',
   'موقف شهاده الفايبر': '',
   'الكابل المنفذ ( جديد / موجود سابقا )': 'جديد',
   'موقف المرفقات': '',
@@ -328,11 +330,20 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
         formData.special_target ||
         formData['سبيشال تارجت']
       );
+      const manualDelDate = String(
+        formData['تاريخ التسليم'] ||
+        (formData as any)['تاريخ التسليم '] ||
+        (formData as any).deliveryDate ||
+        ''
+      ).trim().slice(0, 10);
       const res = await onSave({
         ...formData,
         'الكود': String(formData['الكود']).trim(),
         'الجهات': formData['الجهات'] || formData['الجهة'] || '',
         'الموقف العام': computedOverall,
+        'تاريخ التسليم': manualDelDate,
+        'تاريخ التسليم ': manualDelDate,
+        deliveryDate: manualDelDate,
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
@@ -684,6 +695,32 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
                     >
                       {FINAL_CLASSIFICATION_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
                     </select>
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1">تاريخ التسليم</label>
+                    <input
+                      type="date"
+                      name="تاريخ التسليم"
+                      value={String(
+                        formData['تاريخ التسليم'] ||
+                        (formData as any)['تاريخ التسليم '] ||
+                        (formData as any).deliveryDate ||
+                        formData['تاريخ تنفيذ المسار الداخلي'] ||
+                        formData['تاريخ تنفيذ المسار الخارجي'] ||
+                        ''
+                      ).slice(0, 10)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setFormData((prev) => ({
+                          ...prev,
+                          'تاريخ التسليم': val,
+                          'تاريخ التسليم ': val,
+                          deliveryDate: val,
+                        }));
+                      }}
+                      className="w-full bg-white border border-purple-300 rounded-lg px-3 py-1.5 font-mono font-bold text-slate-800"
+                    />
                   </div>
 
                   {/* Auto-computed Overall Status ("الموقف العام") indicator */}

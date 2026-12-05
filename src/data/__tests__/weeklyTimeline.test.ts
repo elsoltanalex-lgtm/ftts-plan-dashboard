@@ -3,7 +3,10 @@ import {
   generateDynamicOperatorWeeks,
   getOperatorWeeklyRollout,
   computeWeDeliveryWindowsForWeek,
+  computeWeLiveDeliveryWindows,
   parseCalendarDateUtcMs,
+  parseDeliveryDateMs,
+  resolveSiteDeliveryDateInfo,
 } from '../operatorWeeklyRolloutData';
 import type { SiteRecord } from '../../types/dashboard';
 
@@ -91,5 +94,91 @@ describe('Dynamic Weekly Timeline & Delivery Commitment', () => {
     expect(parseCalendarDateUtcMs('2026-12-01')).toBe(Date.UTC(2026, 11, 1));
     expect(parseCalendarDateUtcMs('01/12/2026')).toBe(Date.UTC(2026, 11, 1));
     expect(parseCalendarDateUtcMs('2026-12-02T23:45:00Z')).toBe(Date.UTC(2026, 11, 2));
+  });
+
+  it('resolves explicit manual "تاريخ التسليم" first and falls back to system entry/record timestamp when blank', () => {
+    const manualSite: SiteRecord = {
+      ...makeWeSite('WE-MANUAL-1', '2026-11-18'),
+      createdAt: '2026-12-05T10:00:00Z',
+      updatedAt: '2026-12-05T10:00:00Z',
+      rawRecord: {
+        'التصنيف': 'تم الانتهاء',
+        'تاريخ التسليم': '2026-11-18',
+        _createdAt: '2026-12-05T10:00:00Z',
+        _updatedAt: '2026-12-05T10:00:00Z',
+      },
+    };
+    const manualRes = resolveSiteDeliveryDateInfo(manualSite);
+    expect(manualRes.source).toBe('manual');
+    expect(manualRes.iso).toBe('2026-11-18');
+    expect(manualRes.ms).toBe(Date.UTC(2026, 10, 18));
+
+    const entryFallbackSite: SiteRecord = {
+      id: 'VF-ENTRY-1',
+      siteCode: 'VF-ENTRY-1',
+      siteName: 'VF Entry Fallback',
+      company: 'Vodafone',
+      status: 'تم التسليم',
+      classification: 'تم التسليم',
+      linksCount: 1,
+      sector: 'قطاع الغربية',
+      generalAdmin: 'الإدارة العامة لتنفيذ شبكات غرب الدلتا',
+      competentAdmin: 'ادارة التنفيذ',
+      central: 'طنطا',
+      obstacleReason: '',
+      expectedDate: '2026-12-31',
+      progressPercent: 100,
+      deliveryDate: '',
+      createdAt: '2026-12-05T23:55:00Z',
+      rawRecord: {
+        'التصنيف': 'تم التسليم',
+        'تاريخ التسليم': '',
+        created_at: '2026-12-05T23:55:00Z',
+      },
+    };
+    const entryRes = resolveSiteDeliveryDateInfo(entryFallbackSite);
+    expect(entryRes.source).toBe('entry');
+    expect(entryRes.iso).toBe('2026-12-05');
+    expect(entryRes.ms).toBe(Date.UTC(2026, 11, 5));
+
+    // Vodafone rollout reflects both manual and entry-date fallback sites immediately in W1-Dec-2026
+    const dec5 = new Date(2026, 11, 5, 14, 0, 0);
+    const vfRollout = getOperatorWeeklyRollout('Vodafone', undefined, [entryFallbackSite], dec5);
+    expect(vfRollout.latestWeek.weekKey).toBe('W1-Dec-2026');
+    expect(vfRollout.latestWeek.deliveredThisWeek).toBe(1);
+    expect(vfRollout.latestWeek.delivered).toBe(1);
+  });
+
+  it('preserves untouched Nov-12 baseline seeds for Oct/Nov weights while routing updated blank-date deliveries to current week', () => {
+    const untouchedSeed = {
+      ...makeWeSite('WE-SEED-1', ''),
+      rawRecord: {
+        'التصنيف': 'تم الانتهاء',
+        _createdBy: 'bulk-excel-import',
+        _createdAt: '2026-11-12T12:54:33.688Z',
+        _updatedAt: '2026-11-12T12:54:33.688Z',
+      },
+    };
+    expect(parseDeliveryDateMs(untouchedSeed)).toBeNull();
+
+    const updatedTodaySeed = {
+      ...makeWeSite('WE-SEED-UPDATED', ''),
+      rawRecord: {
+        'التصنيف': 'تم الانتهاء',
+        _createdBy: 'bulk-excel-import',
+        _createdAt: '2026-11-12T12:54:33.688Z',
+        _updatedAt: '2026-12-05T11:20:00.000Z',
+      },
+    };
+    const dec5 = new Date(2026, 11, 5, 14, 0, 0);
+    expect(parseDeliveryDateMs(updatedTodaySeed)).toBe(Date.UTC(2026, 11, 5));
+
+    const liveWindows = computeWeLiveDeliveryWindows([untouchedSeed, updatedTodaySeed], dec5);
+    expect(liveWindows.thisWeek.count).toBe(1);
+    expect(liveWindows.thisWeek.sites.map((s) => s.siteCode)).toEqual(['WE-SEED-UPDATED']);
+
+    const hoverW1Dec = computeWeDeliveryWindowsForWeek([untouchedSeed, updatedTodaySeed], 'W1-Dec-2026', dec5);
+    expect(hoverW1Dec.thisWeek.count).toBe(1);
+    expect(hoverW1Dec.last5Weeks.count).toBe(1);
   });
 });

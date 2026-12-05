@@ -64,6 +64,8 @@ export interface SiteRecord {
   splicingStatus?: string;
   deliveryStatus?: string;
   deliveryDate?: string;
+  createdAt?: string;
+  updatedAt?: string;
   excelStatus?: string;
   paymentAndStartDate?: string;
   specialTarget?: boolean;

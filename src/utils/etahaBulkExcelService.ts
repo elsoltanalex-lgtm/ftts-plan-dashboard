@@ -337,7 +337,8 @@ export function parseAndValidateEtahaBulkExcel(
     }
     const obstacleReason = extractCell(row, ['سبب المعوق او التعذر', 'سبب المعوق', 'أسباب التعذر']);
     const notes = extractCell(row, ['ملحوظه في حاله عدم الانتهاء', 'ملحوظة', 'ملاحظات', 'notes']);
-    const completionDate = extractCell(row, ['تاريخ الانتهاء', 'تاريخ التسليم', 'تاريخ التسليم ']);
+    const completionDate = extractCell(row, ['تاريخ الانتهاء']);
+    const deliveryDate = extractCell(row, ['تاريخ التسليم', 'تاريخ التسليم ', 'deliverydate', 'delivery_date']);
     const deliveryStatus = extractCell(row, ['موقف التسليم', 'تسليم']);
     let externalPath = extractCell(row, ['المسار الخارجي']);
     if (externalPath === 'تعذر' || externalPath === 'متعذرات' || externalPath === 'متعذر') {
@@ -398,6 +399,9 @@ export function parseAndValidateEtahaBulkExcel(
       'سبب المعوق او التعذر': obstacleReason,
       'ملحوظه في حاله عدم الانتهاء': notes,
       'تاريخ الانتهاء': completionDate || baseline?.expectedDate || '',
+      'تاريخ التسليم': deliveryDate || baseline?.deliveryDate || '',
+      'تاريخ التسليم ': deliveryDate || baseline?.deliveryDate || '',
+      deliveryDate: deliveryDate || baseline?.deliveryDate || '',
       'موقف التسليم': deliveryStatus,
       'المسار الخارجي': externalPath,
       'موقف اللحامات': splicingStatus,

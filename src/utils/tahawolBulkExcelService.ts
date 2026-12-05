@@ -243,6 +243,8 @@ export function parseAndValidateTahawolBulkExcel(
     const finalClass = extractByAliases(row, ['التصنيف النهائي', 'التصنيف', 'الموقف العام', 'status']) || 'جاري معاينة';
     const expectedDateRaw = extractByAliases(row, ['تاريخ التكليف', 'التاريخ المتوقع', 'التاريخ المتوقع للانتهاء', 'expected_date']);
     const expectedDate = expectedDateRaw ? parseToDateInputValue(expectedDateRaw) || expectedDateRaw : '';
+    const deliveryDateRaw = extractByAliases(row, ['تاريخ التسليم', 'تاريخ التسليم ', 'deliveryDate', 'delivery_date']);
+    const deliveryDate = deliveryDateRaw ? parseToDateInputValue(deliveryDateRaw) || deliveryDateRaw : '';
     const extNotes = extractByAliases(row, ['ملاحظات المسار الخارجي', 'الملاحظات', 'notes']);
     const intNotes = extractByAliases(row, ['ملاحظات المسار الداخلي']);
     const specialRaw = extractByAliases(row, ['Special Target', 'special_target', 'specialTarget', 'سبيشال تارجت', 'سبيشال_تارجت']);
@@ -275,6 +277,9 @@ export function parseAndValidateTahawolBulkExcel(
       'ملاحظات المسار الداخلي': intNotes,
       'تاريخ تنفيذ المسار الداخلي': '',
       'موقف التسليم': deliveryStatus,
+      'تاريخ التسليم': deliveryDate,
+      'تاريخ التسليم ': deliveryDate,
+      deliveryDate,
       'موقف شهاده الفايبر': '',
       'الكابل المنفذ ( جديد / موجود سابقا )': '',
       'موقف المرفقات': '',

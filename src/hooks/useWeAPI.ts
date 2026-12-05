@@ -721,6 +721,12 @@ export async function saveRecord(
         'Site Status': record['Site Status'] || record['التصنيف'] || '',
         'NLongitude': record['NLongitude'] || '',
         'NLatitude': record['NLatitude'] || '',
+        'التاريخ الفعلى للانتهاء': String(
+          record['التاريخ الفعلى للانتهاء'] ||
+          (record as any)['تاريخ التسليم'] ||
+          (record as any).deliveryDate ||
+          ''
+        ).trim(),
         data: dataObj,
         updated_at: now,
       };

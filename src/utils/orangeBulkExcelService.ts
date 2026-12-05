@@ -344,6 +344,15 @@ export async function parseAndValidateOrangeBulkExcel(
     const obstacleReason = extractCell(row, ['أسباب التعذر أو المعوقات', 'اسباب التعّذر', 'اسباب التعذر', 'سبب التعذر', 'نوع المعوق المدني']);
     const notes = extractCell(row, ['الملاحظات والتسليمات', 'الملاحظات الميدانية', 'الملاحظات', 'ملاحظات', 'notes']);
     const expectedDate = extractCell(row, ['التاريخ المتوقع للانتهاء', 'التاريخ المتوقع', 'expecteddate']);
+    const deliveryDate = extractCell(row, [
+      'تاريخ التسليم',
+      'تاريخ التسليم ',
+      'تاريخ التسليم الفعلي',
+      'التاريخ الفعلي للانتهاء',
+      'التاريخ الفعلى للانتهاء',
+      'deliverydate',
+      'delivery_date',
+    ]);
     const workCost = extractCell(row, ['تكلفة اعمال', 'تكلفة أعمال']);
     const materialCost = extractCell(row, ['تكلفة مهمات']);
     const permitCost = extractCell(row, ['تكلفة استخراج تصاريح']);
@@ -412,6 +421,9 @@ export async function parseAndValidateOrangeBulkExcel(
       'اسباب التعذر': obstacleReason,
       'الملاحظات': notes,
       'التاريخ المتوقع للانتهاء': expectedDate || (baseline?.expectedDate || '2026-12-31'),
+      'تاريخ التسليم': deliveryDate || baseline?.deliveryDate || '',
+      'التاريخ الفعلى للانتهاء': deliveryDate || baseline?.deliveryDate || '',
+      deliveryDate: deliveryDate || baseline?.deliveryDate || '',
       'تكلفة اعمال': workCost,
       'تكلفة مهمات': materialCost,
       'تكلفة استخراج تصاريح': permitCost,

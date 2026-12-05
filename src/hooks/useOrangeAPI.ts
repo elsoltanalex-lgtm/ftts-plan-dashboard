@@ -255,6 +255,17 @@ export function mapOrangeRecordToSiteRecord(rawInput: OrangeRecord, index = 0): 
     electricalStage: String(r['المرحله الكهربيه'] || '').trim(),
     progressPercent,
     expectedDate,
+    deliveryDate: String(
+      r['تاريخ التسليم'] ||
+      (r as any)['تاريخ التسليم '] ||
+      (r as any).deliveryDate ||
+      (r as any).delivery_date ||
+      r['التاريخ الفعلى للانتهاء'] ||
+      (r as any)['التاريخ الفعلي للانتهاء'] ||
+      ''
+    ).trim(),
+    createdAt: String(r._createdAt || (r as any).created_at || '').trim() || undefined,
+    updatedAt: String((r as any)._lastModifiedAt || r._updatedAt || (r as any).updated_at || '').trim() || undefined,
     notes: String(r['الملاحظات'] || '').trim(),
     lat: r['احدثيات خط العرض'] || '',
     lng: r['احدثيات خط الطول'] || '',
@@ -380,6 +391,7 @@ export function useOrangeAPI() {
               ...prev,
               ...normCloud,
               _id: isUUID(row.id) ? row.id : (normCloud._id || prev._id),
+              ...(row.created_at ? { _createdAt: row.created_at } : {}),
               ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
             });
             baseMap.set(key, mergedRow);

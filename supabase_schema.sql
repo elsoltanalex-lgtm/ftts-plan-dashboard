@@ -326,5 +326,11 @@ ALTER TABLE public.orange_records ADD COLUMN IF NOT EXISTS special_target BOOLEA
 ALTER TABLE public.etaha_records ADD COLUMN IF NOT EXISTS special_target BOOLEAN DEFAULT false;
 
 -- ==============================================================================
+-- 8. DIGITAL TRANSFORMATION MULTI-TAG FOLLOW-UP GROUPS (public.we_records DT-*)
+-- ==============================================================================
+ALTER TABLE public.we_records ADD COLUMN IF NOT EXISTS tags JSONB DEFAULT '[]'::jsonb;
+CREATE INDEX IF NOT EXISTS idx_we_records_tags_gin ON public.we_records USING GIN (tags);
+
+-- ==============================================================================
 -- Schema configuration completed successfully!
 -- ==============================================================================
