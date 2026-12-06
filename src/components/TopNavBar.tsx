@@ -14,9 +14,10 @@ import {
   Filter,
   Landmark,
   Boxes,
-  Package,
   Sliders,
   ShieldAlert,
+  GitCompareArrows,
+  HardDriveUpload,
 } from 'lucide-react';
 import type { CompanyType } from '../types/dashboard';
 import type { FiberizationSubTab } from '../types/fiberization';
@@ -168,25 +169,25 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
   const fiberizationSubTabs = [
     {
-      id: 'projects' as FiberizationSubTab,
-      name: 'Projects & Activities',
-      subtitle: 'Fiberization2 • 21 Schema Columns',
-      icon: Layers,
+      id: 'reconciliation' as FiberizationSubTab,
+      name: 'Reconciliation & Rollups',
+      subtitle: 'المطابقة (+ / -) • تكفي كام شهر • قرار الصرف',
+      icon: GitCompareArrows,
       count: stats.fiberizationProjectsCount || 0,
       countLabel: 'Projects',
     },
     {
-      id: 'materials' as FiberizationSubTab,
-      name: 'Materials & Write-Off Codes',
-      subtitle: 'بيان المهمات بأرقام الشطب',
-      icon: Package,
+      id: 'sources' as FiberizationSubTab,
+      name: '4 Data Sources & Purge',
+      subtitle: 'رصيد الشركة • التخصيص • المنصرف • Smart Sheet',
+      icon: HardDriveUpload,
       count: stats.fiberizationMaterialsCount || 0,
       countLabel: 'Items',
     },
     {
       id: 'rates' as FiberizationSubTab,
       name: 'Consumption Rates',
-      subtitle: 'Editable MSAN & Passive Node Rates',
+      subtitle: 'معدل الكابينة • MSAN & Passive Nodes',
       icon: Sliders,
       count: stats.fiberizationRatesCount || 0,
       countLabel: 'Rates',
@@ -198,6 +199,14 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
       icon: ShieldAlert,
       count: stats.fiberizationExceededCount || 0,
       countLabel: 'Alerts',
+    },
+    {
+      id: 'projects' as FiberizationSubTab,
+      name: 'Projects & Activities',
+      subtitle: 'Fiberization2 • 21 Schema Columns',
+      icon: Layers,
+      count: stats.fiberizationProjectsCount || 0,
+      countLabel: 'Projects',
     },
   ];
 

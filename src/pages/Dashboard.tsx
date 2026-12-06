@@ -291,7 +291,7 @@ export const Dashboard: React.FC = () => {
 
   // Current active project scope: FTTS, ETAHA, TAHAWOL, FIBERIZATION, or UPLOADED
   const [activeScope, setActiveScope] = useState<ActiveProjectScope>('FTTS');
-  const [fiberizationSubTab, setFiberizationSubTab] = useState<FiberizationSubTab>('quota');
+  const [fiberizationSubTab, setFiberizationSubTab] = useState<FiberizationSubTab>('reconciliation');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const fiberizationApi = useFiberizationAPI();
 
@@ -489,7 +489,7 @@ export const Dashboard: React.FC = () => {
           typeof siteOrCode === 'object'
             ? siteOrCode
             : liveWeSites.find((s) => String(s?.siteCode || '').trim().toUpperCase() === String(siteCode || '').trim().toUpperCase()) ||
-              weCentralRecords.find((r) => String(r?.['site code'] || r?.['Site code'] || '').trim().toUpperCase() === String(siteCode || '').trim().toUpperCase());
+            weCentralRecords.find((r) => String(r?.['site code'] || r?.['Site code'] || '').trim().toUpperCase() === String(siteCode || '').trim().toUpperCase());
         const perm = checkMutationPermission('delete', targetObj);
         if (!perm.allowed) {
           setToastMessage(`⛔ ${perm.reason}`);
@@ -1829,13 +1829,13 @@ export const Dashboard: React.FC = () => {
       deletedSiteCodes.size === 0
         ? true
         : !deletedSiteCodes.has(String(s?.siteCode || '').trim().toUpperCase()) &&
-          !deletedSiteCodes.has(String(s?.id || '').trim().toUpperCase())
+        !deletedSiteCodes.has(String(s?.id || '').trim().toUpperCase())
     );
     const tahawolScoped = authorizedTahawolSites.filter((s) =>
       deletedSiteCodes.size === 0
         ? true
         : !deletedSiteCodes.has(String(s?.siteCode || '').trim().toUpperCase()) &&
-          !deletedSiteCodes.has(String(s?.id || '').trim().toUpperCase())
+        !deletedSiteCodes.has(String(s?.id || '').trim().toUpperCase())
     );
 
     const fiberRowsScoped = filterByUserScope(fiberizationApi.projects);
@@ -1844,8 +1844,8 @@ export const Dashboard: React.FC = () => {
     const fiberIssuancesScoped = hasGlobalAccess
       ? fiberizationApi.issuances
       : fiberizationApi.issuances.filter((rec) =>
-          visibleFiberLongCodes.has(String(rec.projectLongCode || '').trim())
-        );
+        visibleFiberLongCodes.has(String(rec.projectLongCode || '').trim())
+      );
 
     return {
       allCount: fttsScoped.length,

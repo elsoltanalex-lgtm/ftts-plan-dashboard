@@ -29,6 +29,8 @@ import {
   Ban,
   Building2,
   ChevronRight,
+  GitCompareArrows,
+  HardDriveUpload,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -39,6 +41,8 @@ import {
 import { useFiberizationAPI } from '../hooks/useFiberizationAPI';
 import { FiberizationProjectDetailView } from './FiberizationProjectDetailView';
 import { FiberizationMaterialAuditView } from './FiberizationMaterialAuditView';
+import { FiberizationReconciliationView } from './FiberizationReconciliationView';
+import { FiberizationDataSourcesView } from './FiberizationDataSourcesView';
 import {
   aggregateFiberizationProjects,
   buildProjectQuotaReport,
@@ -103,6 +107,8 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
     materials,
     rates,
     issuances,
+    companyStock,
+    allocations,
     isLoading,
     cloudSynced,
     missingCloudTables,
@@ -115,8 +121,11 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
     importRates,
     deleteRate,
     addIssuance,
+    importIssuances,
+    importCompanyStock,
+    importAllocations,
     deleteIssuance,
-    resetToBaseline,
+    purgeAllFiberizationData,
   } = fiberizationApi;
 
   const visibleProjectRows = useMemo(() => {
@@ -764,19 +773,6 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                 <span>Smart Upload Excel</span>
               </button>
             )}
-            {canMutateGlobal && dataSourceLabel === 'indexeddb' && (
-              <button
-                type="button"
-                onClick={() => {
-                  void resetToBaseline();
-                  showFeedback('success', 'تمت استعادة البيانات الأساسية المدمجة بنجاح.');
-                }}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 cursor-pointer"
-                title="Restore preloaded Excel baseline"
-              >
-                Reset Baseline
-              </button>
-            )}
             <span
               className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
                 cloudSynced
@@ -788,9 +784,9 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
               {cloudSynced
                 ? 'Supabase Cloud Synced'
                 : missingCloudTables.length > 0
-                  ? 'Baseline + Local (Run SQL Schema)'
-                  : dataSourceLabel === 'baseline'
-                    ? 'Preloaded Excel Baseline Active'
+                  ? 'Local Standby (Run SQL Schema)'
+                  : dataSourceLabel === 'clean'
+                    ? 'Clean Workspace Ready'
                     : 'Local IndexedDB + Standby'}
             </span>
             {!hasAllSectorsAccess && (
@@ -918,11 +914,13 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
       <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs">
         {(
           [
-            { id: 'projects', label: '1. Projects & Activities', icon: Layers, count: kpis.uniqueProjects },
-            { id: 'quota', label: '2. Material Audit (Sector → Company → Project)', icon: ShieldAlert, count: quotaReport.length },
-            { id: 'project-detail', label: '3. Project Companies & Quota', icon: Building2, count: activeDetailProject ? (activeDetailProject.companies?.length || 1) : 0 },
-            { id: 'materials', label: '4. Materials & Write-Off Codes', icon: Package, count: kpis.materialsCount },
-            { id: 'rates', label: '5. Consumption Rates', icon: Sliders, count: kpis.ratesCount },
+            { id: 'reconciliation', label: '1. Reconciliation & Rollups (+ / -)', icon: GitCompareArrows, count: kpis.uniqueProjects },
+            { id: 'sources', label: '2. 4 Data Sources & Purge', icon: HardDriveUpload, count: companyStock.length + allocations.length + issuances.length + projects.length },
+            { id: 'quota', label: '3. Company & Project Audit', icon: ShieldAlert, count: quotaReport.length },
+            { id: 'projects', label: '4. Projects & Activities', icon: Layers, count: kpis.uniqueProjects },
+            { id: 'project-detail', label: '5. Project Companies & Quota', icon: Building2, count: activeDetailProject ? (activeDetailProject.companies?.length || 1) : 0 },
+            { id: 'materials', label: '6. Materials & Write-Off Codes', icon: Package, count: kpis.materialsCount },
+            { id: 'rates', label: '7. Consumption Rates', icon: Sliders, count: kpis.ratesCount },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -951,6 +949,47 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
           );
         })}
       </div>
+
+      {/* ════════════════════════════════════════════════════════════════════ */}
+      {/* SUB-TAB A: RECONCILIATION ENGINE & MULTI-LEVEL ROLLUPS (+ / -)      */}
+      {/* ════════════════════════════════════════════════════════════════════ */}
+      {activeSubTab === 'reconciliation' && (
+        <FiberizationReconciliationView
+          visibleProjectRows={visibleProjectRows}
+          stockRecords={companyStock}
+          allocations={hasAllSectorsAccess ? allocations : allocations.filter((a) => !a.executionSectors || isRecordInAllowedSectors(allowedSectorsList, a))}
+          rates={rates}
+          issuances={visibleIssuances}
+          materials={materials}
+          hasAllSectorsAccess={hasAllSectorsAccess}
+          allowedSectorsList={allowedSectorsList}
+        />
+      )}
+
+      {/* ════════════════════════════════════════════════════════════════════ */}
+      {/* SUB-TAB B: 4 CORE DATA SOURCES, EXCEL IMPORTS & CLEAN PURGE         */}
+      {/* ════════════════════════════════════════════════════════════════════ */}
+      {activeSubTab === 'sources' && (
+        <FiberizationDataSourcesView
+          projects={visibleProjectRows}
+          stockRecords={companyStock}
+          allocations={hasAllSectorsAccess ? allocations : allocations.filter((a) => !a.executionSectors || isRecordInAllowedSectors(allowedSectorsList, a))}
+          issuances={visibleIssuances}
+          materials={materials}
+          rates={rates}
+          canMutateGlobal={canMutateGlobal}
+          canDelete={canDelete}
+          onImportProjects={importProjects}
+          onImportStock={importCompanyStock}
+          onImportAllocations={importAllocations}
+          onImportIssuances={importIssuances}
+          onImportMaterials={importMaterials}
+          onImportRates={importRates}
+          onPurgeAll={purgeAllFiberizationData}
+          onShowFeedback={showFeedback}
+          onNavigateSubTab={onChangeSubTab}
+        />
+      )}
 
       {/* ════════════════════════════════════════════════════════════════════ */}
       {/* SUB-TAB 1: PROJECTS & ACTIVITIES (Fiberization2 Schema)             */}
@@ -1721,7 +1760,14 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                               className="w-full px-2 py-1 rounded border border-violet-300 bg-white text-xs"
                             />
                           ) : (
-                            rate.itemName
+                            <div>
+                              <span>{rate.itemName}</span>
+                              {rate.stage && rate.stage !== 'ALL' && (
+                                <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-violet-50 text-violet-700 border border-violet-200 text-[10px] font-bold">
+                                  {rate.stage}
+                                </span>
+                              )}
+                            </div>
                           )}
                         </td>
                         <td className="p-2.5 text-slate-600">{rate.unit}</td>

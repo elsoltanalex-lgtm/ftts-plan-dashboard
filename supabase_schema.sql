@@ -332,9 +332,32 @@ ALTER TABLE public.we_records ADD COLUMN IF NOT EXISTS tags JSONB DEFAULT '[]'::
 CREATE INDEX IF NOT EXISTS idx_we_records_tags_gin ON public.we_records USING GIN (tags);
 
 -- ==============================================================================
--- 9. FIBERIZATION & MATERIALS MODULE TABLES
+-- 9. FIBERIZATION & MATERIALS MODULE TABLES (Material Governance & Reconciliation)
 -- Target Supabase Project: https://fzdmdvgmorzifysygkhp.supabase.co
+-- Preserves all FTTS Plan, Availability (we_records, vodafone_records, orange_records,
+-- etaha_records, uploaded_datasets), and RBAC (app_users) tables untouched.
 -- ==============================================================================
+
+-- 9.0 OPTIONAL ONE-TIME PURGE OF PRIOR FIBERIZATION DATA ONLY
+-- Safe to run repeatedly: only truncates Fiberization tables if they already exist.
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'public.project_material_issuances',
+        'public.project_material_allocations',
+        'public.company_stock_snapshots',
+        'public.material_consumption_rates',
+        'public.materials_catalog',
+        'public.fiberization_projects'
+    ]
+    LOOP
+        IF to_regclass(tbl) IS NOT NULL THEN
+            EXECUTE 'TRUNCATE TABLE ' || tbl;
+        END IF;
+    END LOOP;
+END $$;
 
 -- 9A. FIBERIZATION PROJECTS & ACTIVITIES (Fiberization2 schema)
 CREATE TABLE IF NOT EXISTS public.fiberization_projects (
@@ -407,7 +430,7 @@ CREATE POLICY "Allow public update materials_catalog" ON public.materials_catalo
 DROP POLICY IF EXISTS "Allow public delete materials_catalog" ON public.materials_catalog;
 CREATE POLICY "Allow public delete materials_catalog" ON public.materials_catalog FOR DELETE USING (true);
 
--- 9C. EDITABLE CABINET CONSUMPTION RATES (per MSAN & Passive Nodes, by Technology)
+-- 9C. EDITABLE CABINET CONSUMPTION RATES (per MSAN & Passive Nodes, by Technology & Stage)
 CREATE TABLE IF NOT EXISTS public.material_consumption_rates (
     id TEXT PRIMARY KEY,
     write_off_code TEXT NOT NULL DEFAULT '',
@@ -415,12 +438,15 @@ CREATE TABLE IF NOT EXISTS public.material_consumption_rates (
     item_name TEXT NOT NULL DEFAULT '',
     unit TEXT DEFAULT '( وحدة )',
     technology TEXT NOT NULL DEFAULT 'ALL',
+    stage TEXT DEFAULT 'ALL',
     rate_per_msan NUMERIC NOT NULL DEFAULT 0,
     rate_per_passive_node NUMERIC NOT NULL DEFAULT 0,
     notes TEXT DEFAULT '',
     updated_by TEXT DEFAULT 'user',
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE public.material_consumption_rates ADD COLUMN IF NOT EXISTS stage TEXT DEFAULT 'ALL';
 
 CREATE INDEX IF NOT EXISTS idx_consumption_rates_norm_code ON public.material_consumption_rates(normalized_write_off_code);
 CREATE INDEX IF NOT EXISTS idx_consumption_rates_tech ON public.material_consumption_rates(technology);
@@ -435,29 +461,42 @@ CREATE POLICY "Allow public update material_consumption_rates" ON public.materia
 DROP POLICY IF EXISTS "Allow public delete material_consumption_rates" ON public.material_consumption_rates;
 CREATE POLICY "Allow public delete material_consumption_rates" ON public.material_consumption_rates FOR DELETE USING (true);
 
--- 9D. PROJECT MATERIAL QUOTA & ISSUANCE TRACKING
+-- 9D. PROJECT MATERIAL ISSUANCES ("بيان المهمات المنصرفة" / يوميات الصرف + اليدوي)
 CREATE TABLE IF NOT EXISTS public.project_material_issuances (
     id TEXT PRIMARY KEY,
     project_long_code TEXT NOT NULL DEFAULT '',
     project_code TEXT DEFAULT '',
+    project_number TEXT DEFAULT '',
     project_name TEXT DEFAULT '',
     company TEXT DEFAULT '',
     execution_sectors TEXT DEFAULT '',
+    execution_departments TEXT DEFAULT '',
+    disbursement_type TEXT DEFAULT 'Fiberization',
+    month_key TEXT DEFAULT '',
     write_off_code TEXT NOT NULL DEFAULT '',
     normalized_write_off_code TEXT NOT NULL DEFAULT '',
     item_name TEXT DEFAULT '',
     unit TEXT DEFAULT '( وحدة )',
     issued_qty NUMERIC NOT NULL DEFAULT 0,
     issue_date TEXT DEFAULT '',
+    source_type TEXT DEFAULT 'manual',
     notes TEXT DEFAULT '',
     created_by TEXT DEFAULT 'user',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.project_material_issuances ADD COLUMN IF NOT EXISTS project_number TEXT DEFAULT '';
+ALTER TABLE public.project_material_issuances ADD COLUMN IF NOT EXISTS execution_departments TEXT DEFAULT '';
+ALTER TABLE public.project_material_issuances ADD COLUMN IF NOT EXISTS disbursement_type TEXT DEFAULT 'Fiberization';
+ALTER TABLE public.project_material_issuances ADD COLUMN IF NOT EXISTS month_key TEXT DEFAULT '';
+ALTER TABLE public.project_material_issuances ADD COLUMN IF NOT EXISTS source_type TEXT DEFAULT 'manual';
+
 CREATE INDEX IF NOT EXISTS idx_issuances_project_long_code ON public.project_material_issuances(project_long_code);
 CREATE INDEX IF NOT EXISTS idx_issuances_norm_code ON public.project_material_issuances(normalized_write_off_code);
 CREATE INDEX IF NOT EXISTS idx_issuances_execution_sectors ON public.project_material_issuances(execution_sectors);
+CREATE INDEX IF NOT EXISTS idx_issuances_company ON public.project_material_issuances(company);
+CREATE INDEX IF NOT EXISTS idx_issuances_month_key ON public.project_material_issuances(month_key);
 
 ALTER TABLE public.project_material_issuances ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Allow public read project_material_issuances" ON public.project_material_issuances;
@@ -468,6 +507,86 @@ DROP POLICY IF EXISTS "Allow public update project_material_issuances" ON public
 CREATE POLICY "Allow public update project_material_issuances" ON public.project_material_issuances FOR UPDATE USING (true);
 DROP POLICY IF EXISTS "Allow public delete project_material_issuances" ON public.project_material_issuances;
 CREATE POLICY "Allow public delete project_material_issuances" ON public.project_material_issuances FOR DELETE USING (true);
+
+-- 9E. COMPANY STOCK / INVENTORY SNAPSHOTS ("رصيد الشركة")
+CREATE TABLE IF NOT EXISTS public.company_stock_snapshots (
+    id TEXT PRIMARY KEY,
+    company TEXT NOT NULL DEFAULT '',
+    execution_sectors TEXT DEFAULT '',
+    write_off_code TEXT NOT NULL DEFAULT '',
+    normalized_write_off_code TEXT NOT NULL DEFAULT '',
+    item_name TEXT NOT NULL DEFAULT '',
+    unit TEXT DEFAULT '( وحدة )',
+    stock_qty NUMERIC NOT NULL DEFAULT 0,
+    snapshot_date TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    created_by TEXT DEFAULT 'user',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_company_stock_company ON public.company_stock_snapshots(company);
+CREATE INDEX IF NOT EXISTS idx_company_stock_norm_code ON public.company_stock_snapshots(normalized_write_off_code);
+CREATE INDEX IF NOT EXISTS idx_company_stock_snapshot_date ON public.company_stock_snapshots(snapshot_date);
+
+ALTER TABLE public.company_stock_snapshots ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read company_stock_snapshots" ON public.company_stock_snapshots;
+CREATE POLICY "Allow public read company_stock_snapshots" ON public.company_stock_snapshots FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow public insert company_stock_snapshots" ON public.company_stock_snapshots;
+CREATE POLICY "Allow public insert company_stock_snapshots" ON public.company_stock_snapshots FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow public update company_stock_snapshots" ON public.company_stock_snapshots;
+CREATE POLICY "Allow public update company_stock_snapshots" ON public.company_stock_snapshots FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Allow public delete company_stock_snapshots" ON public.company_stock_snapshots;
+CREATE POLICY "Allow public delete company_stock_snapshots" ON public.company_stock_snapshots FOR DELETE USING (true);
+
+-- 9F. PROJECT MATERIAL ALLOCATIONS ("شيت التخصيص" + Transfers + Fieldbook Usage)
+CREATE TABLE IF NOT EXISTS public.project_material_allocations (
+    id TEXT PRIMARY KEY,
+    project_code TEXT DEFAULT '',
+    project_long_code TEXT NOT NULL DEFAULT '',
+    project_number TEXT DEFAULT '',
+    project_name TEXT DEFAULT '',
+    company TEXT NOT NULL DEFAULT '',
+    regional_directors TEXT DEFAULT '',
+    execution_sectors TEXT DEFAULT '',
+    execution_departments TEXT DEFAULT '',
+    execution_year TEXT DEFAULT '',
+    contract_1 TEXT DEFAULT '',
+    contract_2 TEXT DEFAULT '',
+    contract_3 TEXT DEFAULT '',
+    write_off_code TEXT NOT NULL DEFAULT '',
+    normalized_write_off_code TEXT NOT NULL DEFAULT '',
+    item_name TEXT NOT NULL DEFAULT '',
+    unit TEXT DEFAULT '( وحدة )',
+    planned_qty NUMERIC NOT NULL DEFAULT 0,
+    issued_qty NUMERIC NOT NULL DEFAULT 0,
+    transfer_in_qty NUMERIC NOT NULL DEFAULT 0,
+    transfer_out_qty NUMERIC NOT NULL DEFAULT 0,
+    fieldbook_used_qty NUMERIC NOT NULL DEFAULT 0,
+    net_balance NUMERIC NOT NULL DEFAULT 0,
+    remaining_with_company NUMERIC NOT NULL DEFAULT 0,
+    requested_qty NUMERIC NOT NULL DEFAULT 0,
+    notes TEXT DEFAULT '',
+    created_by TEXT DEFAULT 'user',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_allocations_project_long_code ON public.project_material_allocations(project_long_code);
+CREATE INDEX IF NOT EXISTS idx_allocations_project_number ON public.project_material_allocations(project_number);
+CREATE INDEX IF NOT EXISTS idx_allocations_company ON public.project_material_allocations(company);
+CREATE INDEX IF NOT EXISTS idx_allocations_sector ON public.project_material_allocations(execution_sectors);
+CREATE INDEX IF NOT EXISTS idx_allocations_norm_code ON public.project_material_allocations(normalized_write_off_code);
+
+ALTER TABLE public.project_material_allocations ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read project_material_allocations" ON public.project_material_allocations;
+CREATE POLICY "Allow public read project_material_allocations" ON public.project_material_allocations FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow public insert project_material_allocations" ON public.project_material_allocations;
+CREATE POLICY "Allow public insert project_material_allocations" ON public.project_material_allocations FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow public update project_material_allocations" ON public.project_material_allocations;
+CREATE POLICY "Allow public update project_material_allocations" ON public.project_material_allocations FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Allow public delete project_material_allocations" ON public.project_material_allocations;
+CREATE POLICY "Allow public delete project_material_allocations" ON public.project_material_allocations FOR DELETE USING (true);
 
 -- ==============================================================================
 -- 10. APP USERS & RBAC TABLE (public.app_users)

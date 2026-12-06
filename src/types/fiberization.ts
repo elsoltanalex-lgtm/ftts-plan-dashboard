@@ -3,7 +3,14 @@
 
 export type FiberizationTechnology = 'Traditional' | 'ODN';
 
-export type FiberizationSubTab = 'projects' | 'project-detail' | 'materials' | 'rates' | 'quota';
+export type FiberizationSubTab =
+  | 'reconciliation'
+  | 'sources'
+  | 'projects'
+  | 'project-detail'
+  | 'materials'
+  | 'rates'
+  | 'quota';
 
 /**
  * Raw/normalized project activity row following the Fiberization2 Excel schema (21 columns)
@@ -91,6 +98,7 @@ export interface ConsumptionRateItem {
   itemName: string;
   unit: string;
   technology: FiberizationTechnology | 'ALL';
+  stage?: string;
   ratePerMsan: number;
   ratePerPassiveNode: number;
   notes?: string;
@@ -105,15 +113,74 @@ export interface MaterialIssuanceRecord {
   id: string;
   projectLongCode: string;
   projectCode?: string;
+  projectNumber?: string;
   projectName?: string;
   company?: string;
   executionSectors?: string;
+  executionDepartments?: string;
+  disbursementType?: string;
+  monthKey?: string;
   writeOffCode: string;
   normalizedWriteOffCode: string;
   itemName: string;
   unit: string;
   issuedQty: number;
   issueDate: string;
+  sourceType?: 'manual' | 'yomiat_import' | 'rate_sheet_import';
+  notes?: string;
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/**
+ * Periodic Physical Company Stock / Inventory Snapshot ("رصيد الشركة")
+ */
+export interface CompanyStockRecord {
+  id: string;
+  company: string;
+  executionSectors?: string;
+  writeOffCode: string;
+  normalizedWriteOffCode: string;
+  itemName: string;
+  unit: string;
+  stockQty: number;
+  snapshotDate: string;
+  notes?: string;
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/**
+ * Project Material Allocation & Fieldbook Tracking ("شيت التخصيص")
+ */
+export interface ProjectAllocationRecord {
+  id: string;
+  projectCode: string;
+  projectLongCode: string;
+  projectNumber: string;
+  projectName?: string;
+  company: string;
+  regionalDirectors: string;
+  executionSectors: string;
+  executionDepartments?: string;
+  executionYear: string;
+  contract1: string;
+  contract2: string;
+  contract3: string;
+  writeOffCode: string;
+  normalizedWriteOffCode: string;
+  itemName: string;
+  unit: string;
+  plannedQty: number;
+  issuedQty: number;
+  transferInQty: number;
+  transferOutQty: number;
+  fieldbookUsedQty: number;
+  netBalance: number;
+  remainingWithCompany: number;
+  requestedQty: number;
   notes?: string;
   createdBy?: string;
   createdAt?: string;
@@ -204,4 +271,79 @@ export interface MaterialRequestCheckVerdict {
   hasConfiguredRate: boolean;
   verdict: 'ALLOWED' | 'EXCEEDS_QUOTA' | 'NO_RATE';
   verdictLabelAr: string;
+}
+
+export type ReconciliationLevel = 'item' | 'project' | 'department' | 'sector' | 'enterprise';
+
+export type IssuanceEligibilityStatus = 'ALLOWED' | 'HOLD' | 'NO_RATE';
+
+export interface ReconciliationFilterOptions {
+  sector?: string;
+  department?: string;
+  company?: string;
+  projectLongCode?: string;
+  writeOffCode?: string;
+  technology?: FiberizationTechnology | 'ALL';
+  searchQuery?: string;
+  eligibilityFilter?: IssuanceEligibilityStatus | 'ALL';
+  varianceFilter?: 'ALL' | 'SURPLUS' | 'DEFICIT' | 'BALANCED';
+  assumedMonthlyCabinetsPace?: number;
+  stockHoldMonthsThreshold?: number;
+}
+
+export interface IssuanceEligibilityDecision {
+  status: IssuanceEligibilityStatus;
+  labelAr: string;
+  labelEn: string;
+  reasonAr: string;
+  allowedToDrawQty: number;
+}
+
+export interface ReconciliationRow {
+  key: string;
+  level: ReconciliationLevel;
+  label: string;
+  subLabel?: string;
+  sector?: string;
+  department?: string;
+  company?: string;
+  projectLongCode?: string;
+  projectCode?: string;
+  writeOffCode?: string;
+  normalizedWriteOffCode?: string;
+  unit?: string;
+  stage?: string;
+  plannedPassive: number;
+  achievedPassive: number;
+  remainingPassive: number;
+  plannedMsan: number;
+  achievedMsan: number;
+  remainingMsan: number;
+  ratePerPassive: number;
+  ratePerMsan: number;
+  plannedMaterialQty: number;
+  quotaAllowedQty: number;
+  issuedGrossQty: number;
+  transferInQty: number;
+  transferOutQty: number;
+  netIssuedQty: number;
+  fieldbookUsedQty: number;
+  cabinetExecutedEquivalentQty: number;
+  effectiveExecutedQty: number;
+  companyStockQty: number;
+  remainingWithCompanyQty: number;
+  plusMinusVarianceQty: number;
+  remainingAllowedQuotaQty: number;
+  equivalentCabinetsCovered: number;
+  cabinetsVariance: number;
+  monthlyBurnRateQty: number;
+  monthsOfCover: number | null;
+  monthsOfCoverBasis: 'company_stock' | 'surplus_on_hand' | 'remaining_quota' | 'none';
+  requestedQty: number;
+  eligibilityStatus: IssuanceEligibilityStatus;
+  eligibilityLabelAr: string;
+  eligibilityReasonAr: string;
+  maxAdditionalIssuableQty: number;
+  itemCount?: number;
+  projectCount?: number;
 }
