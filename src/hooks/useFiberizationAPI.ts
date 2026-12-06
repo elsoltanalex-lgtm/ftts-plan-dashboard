@@ -1,5 +1,5 @@
 // src/hooks/useFiberizationAPI.ts
-// Supabase-backed + localStorage fallback state & persistence hook for Fiberization & Materials
+// Supabase-backed + IndexedDB/localStorage + Preloaded Baseline persistence hook for Fiberization & Materials
 
 import { useState, useEffect, useCallback } from 'react';
 import { supabaseClients, supabaseFallback } from '../lib/supabase';
@@ -15,13 +15,18 @@ import {
   normalizeTechnology,
   normalizeWriteOffCode,
 } from '../utils/fiberizationExcelService';
+import { idbDeleteDataset, idbGetDataset, idbSetDataset } from '../utils/fiberizationStorage';
+import {
+  PRELOADED_FIBERIZATION_ROWS,
+  PRELOADED_MATERIALS_CATALOG,
+} from '../data/fiberizationPreloaded';
 import { getActiveActor, logActivity } from '../utils/auditService';
 
 const LS_KEYS = {
-  PROJECTS: 'ftts_fiberization_projects_v1',
-  MATERIALS: 'ftts_materials_catalog_v1',
-  RATES: 'ftts_consumption_rates_v1',
-  ISSUANCES: 'ftts_material_issuances_v1',
+  PROJECTS: 'ftts_fiberization_projects_v2',
+  MATERIALS: 'ftts_materials_catalog_v2',
+  RATES: 'ftts_consumption_rates_v2',
+  ISSUANCES: 'ftts_material_issuances_v2',
 } as const;
 
 const TABLES = {
@@ -31,7 +36,6 @@ const TABLES = {
   ISSUANCES: 'project_material_issuances',
 } as const;
 
-// Default editable starter consumption rates matching common cabinets from "بيان المهمات بأرقام الشطب"
 export const DEFAULT_CONSUMPTION_RATES: ConsumptionRateItem[] = [
   {
     id: 'rate-default-msan-800',
@@ -79,12 +83,88 @@ function loadLS<T>(key: string, fallback: T): T {
   }
 }
 
-function saveLS<T>(key: string, value: T): void {
+function saveLS<T>(key: string, value: T): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
-    // ignore storage quota overflow for large sheets; Supabase still persists cloud rows
+    return false;
   }
+}
+
+async function persistLocalDataset<T>(key: string, value: T): Promise<boolean> {
+  const idbOk = await idbSetDataset(key, value);
+  const lsOk = saveLS(key, value);
+  return idbOk || lsOk;
+}
+
+export interface SupabaseErrorDiagnosis {
+  kind: 'missing_table' | 'missing_column' | 'rls_blocked' | 'other';
+  table: string;
+  code: string;
+  rawMessage: string;
+  friendlyMessage: string;
+}
+
+export function diagnoseSupabaseError(table: string, error: any): SupabaseErrorDiagnosis {
+  const code = String(error?.code || error?.status || '');
+  const rawMessage = String(error?.message || error?.details || error?.hint || 'Unknown Supabase error');
+  const combined = `${code} ${rawMessage}`.toLowerCase();
+
+  if (
+    combined.includes('42p01') ||
+    combined.includes('pgrst205') ||
+    combined.includes('does not exist') && combined.includes('relation') ||
+    combined.includes('could not find the table')
+  ) {
+    return {
+      kind: 'missing_table',
+      table,
+      code,
+      rawMessage,
+      friendlyMessage: `الجدول (${table}) غير موجود في Supabase. يرجى تشغيل سكربت SQL لإنشاء جداول Fiberization & Materials.`,
+    };
+  }
+
+  if (
+    combined.includes('42703') ||
+    combined.includes('pgrst204') ||
+    combined.includes('could not find the') && combined.includes('column') ||
+    (combined.includes('column') && combined.includes('does not exist'))
+  ) {
+    return {
+      kind: 'missing_column',
+      table,
+      code,
+      rawMessage,
+      friendlyMessage: `يوجد عمود مفقود في جدول (${table}): ${rawMessage}. يرجى تحديث هيكل الجدول من سكربت SQL.`,
+    };
+  }
+
+  if (
+    combined.includes('42501') ||
+    combined.includes('row-level security') ||
+    combined.includes('permission denied') ||
+    combined.includes('unauthorized') ||
+    code === '401' ||
+    code === '403'
+  ) {
+    return {
+      kind: 'rls_blocked',
+      table,
+      code,
+      rawMessage,
+      friendlyMessage: `سياسات الأمان (RLS) تمنع القراءة أو الكتابة في جدول (${table}): ${rawMessage}. تأكد من تفعيل سياسات SELECT/INSERT/UPDATE/DELETE في Supabase.`,
+    };
+  }
+
+  return {
+    kind: 'other',
+    table,
+    code,
+    rawMessage,
+    friendlyMessage: `خطأ Supabase في (${table}): ${rawMessage}`,
+  };
 }
 
 function mapDbProjectRow(row: Record<string, any>): FiberizationProjectRow {
@@ -200,7 +280,11 @@ function mapDbIssuanceRow(row: Record<string, any>): MaterialIssuanceRecord {
   };
 }
 
-async function fetchAllPaginated(table: string): Promise<{ rows: any[] | null; missingTable: boolean }> {
+async function fetchAllPaginated(table: string): Promise<{
+  rows: any[] | null;
+  diagnosis?: SupabaseErrorDiagnosis;
+}> {
+  let lastDiagnosis: SupabaseErrorDiagnosis | undefined;
   for (const client of [supabaseFallback, ...supabaseClients.filter((c) => c !== supabaseFallback)]) {
     try {
       const pageSize = 1000;
@@ -214,53 +298,63 @@ async function fetchAllPaginated(table: string): Promise<{ rows: any[] | null; m
           .range(from, from + pageSize - 1);
 
         if (error) {
-          const msg = `${error.message || ''} ${error.code || ''}`.toLowerCase();
-          if (msg.includes('does not exist') || msg.includes('42p01') || msg.includes('pgrst205')) {
-            return { rows: null, missingTable: true };
+          lastDiagnosis = diagnoseSupabaseError(table, error);
+          if (lastDiagnosis.kind === 'missing_table' || lastDiagnosis.kind === 'missing_column' || lastDiagnosis.kind === 'rls_blocked') {
+            return { rows: null, diagnosis: lastDiagnosis };
           }
           break;
         }
 
         if (!Array.isArray(data) || data.length === 0) {
-          return { rows: allRows, missingTable: false };
+          return { rows: allRows };
         }
         allRows = allRows.concat(data);
         if (data.length < pageSize) {
-          return { rows: allRows, missingTable: false };
+          return { rows: allRows };
         }
         from += pageSize;
       }
-    } catch {
-      // try next client
+    } catch (err: any) {
+      lastDiagnosis = diagnoseSupabaseError(table, err);
     }
   }
-  return { rows: null, missingTable: false };
+  return { rows: null, diagnosis: lastDiagnosis };
 }
 
-async function upsertInBatches(
+async function replaceOrUpsertInBatches(
   table: string,
   records: Record<string, any>[],
+  mode: 'replace' | 'merge',
   conflictCol = 'id'
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; diagnosis?: SupabaseErrorDiagnosis }> {
+  if (mode === 'replace') {
+    const { error: delErr } = await supabaseFallback.from(table).delete().neq('id', '__never__');
+    if (delErr) {
+      return { ok: false, diagnosis: diagnoseSupabaseError(table, delErr) };
+    }
+  }
+
   if (records.length === 0) return { ok: true };
   const batchSize = 250;
   for (let i = 0; i < records.length; i += batchSize) {
     const chunk = records.slice(i, i + batchSize);
     const { error } = await supabaseFallback.from(table).upsert(chunk, { onConflict: conflictCol });
     if (error) {
-      return { ok: false, error: error.message };
+      return { ok: false, diagnosis: diagnoseSupabaseError(table, error) };
     }
   }
   return { ok: true };
 }
 
 export function useFiberizationAPI() {
-  const [projects, setProjects] = useState<FiberizationProjectRow[]>(() =>
-    loadLS<FiberizationProjectRow[]>(LS_KEYS.PROJECTS, [])
-  );
-  const [materials, setMaterials] = useState<MaterialCatalogItem[]>(() =>
-    loadLS<MaterialCatalogItem[]>(LS_KEYS.MATERIALS, [])
-  );
+  const [projects, setProjects] = useState<FiberizationProjectRow[]>(() => {
+    const ls = loadLS<FiberizationProjectRow[]>(LS_KEYS.PROJECTS, []);
+    return ls.length > 0 ? ls : PRELOADED_FIBERIZATION_ROWS;
+  });
+  const [materials, setMaterials] = useState<MaterialCatalogItem[]>(() => {
+    const ls = loadLS<MaterialCatalogItem[]>(LS_KEYS.MATERIALS, []);
+    return ls.length > 0 ? ls : PRELOADED_MATERIALS_CATALOG;
+  });
   const [rates, setRates] = useState<ConsumptionRateItem[]>(() => {
     const stored = loadLS<ConsumptionRateItem[]>(LS_KEYS.RATES, []);
     return stored.length > 0 ? stored : DEFAULT_CONSUMPTION_RATES;
@@ -272,10 +366,34 @@ export function useFiberizationAPI() {
   const [isLoading, setIsLoading] = useState(false);
   const [cloudSynced, setCloudSynced] = useState(false);
   const [missingCloudTables, setMissingCloudTables] = useState<string[]>([]);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [dataSourceLabel, setDataSourceLabel] = useState<'baseline' | 'indexeddb' | 'supabase'>('baseline');
 
+  // Hydrate larger uploaded Excel datasets from IndexedDB first, then sync with Supabase
   const fetchAll = useCallback(async () => {
     setIsLoading(true);
     try {
+      const [idbProj, idbMat, idbRates, idbIss] = await Promise.all([
+        idbGetDataset<FiberizationProjectRow[]>(LS_KEYS.PROJECTS),
+        idbGetDataset<MaterialCatalogItem[]>(LS_KEYS.MATERIALS),
+        idbGetDataset<ConsumptionRateItem[]>(LS_KEYS.RATES),
+        idbGetDataset<MaterialIssuanceRecord[]>(LS_KEYS.ISSUANCES),
+      ]);
+
+      if (Array.isArray(idbProj) && idbProj.length > 0) {
+        setProjects(idbProj);
+        setDataSourceLabel('indexeddb');
+      }
+      if (Array.isArray(idbMat) && idbMat.length > 0) {
+        setMaterials(idbMat);
+      }
+      if (Array.isArray(idbRates) && idbRates.length > 0) {
+        setRates(idbRates);
+      }
+      if (Array.isArray(idbIss) && idbIss.length > 0) {
+        setIssuances(idbIss);
+      }
+
       const [projRes, matRes, rateRes, issRes] = await Promise.all([
         fetchAllPaginated(TABLES.PROJECTS),
         fetchAllPaginated(TABLES.MATERIALS),
@@ -283,12 +401,21 @@ export function useFiberizationAPI() {
         fetchAllPaginated(TABLES.ISSUANCES),
       ]);
 
-      const missing: string[] = [];
-      if (projRes.missingTable) missing.push(TABLES.PROJECTS);
-      if (matRes.missingTable) missing.push(TABLES.MATERIALS);
-      if (rateRes.missingTable) missing.push(TABLES.RATES);
-      if (issRes.missingTable) missing.push(TABLES.ISSUANCES);
+      const diagnoses = [projRes.diagnosis, matRes.diagnosis, rateRes.diagnosis, issRes.diagnosis].filter(
+        Boolean
+      ) as SupabaseErrorDiagnosis[];
+
+      const missing = diagnoses
+        .filter((d) => d.kind === 'missing_table')
+        .map((d) => d.table);
       setMissingCloudTables(missing);
+
+      const nonMissingErr = diagnoses.find((d) => d.kind !== 'missing_table');
+      setCloudError(
+        nonMissingErr
+          ? nonMissingErr.friendlyMessage
+          : diagnoses[0]?.friendlyMessage || null
+      );
 
       let anySynced = false;
 
@@ -297,7 +424,8 @@ export function useFiberizationAPI() {
         if (projRes.rows.length > 0) {
           const mapped = projRes.rows.map(mapDbProjectRow);
           setProjects(mapped);
-          saveLS(LS_KEYS.PROJECTS, mapped);
+          setDataSourceLabel('supabase');
+          void persistLocalDataset(LS_KEYS.PROJECTS, mapped);
         }
       }
 
@@ -306,7 +434,7 @@ export function useFiberizationAPI() {
         if (matRes.rows.length > 0) {
           const mapped = matRes.rows.map(mapDbMaterialRow);
           setMaterials(mapped);
-          saveLS(LS_KEYS.MATERIALS, mapped);
+          void persistLocalDataset(LS_KEYS.MATERIALS, mapped);
         }
       }
 
@@ -315,7 +443,7 @@ export function useFiberizationAPI() {
         if (rateRes.rows.length > 0) {
           const mapped = rateRes.rows.map(mapDbRateRow);
           setRates(mapped);
-          saveLS(LS_KEYS.RATES, mapped);
+          void persistLocalDataset(LS_KEYS.RATES, mapped);
         }
       }
 
@@ -324,11 +452,11 @@ export function useFiberizationAPI() {
         if (issRes.rows.length > 0) {
           const mapped = issRes.rows.map(mapDbIssuanceRow);
           setIssuances(mapped);
-          saveLS(LS_KEYS.ISSUANCES, mapped);
+          void persistLocalDataset(LS_KEYS.ISSUANCES, mapped);
         }
       }
 
-      setCloudSynced(anySynced && missing.length === 0);
+      setCloudSynced(anySynced && missing.length === 0 && !nonMissingErr);
     } finally {
       setIsLoading(false);
     }
@@ -337,6 +465,20 @@ export function useFiberizationAPI() {
   useEffect(() => {
     void fetchAll();
   }, [fetchAll]);
+
+  const applyCloudWriteDiagnostics = useCallback((table: string, diagnosis?: SupabaseErrorDiagnosis) => {
+    if (!diagnosis) {
+      setCloudError(null);
+      setMissingCloudTables((prev) => prev.filter((t) => t !== table));
+      setCloudSynced(true);
+      return;
+    }
+    setCloudSynced(false);
+    setCloudError(diagnosis.friendlyMessage);
+    if (diagnosis.kind === 'missing_table') {
+      setMissingCloudTables((prev) => (prev.includes(table) ? prev : [...prev, table]));
+    }
+  }, []);
 
   const importProjects = useCallback(
     async (newRows: FiberizationProjectRow[], mode: 'replace' | 'merge' = 'replace') => {
@@ -356,13 +498,13 @@ export function useFiberizationAPI() {
             })();
 
       setProjects(nextRows);
-      saveLS(LS_KEYS.PROJECTS, nextRows);
+      setDataSourceLabel('indexeddb');
+      await persistLocalDataset(LS_KEYS.PROJECTS, nextRows);
 
-      if (mode === 'replace') {
-        await supabaseFallback.from(TABLES.PROJECTS).delete().neq('id', '__never__');
-      }
       const dbPayload = nextRows.map((r) => toDbProjectRow(r, actor));
-      const res = await upsertInBatches(TABLES.PROJECTS, dbPayload);
+      const res = await replaceOrUpsertInBatches(TABLES.PROJECTS, dbPayload, mode);
+      applyCloudWriteDiagnostics(TABLES.PROJECTS, res.diagnosis);
+      if (res.ok) setDataSourceLabel('supabase');
 
       void logActivity({
         action_type: 'إضافة موقع',
@@ -371,9 +513,13 @@ export function useFiberizationAPI() {
         details: `استيراد ${newRows.length} صف أنشطة Fiberization (${mode === 'replace' ? 'استبدال كامل' : 'دمج'})`,
       });
 
-      return { success: true, cloudSynced: res.ok, warning: res.error };
+      return {
+        success: true,
+        cloudSynced: res.ok,
+        warning: res.diagnosis?.friendlyMessage,
+      };
     },
-    [projects]
+    [projects, applyCloudWriteDiagnostics]
   );
 
   const importMaterials = useCallback(
@@ -389,11 +535,8 @@ export function useFiberizationAPI() {
             })();
 
       setMaterials(nextItems);
-      saveLS(LS_KEYS.MATERIALS, nextItems);
+      await persistLocalDataset(LS_KEYS.MATERIALS, nextItems);
 
-      if (mode === 'replace') {
-        await supabaseFallback.from(TABLES.MATERIALS).delete().neq('id', '__never__');
-      }
       const dbPayload = nextItems.map((m) => ({
         id: m.id,
         write_off_code: m.writeOffCode,
@@ -403,7 +546,13 @@ export function useFiberizationAPI() {
         unit: m.unit,
         updated_at: new Date().toISOString(),
       }));
-      const res = await upsertInBatches(TABLES.MATERIALS, dbPayload, 'normalized_write_off_code');
+      const res = await replaceOrUpsertInBatches(
+        TABLES.MATERIALS,
+        dbPayload,
+        mode,
+        'normalized_write_off_code'
+      );
+      applyCloudWriteDiagnostics(TABLES.MATERIALS, res.diagnosis);
 
       void logActivity({
         action_type: 'إضافة موقع',
@@ -412,162 +561,204 @@ export function useFiberizationAPI() {
         details: `استيراد ${newItems.length} صنف مهمة بأرقام الشطب`,
       });
 
-      return { success: true, cloudSynced: res.ok, warning: res.error };
+      return {
+        success: true,
+        cloudSynced: res.ok,
+        warning: res.diagnosis?.friendlyMessage,
+      };
     },
-    [materials]
+    [materials, applyCloudWriteDiagnostics]
   );
 
-  const saveRate = useCallback(async (rate: ConsumptionRateItem) => {
-    const actor = getActiveActor().username || 'user';
-    const cleaned: ConsumptionRateItem = {
-      ...rate,
-      writeOffCode: cleanWriteOffCodeDisplay(rate.writeOffCode),
-      normalizedWriteOffCode: normalizeWriteOffCode(rate.writeOffCode),
-      ratePerMsan: Math.max(0, Number(rate.ratePerMsan) || 0),
-      ratePerPassiveNode: Math.max(0, Number(rate.ratePerPassiveNode) || 0),
-      updatedBy: actor,
-      updatedAt: new Date().toISOString(),
-    };
+  const saveRate = useCallback(
+    async (rate: ConsumptionRateItem) => {
+      const actor = getActiveActor().username || 'user';
+      const cleaned: ConsumptionRateItem = {
+        ...rate,
+        writeOffCode: cleanWriteOffCodeDisplay(rate.writeOffCode),
+        normalizedWriteOffCode: normalizeWriteOffCode(rate.writeOffCode),
+        ratePerMsan: Math.max(0, Number(rate.ratePerMsan) || 0),
+        ratePerPassiveNode: Math.max(0, Number(rate.ratePerPassiveNode) || 0),
+        updatedBy: actor,
+        updatedAt: new Date().toISOString(),
+      };
 
-    setRates((prev) => {
-      const exists = prev.some((r) => r.id === cleaned.id);
-      const next = exists ? prev.map((r) => (r.id === cleaned.id ? cleaned : r)) : [cleaned, ...prev];
-      saveLS(LS_KEYS.RATES, next);
-      return next;
-    });
+      setRates((prev) => {
+        const exists = prev.some((r) => r.id === cleaned.id);
+        const next = exists ? prev.map((r) => (r.id === cleaned.id ? cleaned : r)) : [cleaned, ...prev];
+        void persistLocalDataset(LS_KEYS.RATES, next);
+        return next;
+      });
 
-    const { error } = await supabaseFallback.from(TABLES.RATES).upsert(
-      {
-        id: cleaned.id,
-        write_off_code: cleaned.writeOffCode,
-        normalized_write_off_code: cleaned.normalizedWriteOffCode,
-        item_name: cleaned.itemName,
-        unit: cleaned.unit,
-        technology: cleaned.technology,
-        rate_per_msan: cleaned.ratePerMsan,
-        rate_per_passive_node: cleaned.ratePerPassiveNode,
-        notes: cleaned.notes || '',
+      const { error } = await supabaseFallback.from(TABLES.RATES).upsert(
+        {
+          id: cleaned.id,
+          write_off_code: cleaned.writeOffCode,
+          normalized_write_off_code: cleaned.normalizedWriteOffCode,
+          item_name: cleaned.itemName,
+          unit: cleaned.unit,
+          technology: cleaned.technology,
+          rate_per_msan: cleaned.ratePerMsan,
+          rate_per_passive_node: cleaned.ratePerPassiveNode,
+          notes: cleaned.notes || '',
+          updated_by: actor,
+          updated_at: cleaned.updatedAt,
+        },
+        { onConflict: 'id' }
+      );
+
+      const diagnosis = error ? diagnoseSupabaseError(TABLES.RATES, error) : undefined;
+      applyCloudWriteDiagnostics(TABLES.RATES, diagnosis);
+
+      void logActivity({
+        action_type: 'تعديل موقع',
+        module: 'Fiberization & Materials',
+        site_code: cleaned.writeOffCode,
+        details: `تحديث معدل استهلاك الصنف (${cleaned.itemName}) [${cleaned.technology}]: MSAN=${cleaned.ratePerMsan}, Passive=${cleaned.ratePerPassiveNode}`,
+      });
+
+      return { success: true, cloudSynced: !error, warning: diagnosis?.friendlyMessage };
+    },
+    [applyCloudWriteDiagnostics]
+  );
+
+  const importRates = useCallback(
+    async (newRates: ConsumptionRateItem[], mode: 'replace' | 'merge' = 'merge') => {
+      const actor = getActiveActor().username || 'user';
+      const nextRates =
+        mode === 'replace'
+          ? newRates
+          : (() => {
+              const map = new Map<string, ConsumptionRateItem>();
+              rates.forEach((r) => map.set(`${r.normalizedWriteOffCode}__${r.technology}`, r));
+              newRates.forEach((r) => map.set(`${r.normalizedWriteOffCode}__${r.technology}`, r));
+              return Array.from(map.values());
+            })();
+
+      setRates(nextRates);
+      await persistLocalDataset(LS_KEYS.RATES, nextRates);
+
+      const dbPayload = nextRates.map((r) => ({
+        id: r.id,
+        write_off_code: cleanWriteOffCodeDisplay(r.writeOffCode),
+        normalized_write_off_code: normalizeWriteOffCode(r.writeOffCode),
+        item_name: r.itemName,
+        unit: r.unit,
+        technology: r.technology,
+        rate_per_msan: r.ratePerMsan,
+        rate_per_passive_node: r.ratePerPassiveNode,
+        notes: r.notes || '',
         updated_by: actor,
-        updated_at: cleaned.updatedAt,
-      },
-      { onConflict: 'id' }
-    );
+        updated_at: new Date().toISOString(),
+      }));
+      const res = await replaceOrUpsertInBatches(TABLES.RATES, dbPayload, mode);
+      applyCloudWriteDiagnostics(TABLES.RATES, res.diagnosis);
+      return { success: true, cloudSynced: res.ok, warning: res.diagnosis?.friendlyMessage };
+    },
+    [rates, applyCloudWriteDiagnostics]
+  );
 
-    void logActivity({
-      action_type: 'تعديل موقع',
-      module: 'Fiberization & Materials',
-      site_code: cleaned.writeOffCode,
-      details: `تحديث معدل استهلاك الصنف (${cleaned.itemName}) [${cleaned.technology}]: MSAN=${cleaned.ratePerMsan}, Passive=${cleaned.ratePerPassiveNode}`,
-    });
+  const deleteRate = useCallback(
+    async (rateId: string) => {
+      setRates((prev) => {
+        const next = prev.filter((r) => r.id !== rateId);
+        void persistLocalDataset(LS_KEYS.RATES, next);
+        return next;
+      });
+      const { error } = await supabaseFallback.from(TABLES.RATES).delete().eq('id', rateId);
+      const diagnosis = error ? diagnoseSupabaseError(TABLES.RATES, error) : undefined;
+      applyCloudWriteDiagnostics(TABLES.RATES, diagnosis);
+      return { success: true, cloudSynced: !error, warning: diagnosis?.friendlyMessage };
+    },
+    [applyCloudWriteDiagnostics]
+  );
 
-    return { success: true, cloudSynced: !error, warning: error?.message };
-  }, []);
+  const addIssuance = useCallback(
+    async (record: MaterialIssuanceRecord) => {
+      const actor = getActiveActor().username || 'user';
+      const now = new Date().toISOString();
+      const cleaned: MaterialIssuanceRecord = {
+        ...record,
+        writeOffCode: cleanWriteOffCodeDisplay(record.writeOffCode),
+        normalizedWriteOffCode: normalizeWriteOffCode(record.writeOffCode),
+        issuedQty: Math.max(0, Number(record.issuedQty) || 0),
+        createdBy: actor,
+        createdAt: record.createdAt || now,
+        updatedAt: now,
+      };
 
-  const importRates = useCallback(async (newRates: ConsumptionRateItem[], mode: 'replace' | 'merge' = 'merge') => {
-    const actor = getActiveActor().username || 'user';
-    const nextRates =
-      mode === 'replace'
-        ? newRates
-        : (() => {
-            const map = new Map<string, ConsumptionRateItem>();
-            rates.forEach((r) => map.set(`${r.normalizedWriteOffCode}__${r.technology}`, r));
-            newRates.forEach((r) => map.set(`${r.normalizedWriteOffCode}__${r.technology}`, r));
-            return Array.from(map.values());
-          })();
+      setIssuances((prev) => {
+        const next = [cleaned, ...prev];
+        void persistLocalDataset(LS_KEYS.ISSUANCES, next);
+        return next;
+      });
 
-    setRates(nextRates);
-    saveLS(LS_KEYS.RATES, nextRates);
+      const { error } = await supabaseFallback.from(TABLES.ISSUANCES).upsert(
+        {
+          id: cleaned.id,
+          project_long_code: cleaned.projectLongCode,
+          project_code: cleaned.projectCode || '',
+          project_name: cleaned.projectName || '',
+          company: cleaned.company || '',
+          execution_sectors: cleaned.executionSectors || '',
+          write_off_code: cleaned.writeOffCode,
+          normalized_write_off_code: cleaned.normalizedWriteOffCode,
+          item_name: cleaned.itemName,
+          unit: cleaned.unit,
+          issued_qty: cleaned.issuedQty,
+          issue_date: cleaned.issueDate,
+          notes: cleaned.notes || '',
+          created_by: actor,
+          created_at: cleaned.createdAt,
+          updated_at: cleaned.updatedAt,
+        },
+        { onConflict: 'id' }
+      );
 
-    if (mode === 'replace') {
-      await supabaseFallback.from(TABLES.RATES).delete().neq('id', '__never__');
+      const diagnosis = error ? diagnoseSupabaseError(TABLES.ISSUANCES, error) : undefined;
+      applyCloudWriteDiagnostics(TABLES.ISSUANCES, diagnosis);
+
+      void logActivity({
+        action_type: 'إضافة موقع',
+        module: 'Fiberization & Materials',
+        site_code: `${cleaned.projectLongCode} | ${cleaned.writeOffCode}`,
+        details: `صرف كمية ${cleaned.issuedQty} ${cleaned.unit} من (${cleaned.itemName}) لمشروع ${cleaned.projectLongCode}`,
+      });
+
+      return { success: true, cloudSynced: !error, warning: diagnosis?.friendlyMessage };
+    },
+    [applyCloudWriteDiagnostics]
+  );
+
+  const deleteIssuance = useCallback(
+    async (issuanceId: string) => {
+      setIssuances((prev) => {
+        const next = prev.filter((i) => i.id !== issuanceId);
+        void persistLocalDataset(LS_KEYS.ISSUANCES, next);
+        return next;
+      });
+      const { error } = await supabaseFallback.from(TABLES.ISSUANCES).delete().eq('id', issuanceId);
+      const diagnosis = error ? diagnoseSupabaseError(TABLES.ISSUANCES, error) : undefined;
+      applyCloudWriteDiagnostics(TABLES.ISSUANCES, diagnosis);
+      return { success: true, cloudSynced: !error, warning: diagnosis?.friendlyMessage };
+    },
+    [applyCloudWriteDiagnostics]
+  );
+
+  const resetToBaseline = useCallback(async () => {
+    setProjects(PRELOADED_FIBERIZATION_ROWS);
+    setMaterials(PRELOADED_MATERIALS_CATALOG);
+    setDataSourceLabel('baseline');
+    try {
+      localStorage.removeItem(LS_KEYS.PROJECTS);
+      localStorage.removeItem(LS_KEYS.MATERIALS);
+    } catch {
+      // ignore
     }
-
-    const dbPayload = nextRates.map((r) => ({
-      id: r.id,
-      write_off_code: cleanWriteOffCodeDisplay(r.writeOffCode),
-      normalized_write_off_code: normalizeWriteOffCode(r.writeOffCode),
-      item_name: r.itemName,
-      unit: r.unit,
-      technology: r.technology,
-      rate_per_msan: r.ratePerMsan,
-      rate_per_passive_node: r.ratePerPassiveNode,
-      notes: r.notes || '',
-      updated_by: actor,
-      updated_at: new Date().toISOString(),
-    }));
-    const res = await upsertInBatches(TABLES.RATES, dbPayload);
-    return { success: true, cloudSynced: res.ok, warning: res.error };
-  }, [rates]);
-
-  const deleteRate = useCallback(async (rateId: string) => {
-    setRates((prev) => {
-      const next = prev.filter((r) => r.id !== rateId);
-      saveLS(LS_KEYS.RATES, next);
-      return next;
-    });
-    const { error } = await supabaseFallback.from(TABLES.RATES).delete().eq('id', rateId);
-    return { success: true, cloudSynced: !error, warning: error?.message };
-  }, []);
-
-  const addIssuance = useCallback(async (record: MaterialIssuanceRecord) => {
-    const actor = getActiveActor().username || 'user';
-    const now = new Date().toISOString();
-    const cleaned: MaterialIssuanceRecord = {
-      ...record,
-      writeOffCode: cleanWriteOffCodeDisplay(record.writeOffCode),
-      normalizedWriteOffCode: normalizeWriteOffCode(record.writeOffCode),
-      issuedQty: Math.max(0, Number(record.issuedQty) || 0),
-      createdBy: actor,
-      createdAt: record.createdAt || now,
-      updatedAt: now,
-    };
-
-    setIssuances((prev) => {
-      const next = [cleaned, ...prev];
-      saveLS(LS_KEYS.ISSUANCES, next);
-      return next;
-    });
-
-    const { error } = await supabaseFallback.from(TABLES.ISSUANCES).upsert(
-      {
-        id: cleaned.id,
-        project_long_code: cleaned.projectLongCode,
-        project_code: cleaned.projectCode || '',
-        project_name: cleaned.projectName || '',
-        company: cleaned.company || '',
-        execution_sectors: cleaned.executionSectors || '',
-        write_off_code: cleaned.writeOffCode,
-        normalized_write_off_code: cleaned.normalizedWriteOffCode,
-        item_name: cleaned.itemName,
-        unit: cleaned.unit,
-        issued_qty: cleaned.issuedQty,
-        issue_date: cleaned.issueDate,
-        notes: cleaned.notes || '',
-        created_by: actor,
-        created_at: cleaned.createdAt,
-        updated_at: cleaned.updatedAt,
-      },
-      { onConflict: 'id' }
-    );
-
-    void logActivity({
-      action_type: 'إضافة موقع',
-      module: 'Fiberization & Materials',
-      site_code: `${cleaned.projectLongCode} | ${cleaned.writeOffCode}`,
-      details: `صرف كمية ${cleaned.issuedQty} ${cleaned.unit} من (${cleaned.itemName}) لمشروع ${cleaned.projectLongCode}`,
-    });
-
-    return { success: true, cloudSynced: !error, warning: error?.message };
-  }, []);
-
-  const deleteIssuance = useCallback(async (issuanceId: string) => {
-    setIssuances((prev) => {
-      const next = prev.filter((i) => i.id !== issuanceId);
-      saveLS(LS_KEYS.ISSUANCES, next);
-      return next;
-    });
-    const { error } = await supabaseFallback.from(TABLES.ISSUANCES).delete().eq('id', issuanceId);
-    return { success: true, cloudSynced: !error, warning: error?.message };
+    await Promise.all([
+      idbDeleteDataset(LS_KEYS.PROJECTS),
+      idbDeleteDataset(LS_KEYS.MATERIALS),
+    ]);
   }, []);
 
   return {
@@ -578,6 +769,8 @@ export function useFiberizationAPI() {
     isLoading,
     cloudSynced,
     missingCloudTables,
+    cloudError,
+    dataSourceLabel,
     refresh: fetchAll,
     importProjects,
     importMaterials,
@@ -586,5 +779,6 @@ export function useFiberizationAPI() {
     deleteRate,
     addIssuance,
     deleteIssuance,
+    resetToBaseline,
   };
 }

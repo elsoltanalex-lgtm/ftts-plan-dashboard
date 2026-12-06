@@ -41,6 +41,7 @@ import {
   parseConsumptionRatesExcel,
   parseFiberizationProjectsExcel,
   parseMaterialsCatalogExcel,
+  parseSmartFiberizationWorkbook,
 } from '../utils/fiberizationExcelService';
 import type {
   ConsumptionRateItem,
@@ -85,6 +86,8 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
     isLoading,
     cloudSynced,
     missingCloudTables,
+    cloudError,
+    dataSourceLabel,
     refresh,
     importProjects,
     importMaterials,
@@ -93,6 +96,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
     deleteRate,
     addIssuance,
     deleteIssuance,
+    resetToBaseline,
   } = fiberizationApi;
 
   // ── Sector-scoped filtering for non-admin users ──
@@ -104,11 +108,13 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
   const visibleProjectRows = useMemo(() => {
     if (!user) return [];
     if (hasAllSectorsAccess) return projects;
-    return projects.filter((r) =>
-      [r.executionSectors, r.regionalSectors, r.executionGMs, r.regionalDirectors]
-        .filter(Boolean)
-        .some((sec) => isSectorAllowed(user.allowedSectors, sec))
-    );
+    return projects.filter((r) => {
+      const sectors = [r.executionSectors, r.regionalSectors, r.executionGMs, r.regionalGMs, r.regionalDirectors]
+        .map((v) => String(v || '').trim())
+        .filter(Boolean);
+      if (sectors.length === 0) return true;
+      return sectors.some((sec) => isSectorAllowed(user.allowedSectors, sec));
+    });
   }, [projects, user, hasAllSectorsAccess]);
 
   const projectSummaries = useMemo(
@@ -153,6 +159,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
   }, [projectSummaries, visibleProjectRows.length, materials.length, rates.length, quotaReport]);
 
   // ── Shared File Upload Refs & States ──
+  const smartFileInputRef = useRef<HTMLInputElement>(null);
   const projectFileInputRef = useRef<HTMLInputElement>(null);
   const materialFileInputRef = useRef<HTMLInputElement>(null);
   const rateFileInputRef = useRef<HTMLInputElement>(null);
@@ -347,6 +354,55 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
   }, [quotaReport, quotaSearch, quotaStatusFilter]);
 
   // ── Handlers ──
+  const handleSmartWorkbookUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !canMutate) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const smart = parseSmartFiberizationWorkbook(buf);
+      const messages: string[] = [];
+      const warnings: string[] = [];
+
+      if (smart.projectsResult) {
+        const res = await importProjects(smart.projectsResult.rows, importMode);
+        messages.push(
+          `المشروعات (${smart.projectsResult.sheetName}، صف العناوين #${smart.projectsResult.headerRowNumber}): استيراد ${smart.projectsResult.rows.length.toLocaleString()} صف` +
+            (smart.projectsResult.skippedRows > 0 ? ` (تخطي ${smart.projectsResult.skippedRows})` : '')
+        );
+        if (res.warning) warnings.push(res.warning);
+        setProjPage(1);
+      }
+
+      if (smart.materialsResult) {
+        const res = await importMaterials(smart.materialsResult.items, importMode);
+        messages.push(
+          `المهمات (${smart.materialsResult.sheetName}، صف العناوين #${smart.materialsResult.headerRowNumber}): استيراد ${smart.materialsResult.items.length.toLocaleString()} صنف` +
+            (smart.materialsResult.skippedRows > 0 ? ` (تخطي ${smart.materialsResult.skippedRows})` : '')
+        );
+        if (res.warning) warnings.push(res.warning);
+        setMatPage(1);
+      }
+
+      if (smart.ratesResult) {
+        const res = await importRates(smart.ratesResult.rates, importMode);
+        messages.push(`معدلات الاستهلاك (${smart.ratesResult.sheetName}): ${smart.ratesResult.rates.length} معدل`);
+        if (res.warning) warnings.push(res.warning);
+      }
+
+      if (warnings.length > 0) {
+        showFeedback(
+          'warning',
+          `${messages.join(' | ')} — تم الحفظ في المتصفح (IndexedDB)، ولكن تعذر الحفظ في Supabase: ${warnings[0]}`
+        );
+      } else {
+        showFeedback('success', `${messages.join(' | ')} — تم الحفظ والمزامنة مع Supabase بنجاح.`);
+      }
+    } catch (err: any) {
+      showFeedback('error', err?.message || 'فشل قراءة ملف الإكسيل.');
+    }
+  };
+
   const handleProjectsExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -359,10 +415,19 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
         return;
       }
       const res = await importProjects(parsed.rows, importMode);
-      showFeedback(
-        res.cloudSynced ? 'success' : 'warning',
-        `تم استيراد ${parsed.rows.length.toLocaleString()} صف نشاط من شيت "${parsed.sheetName}" (${res.cloudSynced ? 'متزامن سحابياً' : 'محفوظ محلياً'}).`
-      );
+      const skipInfo = parsed.skippedRows > 0 ? `، تم تخطي ${parsed.skippedRows} صف فارغ/بدون كود` : '';
+      const headerInfo = `(شيت "${parsed.sheetName}"، صف العناوين #${parsed.headerRowNumber})`;
+      if (!res.cloudSynced && res.warning) {
+        showFeedback(
+          'warning',
+          `تم استيراد ${parsed.rows.length.toLocaleString()} صف نشاط ${headerInfo}${skipInfo} وحُفظت محلياً (IndexedDB). تعذر المزامنة مع Supabase: ${res.warning}`
+        );
+      } else {
+        showFeedback(
+          'success',
+          `تم استيراد ${parsed.rows.length.toLocaleString()} صف نشاط ${headerInfo}${skipInfo} ومزامنتها سحابياً.`
+        );
+      }
       setProjPage(1);
     } catch (err: any) {
       showFeedback('error', err?.message || 'فشل قراءة ملف Fiberization.');
@@ -377,10 +442,20 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
       const buf = await file.arrayBuffer();
       const parsed = parseMaterialsCatalogExcel(buf);
       const res = await importMaterials(parsed.items, importMode);
-      showFeedback(
-        res.cloudSynced ? 'success' : 'warning',
-        `تم استيراد ${parsed.items.length.toLocaleString()} صنف من "${parsed.sheetName}" (${res.cloudSynced ? 'متزامن سحابياً' : 'محفوظ محلياً'}).`
-      );
+      const skipInfo = parsed.skippedRows > 0 ? `، تخطي ${parsed.skippedRows} صف` : '';
+      const dupInfo = parsed.duplicatesMerged > 0 ? `، دمج ${parsed.duplicatesMerged} مكرر` : '';
+      const headerInfo = `(شيت "${parsed.sheetName}"، صف العناوين #${parsed.headerRowNumber})`;
+      if (!res.cloudSynced && res.warning) {
+        showFeedback(
+          'warning',
+          `تم استيراد ${parsed.items.length.toLocaleString()} صنف مهمة ${headerInfo}${skipInfo}${dupInfo} وحُفظت محلياً (IndexedDB). تعذر المزامنة مع Supabase: ${res.warning}`
+        );
+      } else {
+        showFeedback(
+          'success',
+          `تم استيراد ${parsed.items.length.toLocaleString()} صنف مهمة ${headerInfo}${skipInfo}${dupInfo} ومزامنتها سحابياً.`
+        );
+      }
       setMatPage(1);
     } catch (err: any) {
       showFeedback('error', err?.message || 'فشل قراءة ملف المهمات وأرقام الشطب.');
@@ -395,10 +470,14 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
       const buf = await file.arrayBuffer();
       const parsed = parseConsumptionRatesExcel(buf);
       const res = await importRates(parsed.rates, importMode);
-      showFeedback(
-        res.cloudSynced ? 'success' : 'warning',
-        `تم استيراد ${parsed.rates.length} معدل استهلاك (${res.cloudSynced ? 'متزامن سحابياً' : 'محفوظ محلياً'}).`
-      );
+      if (!res.cloudSynced && res.warning) {
+        showFeedback(
+          'warning',
+          `تم استيراد ${parsed.rates.length} معدل استهلاك محلياً. تعذر المزامنة مع Supabase: ${res.warning}`
+        );
+      } else {
+        showFeedback('success', `تم استيراد ${parsed.rates.length} معدل استهلاك ومزامنتها مع Supabase.`);
+      }
     } catch (err: any) {
       showFeedback('error', err?.message || 'فشل قراءة ملف معدلات الاستهلاك.');
     }
@@ -526,6 +605,13 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
     <div className="space-y-5">
       {/* Hidden File Inputs */}
       <input
+        ref={smartFileInputRef}
+        type="file"
+        accept=".xlsx,.xls,.csv"
+        className="hidden"
+        onChange={handleSmartWorkbookUpload}
+      />
+      <input
         ref={projectFileInputRef}
         type="file"
         accept=".xlsx,.xls,.csv"
@@ -576,6 +662,30 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {canMutate && (
+              <button
+                type="button"
+                onClick={() => smartFileInputRef.current?.click()}
+                className="px-3.5 py-1.5 rounded-lg text-xs font-extrabold bg-gradient-to-r from-violet-700 to-indigo-700 hover:from-violet-800 hover:to-indigo-800 text-white flex items-center gap-1.5 shadow-sm cursor-pointer"
+                title="Upload any Excel file (Fiberization2, بيان المهمات, or multi-sheet workbook)"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>Smart Upload Excel</span>
+              </button>
+            )}
+            {canMutate && dataSourceLabel === 'indexeddb' && (
+              <button
+                type="button"
+                onClick={() => {
+                  void resetToBaseline();
+                  showFeedback('success', 'تمت استعادة البيانات الأساسية المدمجة بنجاح.');
+                }}
+                className="px-2.5 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 cursor-pointer"
+                title="Restore preloaded Excel baseline"
+              >
+                Reset Baseline
+              </button>
+            )}
             <span
               className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
                 cloudSynced
@@ -587,9 +697,16 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
               {cloudSynced
                 ? 'Supabase Cloud Synced'
                 : missingCloudTables.length > 0
-                  ? 'Local Mode (Run SQL Schema)'
-                  : 'Local + Cloud Standby'}
+                  ? 'Baseline + Local (Run SQL Schema)'
+                  : dataSourceLabel === 'baseline'
+                    ? 'Preloaded Excel Baseline Active'
+                    : 'Local IndexedDB + Standby'}
             </span>
+            {!hasAllSectorsAccess && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200">
+                Sector Scope: {visibleProjectRows.length}/{projects.length}
+              </span>
+            )}
             <button
               type="button"
               onClick={() => void refresh()}
@@ -602,13 +719,22 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
           </div>
         </div>
 
-        {missingCloudTables.length > 0 && (
+        {(missingCloudTables.length > 0 || cloudError) && (
           <div className="mt-3 p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2" dir="rtl">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <div>
-              <strong>تنبيه قاعدة البيانات السحابية:</strong> الجداول التالية غير منشأة بعد في Supabase (
-              <span className="font-mono text-[11px]">{missingCloudTables.join(', ')}</span>).
-              البيانات تعمل وتُحفظ حالياً في المتصفح لحين تنفيذ سكربت SQL الخاص بوحدة Fiberization & Materials.
+            <div className="space-y-1">
+              {missingCloudTables.length > 0 && (
+                <div>
+                  <strong>تنبيه قاعدة البيانات السحابية:</strong> الجداول التالية غير منشأة بعد في Supabase (
+                  <span className="font-mono text-[11px]">{missingCloudTables.join(', ')}</span>).
+                  البيانات المدمجة والمرفوعة عبر إكسيل تعمل وتُحفظ محلياً (IndexedDB) لحين تشغيل سكربت SQL.
+                </div>
+              )}
+              {cloudError && missingCloudTables.length === 0 && (
+                <div>
+                  <strong>تفاصيل خطأ Supabase:</strong> {cloudError}
+                </div>
+              )}
             </div>
           </div>
         )}

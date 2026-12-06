@@ -10,6 +10,7 @@ import {
   parseConsumptionRatesExcel,
   parseFiberizationProjectsExcel,
   parseMaterialsCatalogExcel,
+  parseSmartFiberizationWorkbook,
 } from '../fiberizationExcelService';
 import type { ConsumptionRateItem, MaterialIssuanceRecord } from '../../types/fiberization';
 
@@ -184,5 +185,58 @@ describe('fiberizationExcelService', () => {
     expect(msanRow?.remainingAllowed).toBe(1);
     expect(passiveRow?.allowedQuota).toBe(9);
     expect(passiveRow?.remainingAllowed).toBe(9);
+  });
+
+  it('detects headers after leading blank/banner rows, supports multi-row headers, and auto-detects multi-sheet workbooks', () => {
+    const wb = XLSX.utils.book_new();
+
+    // Cover / unrelated summary sheet placed first
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Summary Cover Sheet'], ['Total', 100]]), 'Summary');
+
+    // Sheet with 6 leading blank/banner rows + 2-row merged header
+    const fibAoa = [
+      [],
+      ['تقرير مشروعات الفيبرزيشن — 2026'],
+      [],
+      [],
+      [],
+      [],
+      ['Project Code', 'Project Long Code', 'Project', '', 'Technical Specs', '', '', 'Company', 'Activity'],
+      ['', '', 'Name', 'Exchange', 'MSAN', 'Passive Nodes', 'Technology', '', ''],
+      ['West-10-1', 'غرب*10', 'مشروع برج العرب', 'برج العرب', 2, 6, 'odn', 'شركة المقاولات', 'Planning'],
+      ['', '', '', '', 0, 0, '', 'بدون كود', 'Planning'], // skipped row without code/name
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(fibAoa), 'DataExport');
+
+    // Materials sheet with leading blank rows and Arabic column variants
+    const matAoa = [
+      [],
+      ['بيان المهمات بأرقام الشطب المحدث'],
+      [],
+      ['رقم الشطب', 'أسم _الصنف', 'الوحدة '],
+      ['007/005/1449', 'كابينة باسييف SMC 22U', '( وحدة )'],
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(matAoa), 'Catalog');
+
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+    const smart = parseSmartFiberizationWorkbook(buf);
+
+    expect(smart.projectsResult).toBeDefined();
+    expect(smart.projectsResult?.sheetName).toBe('DataExport');
+    expect(smart.projectsResult?.headerRowNumber).toBe(8);
+    expect(smart.projectsResult?.rows).toHaveLength(1);
+    expect(smart.projectsResult?.skippedRows).toBe(1);
+    expect(smart.projectsResult?.rows[0].projectCode).toBe('West-10-1');
+    expect(smart.projectsResult?.rows[0].projectName).toBe('مشروع برج العرب');
+    expect(smart.projectsResult?.rows[0].msan).toBe(2);
+    expect(smart.projectsResult?.rows[0].passiveNodes).toBe(6);
+    expect(smart.projectsResult?.rows[0].technology).toBe('ODN');
+
+    expect(smart.materialsResult).toBeDefined();
+    expect(smart.materialsResult?.sheetName).toBe('Catalog');
+    expect(smart.materialsResult?.headerRowNumber).toBe(4);
+    expect(smart.materialsResult?.items).toHaveLength(1);
+    expect(smart.materialsResult?.items[0].writeOffCode).toBe('007/005/1449');
+    expect(smart.materialsResult?.items[0].itemName).toBe('كابينة باسييف SMC 22U');
   });
 });

@@ -1,6 +1,6 @@
 // src/utils/fiberizationExcelService.ts
-// Excel parsers, serial date converters, normalizers, quota engine, and template exporters
-// for the Fiberization & Materials module
+// Excel parsers, multi-row/blank-row header detector, serial date converters, normalizers,
+// quota engine, and template exporters for the Fiberization & Materials module
 
 import * as XLSX from 'xlsx';
 import type {
@@ -122,12 +122,18 @@ function roundQty(val: number): number {
   return Math.round((Number.isFinite(val) ? val : 0) * 10000) / 10000;
 }
 
-function cleanHeaderKey(header: unknown): string {
+/**
+ * Arabic + English header normalizer: unifies Alef/TaaMarbuta/Yaa and strips separators.
+ */
+export function cleanHeaderKey(header: unknown): string {
   return String(header ?? '')
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
     .trim()
     .toLowerCase()
-    .replace(/[\s_.-]+/g, '');
+    .replace(/[\s_.\-/()]+/g, '');
 }
 
 function buildHeaderIndexMap(headers: unknown[]): Map<string, number[]> {
@@ -136,10 +142,143 @@ function buildHeaderIndexMap(headers: unknown[]): Map<string, number[]> {
     const key = cleanHeaderKey(h);
     if (!key) return;
     const existing = map.get(key) || [];
-    existing.push(idx);
+    if (!existing.includes(idx)) existing.push(idx);
     map.set(key, existing);
   });
   return map;
+}
+
+interface HeaderBlockDetection {
+  headerStartIdx: number;
+  headerEndIdx: number;
+  dataStartIdx: number;
+  headerMap: Map<string, number[]>;
+  score: number;
+}
+
+const FIBERIZATION_HEADER_KEYWORDS = new Set([
+  'projectcode', 'projectlongcode', 'regionaldirectors', 'regionalsectors',
+  'executionsectors', 'executiongms', 'executiondepartments', 'regionalgms',
+  'projectname', 'exchange', 'plannedyear', 'msan', 'customers',
+  'homepassed', 'passivenodes', 'technology', 'podate', 'company',
+  'activity', 'achievedpassivenodes', 'achievedmsan',
+]);
+
+const MATERIALS_HEADER_KEYWORDS = new Set([
+  'رقمالشطب', 'writeoffcode', 'materialcode', 'كودالشطب', 'كودالصنف',
+  'اسمالصنف', 'اسمالصنف4', 'اسمالصنف1', 'itemname', 'description',
+  'الوحده', 'unit',
+]);
+
+const RATES_HEADER_KEYWORDS = new Set([
+  'رقمالشطب', 'writeoffcode', 'ratepermsan', 'rateperpassivenode',
+  'معدلmsan', 'معدلpassivenode', 'لكلmsan', 'لكلpassivenode',
+  'technology', 'التقنيه', 'اسمالصنف', 'itemname',
+]);
+
+/**
+ * Scans up to 35 leading rows (skipping blank/banner rows) and merges 2-row headers
+ * when multi-row Excel headers split group titles and sub-headers across consecutive rows.
+ */
+function findBestHeaderBlock(
+  aoa: unknown[][],
+  keywords: Set<string>,
+  requiredPredicate: (keys: Set<string>) => boolean
+): HeaderBlockDetection | null {
+  const maxScan = Math.min(35, aoa.length);
+  let bestRowIdx = -1;
+  let bestScore = 0;
+
+  for (let i = 0; i < maxScan; i++) {
+    const row = aoa[i];
+    if (!Array.isArray(row) || row.every((c) => String(c ?? '').trim() === '')) continue;
+
+    const cleanedCells = row.map(cleanHeaderKey).filter(Boolean);
+    const uniqueMatched = new Set(cleanedCells.filter((k) => keywords.has(k)));
+    if (uniqueMatched.size > bestScore) {
+      bestScore = uniqueMatched.size;
+      bestRowIdx = i;
+    }
+  }
+
+  // Also check 2-row merged header combinations in case keywords are split across consecutive non-empty rows
+  let bestMerged: HeaderBlockDetection | null = null;
+  for (let i = 0; i < maxScan - 1; i++) {
+    const r1 = aoa[i];
+    const r2 = aoa[i + 1];
+    if (!Array.isArray(r1) || !Array.isArray(r2)) continue;
+    if (r1.every((c) => String(c ?? '').trim() === '') || r2.every((c) => String(c ?? '').trim() === '')) {
+      continue;
+    }
+    const width = Math.max(r1.length, r2.length);
+    const combinedMatched = new Set<string>();
+    const r1Matched = new Set<string>();
+    const r2Matched = new Set<string>();
+
+    for (let col = 0; col < width; col++) {
+      const k1 = cleanHeaderKey(r1[col]);
+      const k2 = cleanHeaderKey(r2[col]);
+      const kBoth = cleanHeaderKey(`${r1[col] ?? ''} ${r2[col] ?? ''}`);
+      if (keywords.has(k1)) {
+        combinedMatched.add(k1);
+        r1Matched.add(k1);
+      }
+      if (keywords.has(k2)) {
+        combinedMatched.add(k2);
+        r2Matched.add(k2);
+      }
+      if (keywords.has(kBoth)) {
+        combinedMatched.add(kBoth);
+      }
+    }
+
+    if (
+      combinedMatched.size >= 2 &&
+      requiredPredicate(combinedMatched) &&
+      r2Matched.size > 0 &&
+      (combinedMatched.size > bestScore || (i === bestRowIdx && r2Matched.size >= 1))
+    ) {
+      const extraFromR2 = Array.from(r2Matched).filter((k) => !r1Matched.has(k));
+      const hasMergedConcatMatches = combinedMatched.size > r1Matched.size;
+      if ((extraFromR2.length > 0 || hasMergedConcatMatches) && (!bestMerged || combinedMatched.size > bestMerged.score)) {
+        const mergedMap = new Map<string, number[]>();
+        for (let col = 0; col < width; col++) {
+          for (const candidate of [
+            cleanHeaderKey(r1[col]),
+            cleanHeaderKey(r2[col]),
+            cleanHeaderKey(`${r1[col] ?? ''} ${r2[col] ?? ''}`),
+          ]) {
+            if (!candidate) continue;
+            const list = mergedMap.get(candidate) || [];
+            if (!list.includes(col)) list.push(col);
+            mergedMap.set(candidate, list);
+          }
+        }
+        bestMerged = {
+          headerStartIdx: i,
+          headerEndIdx: i + 1,
+          dataStartIdx: i + 2,
+          headerMap: mergedMap,
+          score: combinedMatched.size,
+        };
+      }
+    }
+  }
+
+  if (bestMerged) return bestMerged;
+
+  if (bestRowIdx === -1 || bestScore === 0) return null;
+  const headerMap = buildHeaderIndexMap(aoa[bestRowIdx] || []);
+  const keySet = new Set(headerMap.keys());
+  if (!requiredPredicate(keySet)) return null;
+
+  return {
+    headerStartIdx: bestRowIdx,
+    headerEndIdx: bestRowIdx,
+    dataStartIdx: bestRowIdx + 1,
+    headerMap,
+    score: bestScore,
+  };
 }
 
 function getRowCellByAliases(
@@ -175,78 +314,89 @@ function generateId(prefix: string): string {
 export interface ParseFiberizationResult {
   rows: FiberizationProjectRow[];
   sheetName: string;
+  headerRowNumber: number;
+  totalDataRows: number;
   skippedRows: number;
+  skippedReasons: string[];
 }
+
+const fiberizationPredicate = (keys: Set<string>) =>
+  (keys.has('projectcode') || keys.has('projectlongcode') || keys.has('projectname')) &&
+  (keys.has('msan') || keys.has('passivenodes') || keys.has('activity') || keys.has('technology') || keys.has('projectcode'));
 
 /**
  * Parses a Fiberization2 / Sheet1 Excel workbook into normalized FiberizationProjectRow items.
+ * Handles leading blank rows, banner rows, multi-row headers, and multi-sheet workbooks.
  */
-export function parseFiberizationProjectsExcel(buffer: ArrayBuffer): ParseFiberizationResult {
+export function parseFiberizationProjectsExcel(
+  buffer: ArrayBuffer,
+  forcedSheetName?: string
+): ParseFiberizationResult {
   const wb = XLSX.read(buffer, { type: 'array' });
   if (!wb.SheetNames.length) {
     throw new Error('ملف الإكسيل لا يحتوي على أي أوراق عمل.');
   }
 
-  // Prefer sheet named Fiberization2 / Fiberization / Sheet1 or first sheet containing Project Code
-  let chosenSheet = wb.SheetNames[0];
-  for (const name of wb.SheetNames) {
-    const lower = name.toLowerCase();
-    if (lower.includes('fiberization')) {
+  let chosenSheet = forcedSheetName || '';
+  let chosenAoa: unknown[][] = [];
+  let chosenHeader: HeaderBlockDetection | null = null;
+
+  const orderedSheets = forcedSheetName
+    ? [forcedSheetName]
+    : [
+        ...wb.SheetNames.filter((n) => n.toLowerCase().includes('fiberization')),
+        ...wb.SheetNames.filter((n) => !n.toLowerCase().includes('fiberization')),
+      ];
+
+  for (const name of orderedSheets) {
+    const ws = wb.Sheets[name];
+    if (!ws) continue;
+    const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+    const detected = findBestHeaderBlock(aoa, FIBERIZATION_HEADER_KEYWORDS, fiberizationPredicate);
+    if (detected && (!chosenHeader || detected.score > chosenHeader.score)) {
       chosenSheet = name;
-      break;
-    }
-    const aoaPreview = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, defval: '' });
-    const firstRowKeys = (aoaPreview[0] || []).map(cleanHeaderKey);
-    if (firstRowKeys.includes('projectcode') || firstRowKeys.includes('projectlongcode')) {
-      chosenSheet = name;
-      break;
+      chosenAoa = aoa;
+      chosenHeader = detected;
+      if (name.toLowerCase().includes('fiberization')) break;
     }
   }
 
-  const ws = wb.Sheets[chosenSheet];
-  const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
-  if (aoa.length < 2) {
-    throw new Error('الشيت فارغ أو لا يحتوي على صفوف بيانات.');
+  if (!chosenHeader || !chosenSheet) {
+    throw new Error(
+      `لم يتم العثور على شيت أو أعمدة Fiberization2 المطلوبة (Project Code / Project Long Code / Project Name / MSAN / Passive Nodes / Activity) في الأوراق: [${wb.SheetNames.join(', ')}].`
+    );
   }
 
-  // Find header row (usually row 0)
-  let headerRowIdx = 0;
-  for (let i = 0; i < Math.min(5, aoa.length); i++) {
-    const keys = (aoa[i] || []).map(cleanHeaderKey);
-    if (keys.includes('projectcode') || keys.includes('projectlongcode') || keys.includes('projectname')) {
-      headerRowIdx = i;
-      break;
-    }
-  }
-
-  const headerMap = buildHeaderIndexMap(aoa[headerRowIdx] || []);
-  const hasRequiredColumn =
-    headerMap.has('projectcode') || headerMap.has('projectlongcode') || headerMap.has('projectname');
-  if (!hasRequiredColumn) {
-    throw new Error('لم يتم العثور على أعمدة Fiberization2 المطلوبة (Project Code / Project Long Code / Project Name).');
-  }
-
+  const { headerMap, dataStartIdx, headerEndIdx } = chosenHeader;
+  const chosenWs = wb.Sheets[chosenSheet];
+  const rangeStartRow = chosenWs?.['!ref'] ? XLSX.utils.decode_range(chosenWs['!ref']).s.r : 0;
   const rows: FiberizationProjectRow[] = [];
+  let totalDataRows = 0;
   let skippedRows = 0;
+  const skippedReasons: string[] = [];
   const now = new Date().toISOString();
 
-  for (let i = headerRowIdx + 1; i < aoa.length; i++) {
-    const r = aoa[i];
+  for (let i = dataStartIdx; i < chosenAoa.length; i++) {
+    const r = chosenAoa[i];
     if (!Array.isArray(r) || r.every((c) => String(c ?? '').trim() === '')) {
       continue;
     }
+    totalDataRows++;
 
-    const projectCode = String(getRowCellByAliases(r, headerMap, ['Project Code', 'project_code'])).trim();
+    const projectCode = String(getRowCellByAliases(r, headerMap, ['Project Code', 'project_code', 'كود المشروع'])).trim();
     const projectLongCode = String(getRowCellByAliases(r, headerMap, ['Project Long Code', 'project_long_code'])).trim();
-    const projectName = String(getRowCellByAliases(r, headerMap, ['Project Name', 'project_name'])).trim();
+    const projectName = String(getRowCellByAliases(r, headerMap, ['Project Name', 'project_name', 'اسم المشروع'])).trim();
 
     if (!projectCode && !projectLongCode && !projectName) {
       skippedRows++;
+      if (skippedReasons.length < 5) {
+        skippedReasons.push(`صف ${i + 1}: لا يحتوي على Project Code أو Project Long Code أو Project Name`);
+      }
       continue;
     }
 
-    const effectiveLongCode = projectLongCode || projectCode;
-    const effectiveCode = projectCode || projectLongCode;
+    const effectiveLongCode = projectLongCode || projectCode || projectName;
+    const effectiveCode = projectCode || projectLongCode || projectName;
 
     rows.push({
       id: generateId('fib'),
@@ -276,75 +426,101 @@ export function parseFiberizationProjectsExcel(buffer: ArrayBuffer): ParseFiberi
     });
   }
 
-  return { rows, sheetName: chosenSheet, skippedRows };
+  return {
+    rows,
+    sheetName: chosenSheet,
+    headerRowNumber: rangeStartRow + headerEndIdx + 1,
+    totalDataRows,
+    skippedRows,
+    skippedReasons,
+  };
 }
 
 export interface ParseMaterialsResult {
   items: MaterialCatalogItem[];
   sheetName: string;
+  headerRowNumber: number;
+  totalDataRows: number;
+  skippedRows: number;
   duplicatesMerged: number;
 }
 
+const materialsPredicate = (keys: Set<string>) =>
+  (keys.has('رقمالشطب') || keys.has('writeoffcode') || keys.has('materialcode') || keys.has('كودالشطب')) &&
+  (keys.has('اسمالصنف') || keys.has('اسمالصنف4') || keys.has('اسمالصنف1') || keys.has('itemname') || keys.has('description'));
+
 /**
  * Parses the "بيان المهمات بأرقام الشطب" workbook/sheet into normalized MaterialCatalogItem entries.
+ * Handles multi-row headers, leading blank rows, duplicate column names, and multi-sheet workbooks.
  */
-export function parseMaterialsCatalogExcel(buffer: ArrayBuffer): ParseMaterialsResult {
+export function parseMaterialsCatalogExcel(
+  buffer: ArrayBuffer,
+  forcedSheetName?: string
+): ParseMaterialsResult {
   const wb = XLSX.read(buffer, { type: 'array' });
   if (!wb.SheetNames.length) {
     throw new Error('ملف المهمات لا يحتوي على أي أوراق عمل.');
   }
 
-  let chosenSheet = wb.SheetNames[0];
-  for (const name of wb.SheetNames) {
-    if (name.includes('بيان المهمات') || name.includes('الشطب')) {
+  let chosenSheet = forcedSheetName || '';
+  let chosenAoa: unknown[][] = [];
+  let chosenHeader: HeaderBlockDetection | null = null;
+
+  const orderedSheets = forcedSheetName
+    ? [forcedSheetName]
+    : [
+        ...wb.SheetNames.filter((n) => n.includes('بيان المهمات') || n.includes('الشطب')),
+        ...wb.SheetNames.filter((n) => !n.includes('بيان المهمات') && !n.includes('الشطب')),
+      ];
+
+  for (const name of orderedSheets) {
+    const ws = wb.Sheets[name];
+    if (!ws) continue;
+    const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+    const detected = findBestHeaderBlock(aoa, MATERIALS_HEADER_KEYWORDS, materialsPredicate);
+    if (detected && (!chosenHeader || detected.score > chosenHeader.score)) {
       chosenSheet = name;
-      break;
-    }
-    const aoaPreview = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, defval: '' });
-    const row0 = (aoaPreview[0] || []).map(cleanHeaderKey);
-    if (row0.some((k) => k.includes('رقمالشطب') || k.includes('writeoffcode'))) {
-      chosenSheet = name;
-      break;
+      chosenAoa = aoa;
+      chosenHeader = detected;
+      if (name.includes('بيان المهمات') || name.includes('الشطب')) break;
     }
   }
 
-  const ws = wb.Sheets[chosenSheet];
-  const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
-  if (aoa.length < 2) {
-    throw new Error('شيت المهمات فارغ أو لا يحتوي على صفوف بيانات.');
+  if (!chosenHeader || !chosenSheet) {
+    throw new Error(
+      `لم يتم العثور على شيت أو أعمدة بيان المهمات المطلوبة (رقم الشطب / اسم الصنف / الوحدة) في الأوراق: [${wb.SheetNames.join(', ')}].`
+    );
   }
 
-  let headerRowIdx = 0;
-  for (let i = 0; i < Math.min(5, aoa.length); i++) {
-    const keys = (aoa[i] || []).map(cleanHeaderKey);
-    if (keys.some((k) => k.includes('رقمالشطب') || k.includes('writeoffcode') || k.includes('اسمالصنف'))) {
-      headerRowIdx = i;
-      break;
-    }
-  }
-
-  const headerMap = buildHeaderIndexMap(aoa[headerRowIdx] || []);
-  const hasWriteOff = headerMap.has('رقمالشطب') || headerMap.has('writeoffcode');
-  const hasItemName = headerMap.has('اسمالصنف') || headerMap.has('اسمالصنف4') || headerMap.has('itemname');
-  if (!hasWriteOff || !hasItemName) {
-    throw new Error('لم يتم العثور على أعمدة بيان المهمات المطلوبة (رقم الشطب / اسم الصنف / الوحدة).');
-  }
-
+  const { headerMap, dataStartIdx, headerEndIdx } = chosenHeader;
+  const chosenMatWs = wb.Sheets[chosenSheet];
+  const matRangeStartRow = chosenMatWs?.['!ref'] ? XLSX.utils.decode_range(chosenMatWs['!ref']).s.r : 0;
   const byCode = new Map<string, MaterialCatalogItem>();
+  let totalDataRows = 0;
+  let skippedRows = 0;
   let duplicatesMerged = 0;
   const now = new Date().toISOString();
 
-  for (let i = headerRowIdx + 1; i < aoa.length; i++) {
-    const r = aoa[i];
+  for (let i = dataStartIdx; i < chosenAoa.length; i++) {
+    const r = chosenAoa[i];
     if (!Array.isArray(r) || r.every((c) => String(c ?? '').trim() === '')) continue;
+    totalDataRows++;
 
-    const rawCode = getRowCellByAliases(r, headerMap, ['رقم الشطب', 'write_off_code', 'Write-Off Code'], true);
+    const rawCode = getRowCellByAliases(
+      r,
+      headerMap,
+      ['رقم الشطب', 'write_off_code', 'Write-Off Code', 'كود الشطب', 'كود الصنف', 'Material Code'],
+      true
+    );
     const writeOffCode = cleanWriteOffCodeDisplay(rawCode);
     const normalized = normalizeWriteOffCode(writeOffCode);
-    if (!normalized) continue;
+    if (!normalized) {
+      skippedRows++;
+      continue;
+    }
 
     const itemNameMain = String(
-      getRowCellByAliases(r, headerMap, ['اسم الصنف', 'item_name', 'Item Name'], true)
+      getRowCellByAliases(r, headerMap, ['اسم الصنف', 'أسم _الصنف', 'item_name', 'Item Name', 'Description'], true)
     ).trim();
     const itemNameAlt = String(
       getRowCellByAliases(r, headerMap, ['اسم الصنف4', 'اسم الصنف1', 'item_name_alt'], false)
@@ -352,7 +528,10 @@ export function parseMaterialsCatalogExcel(buffer: ArrayBuffer): ParseMaterialsR
     const unit = String(getRowCellByAliases(r, headerMap, ['الوحدة', 'unit', 'Unit'], false)).trim();
 
     const finalName = itemNameMain || itemNameAlt;
-    if (!finalName) continue;
+    if (!finalName) {
+      skippedRows++;
+      continue;
+    }
 
     const existing = byCode.get(normalized);
     if (existing) {
@@ -380,6 +559,9 @@ export function parseMaterialsCatalogExcel(buffer: ArrayBuffer): ParseMaterialsR
   return {
     items: Array.from(byCode.values()),
     sheetName: chosenSheet,
+    headerRowNumber: matRangeStartRow + headerEndIdx + 1,
+    totalDataRows,
+    skippedRows,
     duplicatesMerged,
   };
 }
@@ -389,28 +571,61 @@ export interface ParseRatesResult {
   sheetName: string;
 }
 
+const ratesPredicate = (keys: Set<string>) =>
+  (keys.has('رقمالشطب') || keys.has('writeoffcode')) &&
+  (keys.has('ratepermsan') || keys.has('rateperpassivenode') || keys.has('معدلmsan') || keys.has('معدلpassivenode'));
+
 /**
  * Parses an Excel workbook of Cabinet Consumption Rates per MSAN & Passive Nodes.
  */
-export function parseConsumptionRatesExcel(buffer: ArrayBuffer): ParseRatesResult {
+export function parseConsumptionRatesExcel(
+  buffer: ArrayBuffer,
+  forcedSheetName?: string
+): ParseRatesResult {
   const wb = XLSX.read(buffer, { type: 'array' });
   if (!wb.SheetNames.length) {
     throw new Error('ملف معدلات الاستهلاك لا يحتوي على أي أوراق عمل.');
   }
 
-  const chosenSheet = wb.SheetNames[0];
-  const ws = wb.Sheets[chosenSheet];
-  const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
-  if (aoa.length < 2) {
-    throw new Error('شيت معدلات الاستهلاك فارغ.');
+  let chosenSheet = forcedSheetName || wb.SheetNames[0];
+  let chosenAoa: unknown[][] = [];
+  let chosenHeader: HeaderBlockDetection | null = null;
+
+  const candidates = forcedSheetName ? [forcedSheetName] : wb.SheetNames;
+  for (const name of candidates) {
+    const ws = wb.Sheets[name];
+    if (!ws) continue;
+    const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+    const detected = findBestHeaderBlock(aoa, RATES_HEADER_KEYWORDS, ratesPredicate);
+    if (detected && (!chosenHeader || detected.score > chosenHeader.score)) {
+      chosenSheet = name;
+      chosenAoa = aoa;
+      chosenHeader = detected;
+    }
   }
 
-  const headerMap = buildHeaderIndexMap(aoa[0] || []);
+  if (!chosenHeader) {
+    // Fallback to row 0 of first sheet
+    chosenSheet = forcedSheetName || wb.SheetNames[0];
+    chosenAoa = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[chosenSheet], { header: 1, defval: '' });
+    if (chosenAoa.length < 2) {
+      throw new Error('شيت معدلات الاستهلاك فارغ.');
+    }
+    chosenHeader = {
+      headerStartIdx: 0,
+      headerEndIdx: 0,
+      dataStartIdx: 1,
+      headerMap: buildHeaderIndexMap(chosenAoa[0] || []),
+      score: 1,
+    };
+  }
+
+  const { headerMap, dataStartIdx } = chosenHeader;
   const rates: ConsumptionRateItem[] = [];
   const now = new Date().toISOString();
 
-  for (let i = 1; i < aoa.length; i++) {
-    const r = aoa[i];
+  for (let i = dataStartIdx; i < chosenAoa.length; i++) {
+    const r = chosenAoa[i];
     if (!Array.isArray(r) || r.every((c) => String(c ?? '').trim() === '')) continue;
 
     const rawCode = getRowCellByAliases(r, headerMap, ['رقم الشطب', 'Write-Off Code', 'write_off_code']);
@@ -462,6 +677,83 @@ export function parseConsumptionRatesExcel(buffer: ArrayBuffer): ParseRatesResul
   return { rates, sheetName: chosenSheet };
 }
 
+export interface SmartWorkbookParseResult {
+  projectsResult?: ParseFiberizationResult;
+  materialsResult?: ParseMaterialsResult;
+  ratesResult?: ParseRatesResult;
+  inspectedSheets: string[];
+}
+
+/**
+ * Inspects every sheet of an uploaded Excel workbook and extracts whichever datasets
+ * are present (Fiberization2 projects, بيان المهمات بأرقام الشطب materials, Consumption Rates).
+ */
+export function parseSmartFiberizationWorkbook(buffer: ArrayBuffer): SmartWorkbookParseResult {
+  const wb = XLSX.read(buffer, { type: 'array' });
+  if (!wb.SheetNames.length) {
+    throw new Error('ملف الإكسيل لا يحتوي على أي أوراق عمل.');
+  }
+
+  let projectsResult: ParseFiberizationResult | undefined;
+  let materialsResult: ParseMaterialsResult | undefined;
+  let ratesResult: ParseRatesResult | undefined;
+
+  for (const sheetName of wb.SheetNames) {
+    const ws = wb.Sheets[sheetName];
+    if (!ws) continue;
+    const aoa = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '' });
+
+    if (!projectsResult) {
+      const fibHeader = findBestHeaderBlock(aoa, FIBERIZATION_HEADER_KEYWORDS, fiberizationPredicate);
+      if (fibHeader) {
+        const res = parseFiberizationProjectsExcel(buffer, sheetName);
+        if (res.rows.length > 0) {
+          projectsResult = res;
+          continue;
+        }
+      }
+    }
+
+    if (!ratesResult) {
+      const rateHeader = findBestHeaderBlock(aoa, RATES_HEADER_KEYWORDS, ratesPredicate);
+      if (rateHeader) {
+        try {
+          const res = parseConsumptionRatesExcel(buffer, sheetName);
+          if (res.rates.length > 0) {
+            ratesResult = res;
+            continue;
+          }
+        } catch {
+          // try materials check next
+        }
+      }
+    }
+
+    if (!materialsResult) {
+      const matHeader = findBestHeaderBlock(aoa, MATERIALS_HEADER_KEYWORDS, materialsPredicate);
+      if (matHeader) {
+        const res = parseMaterialsCatalogExcel(buffer, sheetName);
+        if (res.items.length > 0) {
+          materialsResult = res;
+        }
+      }
+    }
+  }
+
+  if (!projectsResult && !materialsResult && !ratesResult) {
+    throw new Error(
+      `لم يتم التعرف على أعمدة Fiberization2 أو بيان المهمات بأرقام الشطب في أي من الأوراق: [${wb.SheetNames.join(', ')}].`
+    );
+  }
+
+  return {
+    projectsResult,
+    materialsResult,
+    ratesResult,
+    inspectedSheets: wb.SheetNames,
+  };
+}
+
 /**
  * Aggregates project activity rows by Project Long Code.
  * MSAN & Passive Nodes represent project-level totals (same value repeated across the project's activity rows),
@@ -493,7 +785,10 @@ export function aggregateFiberizationProjects(rows: FiberizationProjectRow[]): F
       (a) => (a.achievedMsan || 0) > 0 || (a.achievedPassiveNodes || 0) > 0
     ).length;
 
-    const poDateRow = activities.find((a) => a.poDate && /^\d{4}-\d{2}-\d{2}$/.test(a.poDate)) || activities.find((a) => a.poDate) || first;
+    const poDateRow =
+      activities.find((a) => a.poDate && /^\d{4}-\d{2}-\d{2}$/.test(a.poDate)) ||
+      activities.find((a) => a.poDate) ||
+      first;
     const techRow = activities.find((a) => a.technology === 'ODN') || first;
 
     summaries.push({
@@ -647,7 +942,6 @@ export function buildProjectQuotaReport(
   const results: ProjectMaterialQuotaStatus[] = [];
 
   for (const proj of projects) {
-    // Collect distinct write-off codes relevant to this project: all configured rates + any issued items
     const codesForProject = new Set<string>();
     for (const r of rates) {
       if (r.technology === 'ALL' || r.technology === proj.technology) {
@@ -666,13 +960,17 @@ export function buildProjectQuotaReport(
       const issuedQty = issuedEntry?.qty || 0;
       const allowedQuota = calculateAllowedQuota(proj.msan, proj.passiveNodes, rate);
 
-      // Skip zero-quota rows when nothing has been issued and both rates are 0
       if (allowedQuota === 0 && issuedQty === 0) continue;
 
       const remainingAllowed = roundQty(allowedQuota - issuedQty);
       const exceedsQuota = rate ? issuedQty > allowedQuota + 1e-9 : issuedQty > 0;
       const excessQty = exceedsQuota ? roundQty(Math.max(0, issuedQty - allowedQuota)) : 0;
-      const utilizationPct = allowedQuota > 0 ? Math.round((issuedQty / allowedQuota) * 1000) / 10 : issuedQty > 0 ? 100 : 0;
+      const utilizationPct =
+        allowedQuota > 0
+          ? Math.round((issuedQty / allowedQuota) * 1000) / 10
+          : issuedQty > 0
+            ? 100
+            : 0;
 
       let status: QuotaStatus = 'within_quota';
       if (!rate) {
