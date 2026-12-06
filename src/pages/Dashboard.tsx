@@ -291,7 +291,7 @@ export const Dashboard: React.FC = () => {
 
   // Current active project scope: FTTS, ETAHA, TAHAWOL, FIBERIZATION, or UPLOADED
   const [activeScope, setActiveScope] = useState<ActiveProjectScope>('FTTS');
-  const [fiberizationSubTab, setFiberizationSubTab] = useState<FiberizationSubTab>('projects');
+  const [fiberizationSubTab, setFiberizationSubTab] = useState<FiberizationSubTab>('quota');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const fiberizationApi = useFiberizationAPI();
 

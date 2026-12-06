@@ -3,6 +3,7 @@
 // quota engine, and template exporters for the Fiberization & Materials module
 
 import * as XLSX from 'xlsx';
+import { normalizeSectorName } from './sectorPermissions';
 import type {
   CompanyActivityProgressItem,
   ConsumptionRateItem,
@@ -1299,6 +1300,240 @@ export function checkMaterialIssuanceRequest(params: {
     ...evalRes,
     verdict: 'ALLOWED',
     verdictLabelAr: 'مسموح بالصرف',
+  };
+}
+
+export function getRowAuditSector(row: Pick<FiberizationProjectRow, 'executionSectors' | 'regionalSectors' | 'regionalDirectors'>): string {
+  const raw = String(row.executionSectors || row.regionalSectors || row.regionalDirectors || '').trim();
+  if (!raw) return 'غير محدد';
+  return normalizeSectorName(raw) || raw;
+}
+
+export function getCascadingSectorOptions(rows: FiberizationProjectRow[]): string[] {
+  const set = new Set<string>();
+  for (const r of rows) {
+    const sec = getRowAuditSector(r);
+    if (sec) set.add(sec);
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'ar'));
+}
+
+export function getCascadingCompanyOptions(
+  rows: FiberizationProjectRow[],
+  selectedSector: string
+): string[] {
+  if (!selectedSector) return [];
+  const set = new Set<string>();
+  for (const r of rows) {
+    if (getRowAuditSector(r) !== selectedSector) continue;
+    const co = String(r.company || '').trim();
+    if (co) set.add(co);
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'ar'));
+}
+
+export function getCascadingProjectOptions(
+  rows: FiberizationProjectRow[],
+  selectedSector: string,
+  selectedCompany: string
+): FiberizationProjectSummary[] {
+  if (!selectedSector || !selectedCompany) return [];
+  const filteredRows = rows.filter(
+    (r) =>
+      getRowAuditSector(r) === selectedSector &&
+      String(r.company || '').trim() === selectedCompany
+  );
+  return aggregateFiberizationProjects(filteredRows).sort((a, b) =>
+    a.projectName.localeCompare(b.projectName, 'ar')
+  );
+}
+
+export interface CompanyProjectMaterialAuditRow {
+  writeOffCode: string;
+  normalizedWriteOffCode: string;
+  itemName: string;
+  unit: string;
+  ratePerMsan: number;
+  ratePerPassiveNode: number;
+  hasConfiguredRate: boolean;
+  totalAllowed: number;
+  usedIssued: number;
+  availableToRequest: number;
+  utilizationPct: number;
+  exceedsQuota: boolean;
+  excessQty: number;
+  status: QuotaStatus;
+}
+
+export interface CompanyProjectMaterialAuditSummary {
+  sector: string;
+  company: string;
+  project: FiberizationProjectSummary;
+  msanTarget: number;
+  msanAchieved: number;
+  msanRemaining: number;
+  passiveTarget: number;
+  passiveAchieved: number;
+  passiveRemaining: number;
+  materialRows: CompanyProjectMaterialAuditRow[];
+  projectCompanyIssuances: MaterialIssuanceRecord[];
+}
+
+/**
+ * Builds the 3-step cascading Company-in-Project Material Audit summary:
+ * - Cabinet Summary (MSAN & Passive Nodes: Target, Achieved, Remaining)
+ * - Materials table (Allowed, Used/Issued, Available to Request)
+ * - Company-in-Project issuance ledger
+ */
+export function buildCompanyProjectMaterialAudit(params: {
+  rows: FiberizationProjectRow[];
+  selectedSector: string;
+  selectedCompany: string;
+  selectedProjectLongCode: string;
+  rates: ConsumptionRateItem[];
+  issuances: MaterialIssuanceRecord[];
+  catalog: MaterialCatalogItem[];
+  includeUnconfiguredCatalog?: boolean;
+}): CompanyProjectMaterialAuditSummary | null {
+  const {
+    rows,
+    selectedSector,
+    selectedCompany,
+    selectedProjectLongCode,
+    rates,
+    issuances,
+    catalog,
+    includeUnconfiguredCatalog = false,
+  } = params;
+
+  if (!selectedSector || !selectedCompany || !selectedProjectLongCode) return null;
+
+  const matchingRows = rows.filter(
+    (r) =>
+      getRowAuditSector(r) === selectedSector &&
+      String(r.company || '').trim() === selectedCompany &&
+      (r.projectLongCode || r.projectCode || '').trim() === selectedProjectLongCode.trim()
+  );
+  if (matchingRows.length === 0) return null;
+
+  const projectSummary = aggregateFiberizationProjects(matchingRows)[0];
+  if (!projectSummary) return null;
+
+  const breakdown = buildProjectCompanyBreakdown(projectSummary, rates, issuances, catalog)[0];
+  const msanTarget = projectSummary.msan;
+  const msanAchieved = breakdown ? breakdown.msanAchievedPhysical : projectSummary.achievedMsan;
+  const msanRemaining = roundTwo(Math.max(0, msanTarget - msanAchieved));
+  const passiveTarget = projectSummary.passiveNodes;
+  const passiveAchieved = breakdown ? breakdown.passiveAchievedPhysical : projectSummary.achievedPassiveNodes;
+  const passiveRemaining = roundTwo(Math.max(0, passiveTarget - passiveAchieved));
+
+  const projectCompaniesCount = new Set(
+    rows
+      .filter((r) => (r.projectLongCode || r.projectCode || '').trim() === selectedProjectLongCode.trim())
+      .map((r) => String(r.company || '').trim())
+      .filter(Boolean)
+  ).size;
+
+  const projectCompanyIssuances = issuances.filter((rec) => {
+    if (rec.projectLongCode.trim() !== projectSummary.projectLongCode.trim()) return false;
+    const recCo = String(rec.company || '').trim();
+    if (recCo) return recCo === selectedCompany;
+    return projectCompaniesCount <= 1;
+  });
+
+  const issuedMap = new Map<string, { qty: number; itemName: string; unit: string; rawCode: string }>();
+  for (const rec of projectCompanyIssuances) {
+    const norm = normalizeWriteOffCode(rec.writeOffCode);
+    if (!norm) continue;
+    const prev = issuedMap.get(norm);
+    issuedMap.set(norm, {
+      qty: roundQty((prev?.qty || 0) + (Number(rec.issuedQty) || 0)),
+      itemName: prev?.itemName || rec.itemName,
+      unit: prev?.unit || rec.unit,
+      rawCode: prev?.rawCode || rec.writeOffCode,
+    });
+  }
+
+  const catalogByCode = new Map<string, MaterialCatalogItem>();
+  for (const item of catalog) {
+    const norm = normalizeWriteOffCode(item.writeOffCode);
+    if (norm && !catalogByCode.has(norm)) catalogByCode.set(norm, item);
+  }
+
+  const codes = new Set<string>();
+  for (const r of rates) {
+    if (r.technology === 'ALL' || r.technology === projectSummary.technology) {
+      codes.add(normalizeWriteOffCode(r.writeOffCode));
+    }
+  }
+  for (const k of issuedMap.keys()) {
+    codes.add(k);
+  }
+  if (includeUnconfiguredCatalog) {
+    for (const k of catalogByCode.keys()) {
+      codes.add(k);
+    }
+  }
+
+  const materialRows: CompanyProjectMaterialAuditRow[] = [];
+  for (const normCode of codes) {
+    const rate = resolveConsumptionRate(rates, normCode, projectSummary.technology);
+    const issuedEntry = issuedMap.get(normCode);
+    const usedIssued = issuedEntry?.qty || 0;
+    const totalAllowed = calculateAllowedQuota(msanTarget, passiveTarget, rate);
+    const availableToRequest = roundQty(totalAllowed - usedIssued);
+    const hasConfiguredRate = Boolean(rate);
+    const exceedsQuota = hasConfiguredRate ? usedIssued > totalAllowed + 1e-9 : usedIssued > 0;
+    const excessQty = exceedsQuota ? roundQty(Math.max(0, usedIssued - totalAllowed)) : 0;
+    const utilizationPct =
+      totalAllowed > 0
+        ? Math.round((usedIssued / totalAllowed) * 1000) / 10
+        : usedIssued > 0
+          ? 100
+          : 0;
+
+    let status: QuotaStatus = 'within_quota';
+    if (!hasConfiguredRate) status = 'no_rate';
+    else if (exceedsQuota) status = 'exceeded';
+    else if (totalAllowed > 0 && utilizationPct >= 85) status = 'near_limit';
+
+    const cat = catalogByCode.get(normCode);
+    materialRows.push({
+      writeOffCode: rate?.writeOffCode || issuedEntry?.rawCode || cat?.writeOffCode || normCode,
+      normalizedWriteOffCode: normCode,
+      itemName: rate?.itemName || cat?.itemName || issuedEntry?.itemName || normCode,
+      unit: rate?.unit || cat?.unit || issuedEntry?.unit || '( وحدة )',
+      ratePerMsan: rate?.ratePerMsan || 0,
+      ratePerPassiveNode: rate?.ratePerPassiveNode || 0,
+      hasConfiguredRate,
+      totalAllowed,
+      usedIssued,
+      availableToRequest,
+      utilizationPct,
+      exceedsQuota,
+      excessQty,
+      status,
+    });
+  }
+
+  materialRows.sort((a, b) => {
+    if (a.hasConfiguredRate !== b.hasConfiguredRate) return a.hasConfiguredRate ? -1 : 1;
+    if (a.totalAllowed !== b.totalAllowed) return b.totalAllowed - a.totalAllowed;
+    return a.writeOffCode.localeCompare(b.writeOffCode);
+  });
+
+  return {
+    sector: selectedSector,
+    company: selectedCompany,
+    project: projectSummary,
+    msanTarget,
+    msanAchieved,
+    msanRemaining,
+    passiveTarget,
+    passiveAchieved,
+    passiveRemaining,
+    materialRows,
+    projectCompanyIssuances,
   };
 }
 

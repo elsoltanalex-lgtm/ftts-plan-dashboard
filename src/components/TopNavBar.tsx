@@ -193,8 +193,8 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
     },
     {
       id: 'quota' as FiberizationSubTab,
-      name: 'Quota & Issuance',
-      subtitle: 'Allowed vs Issued & Excess Guard',
+      name: 'Material Audit & Quota',
+      subtitle: 'Sector → Company → Project Tracking',
       icon: ShieldAlert,
       count: stats.fiberizationExceededCount || 0,
       countLabel: 'Alerts',
@@ -324,10 +324,10 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
               <span
                 className={`w-2 h-2 rounded-full ${isFiberizationActive
-                    ? 'bg-violet-600'
-                    : isFttsActive
-                      ? 'bg-blue-600'
-                      : 'bg-emerald-600'
+                  ? 'bg-violet-600'
+                  : isFttsActive
+                    ? 'bg-blue-600'
+                    : 'bg-emerald-600'
                   }`}
               />
               {isFiberizationActive
@@ -559,16 +559,16 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
             <div
               id="tab-pillar-fiberization"
               className={`flex items-center justify-between p-3 rounded-xl border transition-all duration-200 cursor-pointer ${isFiberizationActive
-                  ? 'bg-gradient-to-r from-violet-700 via-purple-700 to-indigo-800 text-white shadow-md ring-2 ring-violet-500/30 border-violet-600'
-                  : 'bg-slate-50/90 hover:bg-slate-100 border-slate-200 text-slate-700'
+                ? 'bg-gradient-to-r from-violet-700 via-purple-700 to-indigo-800 text-white shadow-md ring-2 ring-violet-500/30 border-violet-600'
+                : 'bg-slate-50/90 hover:bg-slate-100 border-slate-200 text-slate-700'
                 }`}
               onClick={handleSelectFiberization}
             >
               <div className="flex items-center gap-3 text-left flex-1 min-w-0">
                 <div
                   className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${isFiberizationActive
-                      ? 'bg-white/15 text-white'
-                      : 'bg-white text-violet-600 shadow-2xs border border-slate-200'
+                    ? 'bg-white/15 text-white'
+                    : 'bg-white text-violet-600 shadow-2xs border border-slate-200'
                     }`}
                 >
                   <Boxes className="w-5 h-5" />
@@ -605,8 +605,8 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                   setIsAvailabilityDropdownOpen(false);
                 }}
                 className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ml-2 ${isFiberizationActive
-                    ? 'bg-white/15 hover:bg-white/25 text-white border border-white/20'
-                    : 'bg-white hover:bg-slate-200/80 text-slate-600 border border-slate-200 shadow-2xs'
+                  ? 'bg-white/15 hover:bg-white/25 text-white border border-white/20'
+                  : 'bg-white hover:bg-slate-200/80 text-slate-600 border border-slate-200 shadow-2xs'
                   }`}
                 title="Open Fiberization & Materials Modules"
               >
@@ -639,8 +639,8 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                         type="button"
                         onClick={() => handleSelectFiberizationSub(sub.id)}
                         className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all duration-150 cursor-pointer ${isSelected
-                            ? 'bg-violet-50 text-violet-900 border border-violet-200 font-bold'
-                            : 'hover:bg-slate-50 text-slate-700 font-medium'
+                          ? 'bg-violet-50 text-violet-900 border border-violet-200 font-bold'
+                          : 'hover:bg-slate-50 text-slate-700 font-medium'
                           }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -713,8 +713,8 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                     id={`btn-fiberization-sub-${sub.id}`}
                     onClick={() => handleSelectFiberizationSub(sub.id)}
                     className={`relative p-3.5 rounded-xl border text-left transition-all duration-200 cursor-pointer flex flex-col justify-between ${isSelected
-                        ? 'bg-gradient-to-r from-violet-700 via-purple-700 to-indigo-800 text-white shadow-md ring-2 ring-violet-500/30 border-violet-600'
-                        : 'bg-white hover:bg-slate-50/90 border-slate-200/90 text-slate-700 shadow-xs hover:shadow-sm'
+                      ? 'bg-gradient-to-r from-violet-700 via-purple-700 to-indigo-800 text-white shadow-md ring-2 ring-violet-500/30 border-violet-600'
+                      : 'bg-white hover:bg-slate-50/90 border-slate-200/90 text-slate-700 shadow-xs hover:shadow-sm'
                       }`}
                   >
                     <div className="flex items-start justify-between gap-2 mb-2">

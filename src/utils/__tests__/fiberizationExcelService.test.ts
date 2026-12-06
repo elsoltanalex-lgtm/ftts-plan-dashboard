@@ -2,11 +2,15 @@ import { describe, it, expect } from 'vitest';
 import * as XLSX from 'xlsx';
 import {
   aggregateFiberizationProjects,
+  buildCompanyProjectMaterialAudit,
   buildProjectCompanyBreakdown,
   buildProjectQuotaReport,
   checkMaterialIssuanceRequest,
   convertExcelDateToISO,
   evaluateIssuanceAgainstQuota,
+  getCascadingCompanyOptions,
+  getCascadingProjectOptions,
+  getCascadingSectorOptions,
   normalizeTechnology,
   normalizeWriteOffCode,
   parseConsumptionRatesExcel,
@@ -354,5 +358,117 @@ describe('fiberizationExcelService', () => {
     });
     expect(exceedCheck.verdict).toBe('EXCEEDS_QUOTA');
     expect(exceedCheck.excessQty).toBe(1);
+  });
+
+  it('supports 3-step cascading filters (Sector -> Company -> Project) and computes available material allowance', () => {
+    const sampleRows = [
+      {
+        id: 'c1',
+        projectCode: 'Alex-10-6',
+        projectLongCode: 'إسكندرية*10',
+        regionalDirectors: 'الإسكندرية',
+        regionalSectors: 'الإسكندرية',
+        executionSectors: 'الاسكندريه و الساحل ',
+        executionGMs: '',
+        executionDepartments: '',
+        regionalGMs: '',
+        projectName: 'مشروع العجمي',
+        exchange: 'العجمي',
+        plannedYear: '2027',
+        msan: 4,
+        customers: 500,
+        homePassed: 2000,
+        passiveNodes: 10,
+        technology: 'Traditional' as const,
+        poDate: '2026-04-08',
+        company: 'شركة الدلتا',
+        activity: 'Cabinet Installation',
+        achievedPassiveNodes: 6,
+        achievedMsan: 2,
+      },
+      {
+        id: 'c2',
+        projectCode: 'East-20-6',
+        projectLongCode: 'الزقازيق*20',
+        regionalDirectors: 'الشرقية',
+        regionalSectors: 'شرق الدلتا 1',
+        executionSectors: 'الشرقية',
+        executionGMs: '',
+        executionDepartments: '',
+        regionalGMs: '',
+        projectName: 'مشروع الزقازيق',
+        exchange: 'الزقازيق',
+        plannedYear: '2027',
+        msan: 2,
+        customers: 300,
+        homePassed: 1000,
+        passiveNodes: 5,
+        technology: 'Traditional' as const,
+        poDate: '2026-04-08',
+        company: 'شركة أخرى',
+        activity: 'Cabinet Installation',
+        achievedPassiveNodes: 1,
+        achievedMsan: 0,
+      },
+    ];
+
+    const sectors = getCascadingSectorOptions(sampleRows);
+    expect(sectors).toContain('إسكندرية و الساحل');
+    expect(sectors).toContain('قطاع الشرقية');
+
+    const alexCompanies = getCascadingCompanyOptions(sampleRows, 'إسكندرية و الساحل');
+    expect(alexCompanies).toEqual(['شركة الدلتا']);
+
+    const deltaProjects = getCascadingProjectOptions(sampleRows, 'إسكندرية و الساحل', 'شركة الدلتا');
+    expect(deltaProjects).toHaveLength(1);
+    expect(deltaProjects[0].projectLongCode).toBe('إسكندرية*10');
+
+    const rates: ConsumptionRateItem[] = [
+      {
+        id: 'r1',
+        writeOffCode: '007/002/0148',
+        normalizedWriteOffCode: '007/002/0148',
+        itemName: 'كابينة باسييف U15',
+        unit: '( وحدة )',
+        technology: 'Traditional',
+        ratePerMsan: 0,
+        ratePerPassiveNode: 1,
+      },
+    ];
+
+    const issuances: MaterialIssuanceRecord[] = [
+      {
+        id: 'i1',
+        projectLongCode: 'إسكندرية*10',
+        company: 'شركة الدلتا',
+        writeOffCode: '007/002/0148',
+        normalizedWriteOffCode: '007/002/0148',
+        itemName: 'كابينة باسييف U15',
+        unit: '( وحدة )',
+        issuedQty: 7,
+        issueDate: '2026-05-10',
+      },
+    ];
+
+    const audit = buildCompanyProjectMaterialAudit({
+      rows: sampleRows,
+      selectedSector: 'إسكندرية و الساحل',
+      selectedCompany: 'شركة الدلتا',
+      selectedProjectLongCode: 'إسكندرية*10',
+      rates,
+      issuances,
+      catalog: [],
+    });
+
+    expect(audit).not.toBeNull();
+    expect(audit?.msanTarget).toBe(4);
+    expect(audit?.msanAchieved).toBe(2);
+    expect(audit?.msanRemaining).toBe(2);
+    expect(audit?.passiveTarget).toBe(10);
+    expect(audit?.passiveAchieved).toBe(6);
+    expect(audit?.passiveRemaining).toBe(4);
+    expect(audit?.materialRows[0].totalAllowed).toBe(10);
+    expect(audit?.materialRows[0].usedIssued).toBe(7);
+    expect(audit?.materialRows[0].availableToRequest).toBe(3);
   });
 });

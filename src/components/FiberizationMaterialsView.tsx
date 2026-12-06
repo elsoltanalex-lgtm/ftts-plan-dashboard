@@ -38,6 +38,7 @@ import {
 } from '../utils/sectorPermissions';
 import { useFiberizationAPI } from '../hooks/useFiberizationAPI';
 import { FiberizationProjectDetailView } from './FiberizationProjectDetailView';
+import { FiberizationMaterialAuditView } from './FiberizationMaterialAuditView';
 import {
   aggregateFiberizationProjects,
   buildProjectQuotaReport,
@@ -334,6 +335,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
   }, [rates, rateSearch]);
 
   // ── 4. Quota & Issuance State ──
+  const [quotaViewMode, setQuotaViewMode] = useState<'cascading' | 'all_ledger'>('cascading');
   const [selectedProjectLongCode, setSelectedProjectLongCode] = useState('');
   const [selectedWriteOffCode, setSelectedWriteOffCode] = useState('');
   const [issueQtyInput, setIssueQtyInput] = useState('');
@@ -917,10 +919,10 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
         {(
           [
             { id: 'projects', label: '1. Projects & Activities', icon: Layers, count: kpis.uniqueProjects },
-            { id: 'project-detail', label: '2. Project Companies & Quota', icon: Building2, count: activeDetailProject ? (activeDetailProject.companies?.length || 1) : 0 },
-            { id: 'materials', label: '3. Materials & Write-Off Codes', icon: Package, count: kpis.materialsCount },
-            { id: 'rates', label: '4. Consumption Rates', icon: Sliders, count: kpis.ratesCount },
-            { id: 'quota', label: '5. Quota & Issuance Tracking', icon: ShieldAlert, count: quotaReport.length },
+            { id: 'quota', label: '2. Material Audit (Sector → Company → Project)', icon: ShieldAlert, count: quotaReport.length },
+            { id: 'project-detail', label: '3. Project Companies & Quota', icon: Building2, count: activeDetailProject ? (activeDetailProject.companies?.length || 1) : 0 },
+            { id: 'materials', label: '4. Materials & Write-Off Codes', icon: Package, count: kpis.materialsCount },
+            { id: 'rates', label: '5. Consumption Rates', icon: Sliders, count: kpis.ratesCount },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -1878,6 +1880,72 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
       {/* ════════════════════════════════════════════════════════════════════ */}
       {activeSubTab === 'quota' && (
         <div className="space-y-4">
+          {/* Sub-view switcher: 3-Step Cascading Material Audit (Default) vs All-Projects Ledger */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200 shadow-xs" dir="rtl">
+            <div className="inline-flex rounded-xl bg-slate-100 p-0.5 border border-slate-200">
+              <button
+                type="button"
+                onClick={() => setQuotaViewMode('cascading')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                  quotaViewMode === 'cascading'
+                    ? 'bg-gradient-to-r from-violet-700 to-indigo-700 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                1. التتبع بالفلتر التتابعي (القطاع ← الشركة ← المشروع)
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuotaViewMode('all_ledger')}
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-extrabold transition cursor-pointer ${
+                  quotaViewMode === 'all_ledger'
+                    ? 'bg-gradient-to-r from-violet-700 to-indigo-700 text-white shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                2. الكشف العام لجميع المشروعات وسجل الصرف ({quotaReport.length})
+              </button>
+            </div>
+            <span className="text-[11px] text-slate-500 font-medium px-2">
+              {quotaViewMode === 'cascading'
+                ? 'اختر القطاع ثم الشركة ثم المشروع لمراجعة المسموح والمصروف والمتاح طلبه'
+                : 'عرض شامل لجميع الحصص وحركات الصرف المسجلة'}
+            </span>
+          </div>
+
+          {quotaViewMode === 'cascading' ? (
+            <FiberizationMaterialAuditView
+              visibleProjectRows={visibleProjectRows}
+              rates={rates}
+              issuances={visibleIssuances}
+              catalog={materials}
+              canMutate={canMutate}
+              canMutateGlobal={canMutateGlobal}
+              canDelete={canDelete}
+              hasAllSectorsAccess={hasAllSectorsAccess}
+              onNavigateToRates={() => onChangeSubTab('rates')}
+              onShowFeedback={showFeedback}
+              onAddIssuance={async (rec) => {
+                const perm = checkMutationPermission('add', {
+                  executionSectors: rec.executionSectors,
+                });
+                if (!perm.allowed) {
+                  return { success: false, warning: perm.reason };
+                }
+                return await addIssuance(rec);
+              }}
+              onDeleteIssuance={(issuanceId) => {
+                const target = visibleIssuances.find((r) => r.id === issuanceId);
+                const perm = checkMutationPermission('delete', target);
+                if (!perm.allowed) {
+                  showFeedback('error', `⛔ ${perm.reason}`);
+                  return;
+                }
+                void deleteIssuance(issuanceId);
+              }}
+            />
+          ) : (
+            <>
           {/* Issuance Form with Live Quota Guardrail (Editors/Admins Only) */}
           {canMutate && (
             <form
@@ -2218,6 +2286,8 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
               </div>
             )}
           </div>
+            </>
+          )}
         </div>
       )}
     </div>
