@@ -1,6 +1,14 @@
 import { Radio, Globe, Landmark, Mail, Building, FileSpreadsheet, Sparkles } from 'lucide-react';
 
-export type ActiveProjectScope = 'FTTS' | 'AVAILABILITY' | 'ETAHA' | 'TAHAWOL' | 'POST' | 'COMMUNITIES' | 'UPLOADED';
+export type ActiveProjectScope =
+  | 'FTTS'
+  | 'AVAILABILITY'
+  | 'ETAHA'
+  | 'TAHAWOL'
+  | 'POST'
+  | 'COMMUNITIES'
+  | 'FIBERIZATION'
+  | 'UPLOADED';
 
 interface ProjectTabsProps {
   activeScope: ActiveProjectScope;

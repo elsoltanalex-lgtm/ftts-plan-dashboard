@@ -1,0 +1,188 @@
+import { describe, it, expect } from 'vitest';
+import * as XLSX from 'xlsx';
+import {
+  aggregateFiberizationProjects,
+  buildProjectQuotaReport,
+  convertExcelDateToISO,
+  evaluateIssuanceAgainstQuota,
+  normalizeTechnology,
+  normalizeWriteOffCode,
+  parseConsumptionRatesExcel,
+  parseFiberizationProjectsExcel,
+  parseMaterialsCatalogExcel,
+} from '../fiberizationExcelService';
+import type { ConsumptionRateItem, MaterialIssuanceRecord } from '../../types/fiberization';
+
+describe('fiberizationExcelService', () => {
+  it('converts Excel serial dates, date strings, and preserves Arabic placeholders', () => {
+    expect(convertExcelDateToISO(46120)).toBe('2026-04-08');
+    expect(convertExcelDateToISO('46120')).toBe('2026-04-08');
+    expect(convertExcelDateToISO('08/04/2026')).toBe('2026-04-08');
+    expect(convertExcelDateToISO('2026/4/8')).toBe('2026-04-08');
+    expect(convertExcelDateToISO('لم يتم التكليف')).toBe('لم يتم التكليف');
+    expect(convertExcelDateToISO('')).toBe('');
+  });
+
+  it('normalizes Technology and Write-Off Codes cleanly', () => {
+    expect(normalizeTechnology('traditional')).toBe('Traditional');
+    expect(normalizeTechnology('Traditional')).toBe('Traditional');
+    expect(normalizeTechnology('ODN')).toBe('ODN');
+    expect(normalizeTechnology('odn')).toBe('ODN');
+
+    expect(normalizeWriteOffCode('008/002/0005')).toBe('008/002/0005');
+    expect(normalizeWriteOffCode(' 7/5/ 1658 ')).toBe('7/5/1658');
+    expect(normalizeWriteOffCode('3213- 01-020')).toBe('3213-01-020');
+  });
+
+  it('parses Fiberization2 Excel rows and aggregates project MSAN & Passive Nodes without activity overcounting', () => {
+    const aoa = [
+      [
+        'Project Code', 'Project Long Code', 'Regional Directors', 'Regional Sectors',
+        'Execution Sectors', 'Execution GMs', 'Execution Departments', 'Regional GMs',
+        'Project Name', 'Exchange', 'Planned Year', 'MSAN', 'Customers', 'Home Passed',
+        'Passive Nodes', 'Technology', 'PO Date', 'Company', 'Activity',
+        'Achieved Passive Nodes', 'Achieved MSAN',
+      ],
+      [
+        'East-150-1', 'الإسماعيلية*1', 'الشرقية', 'الإسماعيلية',
+        'الشرقية', 'البحر الأحمر', 'الإسماعيلية', 'الإسماعيلية',
+        'مشروع ش المستشفى', 'الإسماعيلية', 2027, 3, 1797, 13500,
+        9, 'traditional', 46120, 'المعادي', 'Issue P.O',
+        9, 3,
+      ],
+      [
+        'East-150-2', 'الإسماعيلية*1', 'الشرقية', 'الإسماعيلية',
+        'الشرقية', 'البحر الأحمر', 'الإسماعيلية', 'الإسماعيلية',
+        'مشروع ش المستشفى', 'الإسماعيلية', 2027, 3, 1797, 13500,
+        9, 'Traditional', 46120, 'المعادي', 'Planning',
+        0, 0,
+      ],
+    ];
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Fiberization2');
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+    const parsed = parseFiberizationProjectsExcel(buf);
+    expect(parsed.rows).toHaveLength(2);
+    expect(parsed.rows[0].technology).toBe('Traditional');
+    expect(parsed.rows[0].poDate).toBe('2026-04-08');
+
+    const summaries = aggregateFiberizationProjects(parsed.rows);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0].msan).toBe(3);
+    expect(summaries[0].passiveNodes).toBe(9);
+    expect(summaries[0].achievedMsan).toBe(3);
+    expect(summaries[0].achievedPassiveNodes).toBe(9);
+    expect(summaries[0].activityCount).toBe(2);
+    expect(summaries[0].completedActivities).toBe(1);
+  });
+
+  it('parses "بيان المهمات بأرقام الشطب" even with duplicate column headers', () => {
+    const aoa = [
+      ['اسم الصنف4', 'الوحدة', 'اسم الصنف1', 'رقم الشطب', 'اسم الصنف', 'الوحدة ', 'رقم الشطب', 'اسم الصنف'],
+      ['كابينة توزيع 800 خط بالمشتملات ', '( وحدة )', 'كابينة توزيع 800 خط', '008/002/0005', 'كابينة توزيع 800 خط بالمشتملات', '( وحدة )', '008/002/0005', 'كابينة توزيع 800 خط بالمشتملات'],
+      ['كابينة باسييف U15', '( وحدة )', 'كابينة باسييف U15', '7/5/ 1658', 'كابينة باسييف U15', '( وحدة )', '7/5/ 1658', 'كابينة باسييف U15'],
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'بيان المهمات بأرقام الشطب');
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+    const parsed = parseMaterialsCatalogExcel(buf);
+    expect(parsed.items).toHaveLength(2);
+    expect(parsed.items[0].writeOffCode).toBe('008/002/0005');
+    expect(parsed.items[1].normalizedWriteOffCode).toBe('7/5/1658');
+  });
+
+  it('parses consumption rates Excel, calculates allowed quota, and detects excess issuance', () => {
+    const rateAoa = [
+      ['رقم الشطب', 'اسم الصنف', 'الوحدة', 'Technology', 'Rate per MSAN', 'Rate per Passive Node', 'Notes'],
+      ['008/002/0005', 'كابينة 800', '( وحدة )', 'Traditional', 1, 0, ''],
+      ['007/002/0148', 'كابينة U15', '( وحدة )', 'ALL', 0, 1, ''],
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(rateAoa);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Rates');
+    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+
+    const { rates } = parseConsumptionRatesExcel(buf);
+    expect(rates).toHaveLength(2);
+
+    const project = {
+      projectLongCode: 'الإسماعيلية*1',
+      projectCodes: ['East-150-1'],
+      primaryProjectCode: 'East-150-1',
+      projectName: 'مشروع ش المستشفى',
+      exchange: 'الإسماعيلية',
+      plannedYear: '2027',
+      regionalDirectors: '',
+      regionalSectors: '',
+      executionSectors: 'الشرقية',
+      executionGMs: '',
+      executionDepartments: '',
+      regionalGMs: '',
+      company: 'المعادي',
+      technology: 'Traditional' as const,
+      poDate: '2026-04-08',
+      msan: 3,
+      customers: 1797,
+      homePassed: 13500,
+      passiveNodes: 9,
+      achievedMsan: 3,
+      achievedPassiveNodes: 9,
+      activityCount: 16,
+      completedActivities: 1,
+      activities: [],
+    };
+
+    const existingIssuances: MaterialIssuanceRecord[] = [
+      {
+        id: 'iss-1',
+        projectLongCode: 'الإسماعيلية*1',
+        writeOffCode: '008/002/0005',
+        normalizedWriteOffCode: '008/002/0005',
+        itemName: 'كابينة 800',
+        unit: '( وحدة )',
+        issuedQty: 2,
+        issueDate: '2026-04-10',
+      },
+    ];
+
+    // Adding 1 more = 3 <= Allowed Quota (3 * 1 = 3) -> OK
+    const within = evaluateIssuanceAgainstQuota({
+      project,
+      writeOffCode: '008/002/0005',
+      rates: rates as ConsumptionRateItem[],
+      existingIssuances,
+      projectLongCode: 'الإسماعيلية*1',
+      requestedQty: 1,
+    });
+    expect(within.allowedQuota).toBe(3);
+    expect(within.alreadyIssuedQty).toBe(2);
+    expect(within.remainingBefore).toBe(1);
+    expect(within.remainingAfter).toBe(0);
+    expect(within.wouldExceed).toBe(false);
+
+    // Adding 2 more = 4 > Allowed Quota (3) -> Exceeds by 1
+    const exceeded = evaluateIssuanceAgainstQuota({
+      project,
+      writeOffCode: '008/002/0005',
+      rates: rates as ConsumptionRateItem[],
+      existingIssuances,
+      projectLongCode: 'الإسماعيلية*1',
+      requestedQty: 2,
+    });
+    expect(exceeded.wouldExceed).toBe(true);
+    expect(exceeded.excessQty).toBe(1);
+
+    const report = buildProjectQuotaReport([project], rates as ConsumptionRateItem[], existingIssuances);
+    const msanRow = report.find((r) => r.normalizedWriteOffCode === '008/002/0005');
+    const passiveRow = report.find((r) => r.normalizedWriteOffCode === '007/002/0148');
+    expect(msanRow?.allowedQuota).toBe(3);
+    expect(msanRow?.remainingAllowed).toBe(1);
+    expect(passiveRow?.allowedQuota).toBe(9);
+    expect(passiveRow?.remainingAllowed).toBe(9);
+  });
+});

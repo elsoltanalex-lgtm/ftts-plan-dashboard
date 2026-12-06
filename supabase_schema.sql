@@ -332,5 +332,143 @@ ALTER TABLE public.we_records ADD COLUMN IF NOT EXISTS tags JSONB DEFAULT '[]'::
 CREATE INDEX IF NOT EXISTS idx_we_records_tags_gin ON public.we_records USING GIN (tags);
 
 -- ==============================================================================
+-- 9. FIBERIZATION & MATERIALS MODULE TABLES
+-- Target Supabase Project: https://fzdmdvgmorzifysygkhp.supabase.co
+-- ==============================================================================
+
+-- 9A. FIBERIZATION PROJECTS & ACTIVITIES (Fiberization2 schema)
+CREATE TABLE IF NOT EXISTS public.fiberization_projects (
+    id TEXT PRIMARY KEY,
+    project_code TEXT NOT NULL DEFAULT '',
+    project_long_code TEXT NOT NULL DEFAULT '',
+    regional_directors TEXT DEFAULT '',
+    regional_sectors TEXT DEFAULT '',
+    execution_sectors TEXT DEFAULT '',
+    execution_gms TEXT DEFAULT '',
+    execution_departments TEXT DEFAULT '',
+    regional_gms TEXT DEFAULT '',
+    project_name TEXT DEFAULT '',
+    exchange TEXT DEFAULT '',
+    planned_year TEXT DEFAULT '',
+    msan NUMERIC DEFAULT 0,
+    customers NUMERIC DEFAULT 0,
+    home_passed NUMERIC DEFAULT 0,
+    passive_nodes NUMERIC DEFAULT 0,
+    technology TEXT DEFAULT 'Traditional',
+    po_date TEXT DEFAULT '',
+    company TEXT DEFAULT '',
+    activity TEXT DEFAULT '',
+    achieved_passive_nodes NUMERIC DEFAULT 0,
+    achieved_msan NUMERIC DEFAULT 0,
+    data JSONB DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW(),
+    created_by TEXT DEFAULT 'user'
+);
+
+CREATE INDEX IF NOT EXISTS idx_fiberization_project_long_code ON public.fiberization_projects(project_long_code);
+CREATE INDEX IF NOT EXISTS idx_fiberization_project_code ON public.fiberization_projects(project_code);
+CREATE INDEX IF NOT EXISTS idx_fiberization_execution_sectors ON public.fiberization_projects(execution_sectors);
+CREATE INDEX IF NOT EXISTS idx_fiberization_technology ON public.fiberization_projects(technology);
+CREATE INDEX IF NOT EXISTS idx_fiberization_company ON public.fiberization_projects(company);
+
+ALTER TABLE public.fiberization_projects ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read fiberization_projects" ON public.fiberization_projects;
+CREATE POLICY "Allow public read fiberization_projects" ON public.fiberization_projects FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow public insert fiberization_projects" ON public.fiberization_projects;
+CREATE POLICY "Allow public insert fiberization_projects" ON public.fiberization_projects FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow public update fiberization_projects" ON public.fiberization_projects;
+CREATE POLICY "Allow public update fiberization_projects" ON public.fiberization_projects FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Allow public delete fiberization_projects" ON public.fiberization_projects;
+CREATE POLICY "Allow public delete fiberization_projects" ON public.fiberization_projects FOR DELETE USING (true);
+
+-- 9B. MATERIALS CATALOG ("بيان المهمات بأرقام الشطب" schema)
+CREATE TABLE IF NOT EXISTS public.materials_catalog (
+    id TEXT PRIMARY KEY,
+    write_off_code TEXT NOT NULL DEFAULT '',
+    normalized_write_off_code TEXT NOT NULL DEFAULT '',
+    item_name TEXT NOT NULL DEFAULT '',
+    item_name_alt TEXT DEFAULT '',
+    unit TEXT DEFAULT '( وحدة )',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_materials_catalog_norm_code ON public.materials_catalog(normalized_write_off_code);
+CREATE INDEX IF NOT EXISTS idx_materials_catalog_name ON public.materials_catalog(item_name);
+
+ALTER TABLE public.materials_catalog ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read materials_catalog" ON public.materials_catalog;
+CREATE POLICY "Allow public read materials_catalog" ON public.materials_catalog FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow public insert materials_catalog" ON public.materials_catalog;
+CREATE POLICY "Allow public insert materials_catalog" ON public.materials_catalog FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow public update materials_catalog" ON public.materials_catalog;
+CREATE POLICY "Allow public update materials_catalog" ON public.materials_catalog FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Allow public delete materials_catalog" ON public.materials_catalog;
+CREATE POLICY "Allow public delete materials_catalog" ON public.materials_catalog FOR DELETE USING (true);
+
+-- 9C. EDITABLE CABINET CONSUMPTION RATES (per MSAN & Passive Nodes, by Technology)
+CREATE TABLE IF NOT EXISTS public.material_consumption_rates (
+    id TEXT PRIMARY KEY,
+    write_off_code TEXT NOT NULL DEFAULT '',
+    normalized_write_off_code TEXT NOT NULL DEFAULT '',
+    item_name TEXT NOT NULL DEFAULT '',
+    unit TEXT DEFAULT '( وحدة )',
+    technology TEXT NOT NULL DEFAULT 'ALL',
+    rate_per_msan NUMERIC NOT NULL DEFAULT 0,
+    rate_per_passive_node NUMERIC NOT NULL DEFAULT 0,
+    notes TEXT DEFAULT '',
+    updated_by TEXT DEFAULT 'user',
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_consumption_rates_norm_code ON public.material_consumption_rates(normalized_write_off_code);
+CREATE INDEX IF NOT EXISTS idx_consumption_rates_tech ON public.material_consumption_rates(technology);
+
+ALTER TABLE public.material_consumption_rates ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read material_consumption_rates" ON public.material_consumption_rates;
+CREATE POLICY "Allow public read material_consumption_rates" ON public.material_consumption_rates FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow public insert material_consumption_rates" ON public.material_consumption_rates;
+CREATE POLICY "Allow public insert material_consumption_rates" ON public.material_consumption_rates FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow public update material_consumption_rates" ON public.material_consumption_rates;
+CREATE POLICY "Allow public update material_consumption_rates" ON public.material_consumption_rates FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Allow public delete material_consumption_rates" ON public.material_consumption_rates;
+CREATE POLICY "Allow public delete material_consumption_rates" ON public.material_consumption_rates FOR DELETE USING (true);
+
+-- 9D. PROJECT MATERIAL QUOTA & ISSUANCE TRACKING
+CREATE TABLE IF NOT EXISTS public.project_material_issuances (
+    id TEXT PRIMARY KEY,
+    project_long_code TEXT NOT NULL DEFAULT '',
+    project_code TEXT DEFAULT '',
+    project_name TEXT DEFAULT '',
+    company TEXT DEFAULT '',
+    execution_sectors TEXT DEFAULT '',
+    write_off_code TEXT NOT NULL DEFAULT '',
+    normalized_write_off_code TEXT NOT NULL DEFAULT '',
+    item_name TEXT DEFAULT '',
+    unit TEXT DEFAULT '( وحدة )',
+    issued_qty NUMERIC NOT NULL DEFAULT 0,
+    issue_date TEXT DEFAULT '',
+    notes TEXT DEFAULT '',
+    created_by TEXT DEFAULT 'user',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_issuances_project_long_code ON public.project_material_issuances(project_long_code);
+CREATE INDEX IF NOT EXISTS idx_issuances_norm_code ON public.project_material_issuances(normalized_write_off_code);
+CREATE INDEX IF NOT EXISTS idx_issuances_execution_sectors ON public.project_material_issuances(execution_sectors);
+
+ALTER TABLE public.project_material_issuances ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read project_material_issuances" ON public.project_material_issuances;
+CREATE POLICY "Allow public read project_material_issuances" ON public.project_material_issuances FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow public insert project_material_issuances" ON public.project_material_issuances;
+CREATE POLICY "Allow public insert project_material_issuances" ON public.project_material_issuances FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow public update project_material_issuances" ON public.project_material_issuances;
+CREATE POLICY "Allow public update project_material_issuances" ON public.project_material_issuances FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Allow public delete project_material_issuances" ON public.project_material_issuances;
+CREATE POLICY "Allow public delete project_material_issuances" ON public.project_material_issuances FOR DELETE USING (true);
+
+-- ==============================================================================
 -- Schema configuration completed successfully!
 -- ==============================================================================

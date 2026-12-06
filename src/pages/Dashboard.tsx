@@ -91,6 +91,10 @@ import { WeExecutiveReportView } from '../components/WeExecutiveReportView';
 import { SiteActionDropdown } from '../components/SiteActionDropdown';
 import { BackupEmailConfigModal } from '../components/BackupEmailConfigModal';
 import { ModalErrorBoundary } from '../components/ModalErrorBoundary';
+import { FiberizationMaterialsView } from '../components/FiberizationMaterialsView';
+import { useFiberizationAPI } from '../hooks/useFiberizationAPI';
+import { aggregateFiberizationProjects, buildProjectQuotaReport } from '../utils/fiberizationExcelService';
+import type { FiberizationSubTab } from '../types/fiberization';
 
 
 import {
@@ -177,14 +181,14 @@ function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
   const central = String(r['سنترال الربط'] || r['السنترال'] || r['قطاع المناطق'] || 'سنترال رئيسي').trim();
   const rawSectore = String(
     r['رئاسة قطاعات التنفيذ'] ||
-      r['Sectore'] ||
-      r['Sectores'] ||
-      r['Exc sector'] ||
-      r['Exc Sectores'] ||
-      r['قطاع التنفيذ'] ||
-      (r as any)['القطاع'] ||
-      r['Zone'] ||
-      ''
+    r['Sectore'] ||
+    r['Sectores'] ||
+    r['Exc sector'] ||
+    r['Exc Sectores'] ||
+    r['قطاع التنفيذ'] ||
+    (r as any)['القطاع'] ||
+    r['Zone'] ||
+    ''
   ).trim();
   const preserveExactSector = Boolean((r as any)._preserveExactSector);
   const sector = (preserveExactSector ? rawSectore : normalizeSectorName(rawSectore)) || 'غير محدد';
@@ -277,9 +281,11 @@ export const Dashboard: React.FC = () => {
     logout,
   } = useAuth();
 
-  // Current active project scope: FTTS, ETAHA, TAHAWOL, or UPLOADED
+  // Current active project scope: FTTS, ETAHA, TAHAWOL, FIBERIZATION, or UPLOADED
   const [activeScope, setActiveScope] = useState<ActiveProjectScope>('FTTS');
+  const [fiberizationSubTab, setFiberizationSubTab] = useState<FiberizationSubTab>('projects');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const fiberizationApi = useFiberizationAPI();
 
   // Active filters for all scopes and operators (declared upfront to prevent TDZ)
   const [filters, setFilters] = useState<FilterState>(initialFilters);
@@ -1770,8 +1776,17 @@ export const Dashboard: React.FC = () => {
         ? tahawolSites
         : tahawolSites.filter((s) => !deletedSiteCodes.has(String(s?.siteCode || '').trim().toUpperCase()) && !deletedSiteCodes.has(String(s?.id || '').trim().toUpperCase()))
       ).length,
+      fiberizationProjectsCount: aggregateFiberizationProjects(fiberizationApi.projects).length,
+      fiberizationMaterialsCount: fiberizationApi.materials.length,
+      fiberizationRatesCount: fiberizationApi.rates.length,
+      fiberizationExceededCount: buildProjectQuotaReport(
+        aggregateFiberizationProjects(fiberizationApi.projects),
+        fiberizationApi.rates,
+        fiberizationApi.issuances,
+        fiberizationApi.materials
+      ).filter((q) => q.exceedsQuota).length,
     };
-  }, [combinedFttsSites, etahaSites, tahawolSites, user, deletedSiteCodes]);
+  }, [combinedFttsSites, etahaSites, tahawolSites, user, deletedSiteCodes, fiberizationApi.projects, fiberizationApi.materials, fiberizationApi.rates, fiberizationApi.issuances]);
 
   // Active filters count
   const activeFiltersCount = useMemo(() => {
@@ -2035,12 +2050,14 @@ export const Dashboard: React.FC = () => {
           </div>
         )}
 
-        {/* 2. Top Navigation Bar (English: FTTS Plan & Availability with interactive dropdowns & sub-options cards) */}
+        {/* 2. Top Navigation Bar (English: FTTS Plan, Availability & Fiberization & Materials) */}
         <TopNavBar
           activeScope={activeScope}
           onChangeScope={handleScopeChange}
           selectedCompany={filters.company}
           onChangeCompany={(c) => handleFilterChange('company', c)}
+          fiberizationSubTab={fiberizationSubTab}
+          onChangeFiberizationSubTab={setFiberizationSubTab}
           onShowToast={(title, sub) =>
             setToastMessage(`${title}: ${sub || 'قريباً في التحديثات القادمة'}`)
           }
@@ -2050,7 +2067,14 @@ export const Dashboard: React.FC = () => {
           onSelectUploaded={() => handleScopeChange('UPLOADED')}
         />
 
-        {activeScope === 'POST' ? (
+        {activeScope === 'FIBERIZATION' ? (
+          <FiberizationMaterialsView
+            activeSubTab={fiberizationSubTab}
+            onChangeSubTab={setFiberizationSubTab}
+            onShowToast={(title, sub) => setToastMessage(`${title}: ${sub || ''}`)}
+            fiberizationApi={fiberizationApi}
+          />
+        ) : activeScope === 'POST' ? (
           <div className="pbi-card p-8 my-6 text-center bg-white/95 border border-dashed border-indigo-300 rounded-2xl shadow-xs">
             <div className="w-16 h-16 mx-auto mb-3 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center border border-indigo-200 shadow-sm">
               <Mail className="w-8 h-8" />

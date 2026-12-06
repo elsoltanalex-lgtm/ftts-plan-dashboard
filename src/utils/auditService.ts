@@ -25,6 +25,7 @@ export type ActivityModule =
   | 'Orange'
   | 'الإتاحة'
   | 'التحول الرقمي'
+  | 'Fiberization & Materials'
   | 'النظام';
 
 export interface UserSessionRecord {

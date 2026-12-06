@@ -13,10 +13,23 @@ import {
   ArrowRight,
   Filter,
   Landmark,
+  Boxes,
+  Package,
+  Sliders,
+  ShieldAlert,
 } from 'lucide-react';
 import type { CompanyType } from '../types/dashboard';
+import type { FiberizationSubTab } from '../types/fiberization';
 
-export type ActiveProjectScope = 'FTTS' | 'AVAILABILITY' | 'ETAHA' | 'TAHAWOL' | 'POST' | 'COMMUNITIES' | 'UPLOADED';
+export type ActiveProjectScope =
+  | 'FTTS'
+  | 'AVAILABILITY'
+  | 'ETAHA'
+  | 'TAHAWOL'
+  | 'POST'
+  | 'COMMUNITIES'
+  | 'FIBERIZATION'
+  | 'UPLOADED';
 
 export interface TopNavBarStats {
   allCount: number;
@@ -29,6 +42,10 @@ export interface TopNavBarStats {
   orangeLinks: number;
   etahaCount?: number;
   tahawolCount?: number;
+  fiberizationProjectsCount?: number;
+  fiberizationMaterialsCount?: number;
+  fiberizationRatesCount?: number;
+  fiberizationExceededCount?: number;
 }
 
 interface TopNavBarProps {
@@ -38,6 +55,8 @@ interface TopNavBarProps {
   onChangeCompany: (company: CompanyType) => void;
   selectedSector?: string;
   onChangeSector?: (sector: string) => void;
+  fiberizationSubTab?: FiberizationSubTab;
+  onChangeFiberizationSubTab?: (tab: FiberizationSubTab) => void;
   onShowToast: (message: string, subtitle?: string) => void;
   stats: TopNavBarStats;
   hasUploadedFile?: boolean;
@@ -52,6 +71,8 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   onChangeCompany,
   selectedSector = '',
   onChangeSector,
+  fiberizationSubTab = 'projects',
+  onChangeFiberizationSubTab,
   onShowToast,
   stats,
   hasUploadedFile,
@@ -60,9 +81,11 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 }) => {
   const [isFttsDropdownOpen, setIsFttsDropdownOpen] = useState(false);
   const [isAvailabilityDropdownOpen, setIsAvailabilityDropdownOpen] = useState(false);
+  const [isFiberizationDropdownOpen, setIsFiberizationDropdownOpen] = useState(false);
 
   const fttsRef = useRef<HTMLDivElement>(null);
   const availabilityRef = useRef<HTMLDivElement>(null);
+  const fiberizationRef = useRef<HTMLDivElement>(null);
 
   // Close dropdowns when clicking outside or pressing Escape
   useEffect(() => {
@@ -73,12 +96,16 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
       if (availabilityRef.current && !availabilityRef.current.contains(event.target as Node)) {
         setIsAvailabilityDropdownOpen(false);
       }
+      if (fiberizationRef.current && !fiberizationRef.current.contains(event.target as Node)) {
+        setIsFiberizationDropdownOpen(false);
+      }
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setIsFttsDropdownOpen(false);
         setIsAvailabilityDropdownOpen(false);
+        setIsFiberizationDropdownOpen(false);
       }
     };
 
@@ -100,6 +127,21 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
     onChangeScope('ETAHA');
   };
 
+  // Handle Fiberization & Materials Section Click
+  const handleSelectFiberization = () => {
+    onChangeScope('FIBERIZATION');
+  };
+
+  const handleSelectFiberizationSub = (subTab: FiberizationSubTab) => {
+    if (activeScope !== 'FIBERIZATION') {
+      onChangeScope('FIBERIZATION');
+    }
+    if (onChangeFiberizationSubTab) {
+      onChangeFiberizationSubTab(subTab);
+    }
+    setIsFiberizationDropdownOpen(false);
+  };
+
   // Handle FTTS Sub-operator selection (from Dropdown or Card)
   const handleSelectOperator = (operator: CompanyType) => {
     if (activeScope !== 'FTTS') {
@@ -116,12 +158,48 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
   };
 
   const isFttsActive = activeScope === 'FTTS';
+  const isFiberizationActive = activeScope === 'FIBERIZATION';
   const isAvailabilityActive =
     activeScope === 'AVAILABILITY' ||
     activeScope === 'ETAHA' ||
     activeScope === 'TAHAWOL' ||
     activeScope === 'POST' ||
     activeScope === 'COMMUNITIES';
+
+  const fiberizationSubTabs = [
+    {
+      id: 'projects' as FiberizationSubTab,
+      name: 'Projects & Activities',
+      subtitle: 'Fiberization2 • 21 Schema Columns',
+      icon: Layers,
+      count: stats.fiberizationProjectsCount || 0,
+      countLabel: 'Projects',
+    },
+    {
+      id: 'materials' as FiberizationSubTab,
+      name: 'Materials & Write-Off Codes',
+      subtitle: 'بيان المهمات بأرقام الشطب',
+      icon: Package,
+      count: stats.fiberizationMaterialsCount || 0,
+      countLabel: 'Items',
+    },
+    {
+      id: 'rates' as FiberizationSubTab,
+      name: 'Consumption Rates',
+      subtitle: 'Editable MSAN & Passive Node Rates',
+      icon: Sliders,
+      count: stats.fiberizationRatesCount || 0,
+      countLabel: 'Rates',
+    },
+    {
+      id: 'quota' as FiberizationSubTab,
+      name: 'Quota & Issuance',
+      subtitle: 'Allowed vs Issued & Excess Guard',
+      icon: ShieldAlert,
+      count: stats.fiberizationExceededCount || 0,
+      countLabel: 'Alerts',
+    },
+  ];
 
   // Sub-items for FTTS Plan
   const fttsOperators = [
@@ -244,14 +322,25 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
               Active Section:
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
-              <span className={`w-2 h-2 rounded-full ${isFttsActive ? 'bg-blue-600' : 'bg-emerald-600'}`} />
-              {isFttsActive ? 'FTTS Plan' : 'Availability'}
+              <span
+                className={`w-2 h-2 rounded-full ${isFiberizationActive
+                    ? 'bg-violet-600'
+                    : isFttsActive
+                      ? 'bg-blue-600'
+                      : 'bg-emerald-600'
+                  }`}
+              />
+              {isFiberizationActive
+                ? 'Fiberization & Materials'
+                : isFttsActive
+                  ? 'FTTS Plan'
+                  : 'Availability'}
             </span>
           </div>
         </div>
 
-        {/* Primary Sections Row (FTTS Plan & Availability) with Dropdowns */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 relative">
+        {/* Primary Sections Row (3 Pillars: FTTS Plan, Availability, Fiberization & Materials) */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 relative">
           {/* Section 1: FTTS Plan */}
           <div ref={fttsRef} className="relative">
             <div
@@ -299,6 +388,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                   e.stopPropagation();
                   setIsFttsDropdownOpen((prev) => !prev);
                   setIsAvailabilityDropdownOpen(false);
+                  setIsFiberizationDropdownOpen(false);
                 }}
                 className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ml-2 ${isFttsActive
                   ? 'bg-white/15 hover:bg-white/25 text-white border border-white/20'
@@ -397,6 +487,7 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
                   e.stopPropagation();
                   setIsAvailabilityDropdownOpen((prev) => !prev);
                   setIsFttsDropdownOpen(false);
+                  setIsFiberizationDropdownOpen(false);
                 }}
                 className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ml-2 ${isAvailabilityActive
                   ? 'bg-white/15 hover:bg-white/25 text-white border border-white/20'
@@ -462,6 +553,118 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
               </div>
             )}
           </div>
+
+          {/* Section 3: Fiberization & Materials */}
+          <div ref={fiberizationRef} className="relative">
+            <div
+              id="tab-pillar-fiberization"
+              className={`flex items-center justify-between p-3 rounded-xl border transition-all duration-200 cursor-pointer ${isFiberizationActive
+                  ? 'bg-gradient-to-r from-violet-700 via-purple-700 to-indigo-800 text-white shadow-md ring-2 ring-violet-500/30 border-violet-600'
+                  : 'bg-slate-50/90 hover:bg-slate-100 border-slate-200 text-slate-700'
+                }`}
+              onClick={handleSelectFiberization}
+            >
+              <div className="flex items-center gap-3 text-left flex-1 min-w-0">
+                <div
+                  className={`w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0 ${isFiberizationActive
+                      ? 'bg-white/15 text-white'
+                      : 'bg-white text-violet-600 shadow-2xs border border-slate-200'
+                    }`}
+                >
+                  <Boxes className="w-5 h-5" />
+                </div>
+                <div className="truncate">
+                  <div className="flex items-center gap-2">
+                    <span className="font-extrabold text-sm sm:text-base leading-tight tracking-tight truncate">
+                      Fiberization & Materials
+                    </span>
+                    {(stats.fiberizationProjectsCount || 0) > 0 && (
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${isFiberizationActive ? 'bg-white/20 text-white' : 'bg-violet-100 text-violet-700'
+                          }`}
+                      >
+                        {(stats.fiberizationProjectsCount || 0).toLocaleString()} Proj
+                      </span>
+                    )}
+                  </div>
+                  <span
+                    className={`text-[11px] block mt-0.5 truncate ${isFiberizationActive ? 'text-violet-100' : 'text-slate-400'
+                      }`}
+                  >
+                    Projects • Write-Off Codes • Quotas
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsFiberizationDropdownOpen((prev) => !prev);
+                  setIsFttsDropdownOpen(false);
+                  setIsAvailabilityDropdownOpen(false);
+                }}
+                className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ml-2 ${isFiberizationActive
+                    ? 'bg-white/15 hover:bg-white/25 text-white border border-white/20'
+                    : 'bg-white hover:bg-slate-200/80 text-slate-600 border border-slate-200 shadow-2xs'
+                  }`}
+                title="Open Fiberization & Materials Modules"
+              >
+                <span className="hidden sm:inline text-[11px]">Modules (4)</span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform duration-200 ${isFiberizationDropdownOpen ? 'rotate-180' : ''
+                    }`}
+                />
+              </button>
+            </div>
+
+            {isFiberizationDropdownOpen && (
+              <div className="absolute top-full left-0 right-0 mt-2 z-50 bg-white border border-slate-200/90 rounded-2xl shadow-2xl p-2.5 animate-in fade-in slide-in-from-top-2 duration-150">
+                <div className="px-3 py-1.5 border-b border-slate-100 mb-1.5 flex items-center justify-between">
+                  <span className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                    <Boxes className="w-3 h-3 text-violet-600" />
+                    Fiberization & Materials
+                  </span>
+                  <span className="text-[10px] font-bold text-violet-700 bg-violet-50 px-2 py-0.5 rounded border border-violet-200">
+                    4 Modules
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {fiberizationSubTabs.map((sub) => {
+                    const isSelected = isFiberizationActive && fiberizationSubTab === sub.id;
+                    const Icon = sub.icon;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => handleSelectFiberizationSub(sub.id)}
+                        className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-left transition-all duration-150 cursor-pointer ${isSelected
+                            ? 'bg-violet-50 text-violet-900 border border-violet-200 font-bold'
+                            : 'hover:bg-slate-50 text-slate-700 font-medium'
+                          }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-7 h-7 rounded-lg bg-slate-100 flex items-center justify-center text-slate-600 shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </div>
+                          <div className="truncate">
+                            <span className="text-xs sm:text-sm font-bold block truncate">{sub.name}</span>
+                            <span className="text-[10px] text-slate-400 block truncate">{sub.subtitle}</span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs font-mono font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                            {sub.count.toLocaleString()} {sub.countLabel}
+                          </span>
+                          {isSelected && <Check className="w-4 h-4 text-violet-600" />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Custom Uploaded Excel File Pill (if uploaded) */}
@@ -488,7 +691,65 @@ export const TopNavBar: React.FC<TopNavBarProps> = ({
 
       {/* 2. Direct Sub-Options Row / Distinctive Power BI Cards (Under Chosen Section) */}
       <div>
-        {isFttsActive ? (
+        {isFiberizationActive ? (
+          <div>
+            <div className="flex items-center justify-between px-1 mb-2">
+              <span className="text-xs font-extrabold text-slate-700 flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-violet-600" />
+                Fiberization & Materials Views (Projects, Materials Catalog, Rates, Quota Guard):
+              </span>
+              <span className="text-[11px] font-bold text-violet-700 bg-violet-50 px-2.5 py-0.5 rounded-lg border border-violet-200">
+                4 Modules Active
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              {fiberizationSubTabs.map((sub) => {
+                const isSelected = fiberizationSubTab === sub.id;
+                const Icon = sub.icon;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    id={`btn-fiberization-sub-${sub.id}`}
+                    onClick={() => handleSelectFiberizationSub(sub.id)}
+                    className={`relative p-3.5 rounded-xl border text-left transition-all duration-200 cursor-pointer flex flex-col justify-between ${isSelected
+                        ? 'bg-gradient-to-r from-violet-700 via-purple-700 to-indigo-800 text-white shadow-md ring-2 ring-violet-500/30 border-violet-600'
+                        : 'bg-white hover:bg-slate-50/90 border-slate-200/90 text-slate-700 shadow-xs hover:shadow-sm'
+                      }`}
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div
+                          className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${isSelected ? 'bg-white/20 text-white' : 'bg-violet-50 text-violet-700'
+                            }`}
+                        >
+                          <Icon className="w-4 h-4" />
+                        </div>
+                        <div className="truncate">
+                          <h3 className="font-black text-xs sm:text-sm leading-tight truncate">{sub.name}</h3>
+                          <span className={`text-[10px] block truncate ${isSelected ? 'text-white/80' : 'text-slate-400'}`}>
+                            {sub.subtitle}
+                          </span>
+                        </div>
+                      </div>
+                      {isSelected && (
+                        <div className="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center shrink-0">
+                          <Check className="w-3 h-3 text-white" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="pt-2 border-t border-slate-100/30 flex items-center justify-between">
+                      <span className={`text-[10px] font-semibold ${isSelected ? 'text-white/80' : 'text-slate-400'}`}>
+                        {sub.countLabel}
+                      </span>
+                      <span className="font-mono text-base font-black">{sub.count.toLocaleString()}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : isFttsActive ? (
           /* FTTS Plan Sub-Options: All Operators, WE, Vodafone, Orange */
           <div>
             <div className="flex items-center justify-between px-1 mb-2">
