@@ -54,6 +54,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMessage('');
     setSuccessNotice('');
 
@@ -63,9 +64,23 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
     }
 
     setIsSubmitting(true);
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
 
     try {
-      const result = await login(username, password, selectedSector);
+      const result = await Promise.race([
+        login(username, password, selectedSector),
+        new Promise<{ success: false; error: string }>((resolve) => {
+          timeoutId = setTimeout(
+            () =>
+              resolve({
+                success: false,
+                error:
+                  'انتهت مهلة التحقق من بيانات الدخول (14 ثانية). يرجى التحقق من اتصال الإنترنت أو خادم Supabase والمحاولة مرة أخرى.',
+              }),
+            14_000
+          );
+        }),
+      ]);
       if (result.success) {
         setSuccessNotice('تم التحقق وتسجيل الدخول بنجاح! جاري توجيهك وتصفية بيانات القطاع...');
         setTimeout(() => {
@@ -78,6 +93,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ isOpen, onClose, onSucce
     } catch {
       setErrorMessage('حدث خطأ أثناء الاتصال بالنظام، يرجى المحاولة لاحقاً');
     } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
       setIsSubmitting(false);
     }
   };

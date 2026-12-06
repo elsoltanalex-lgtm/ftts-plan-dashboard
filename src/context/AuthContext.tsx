@@ -73,6 +73,51 @@ function normalizeIdentifier(val: string): string {
   return String(val || '').trim().toLowerCase();
 }
 
+export class AuthTimeoutError extends Error {
+  constructor(message = 'انتهت مهلة الاتصال بخادم التحقق (Supabase).') {
+    super(message);
+    this.name = 'AuthTimeoutError';
+  }
+}
+
+export async function withAuthTimeout<T>(
+  promise: PromiseLike<T>,
+  timeoutMs: number,
+  timeoutMessage = 'انتهت مهلة الاتصال بقاعدة البيانات أثناء التحقق من البيانات.'
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      Promise.resolve(promise),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new AuthTimeoutError(timeoutMessage)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+/**
+ * Matches a ManagedUser against username, email, optional user code, or email local-part.
+ */
+export function matchUserAccount(users: ManagedUser[], identifier: string): ManagedUser | undefined {
+  const cleanId = normalizeIdentifier(identifier);
+  if (!cleanId) return undefined;
+  return users.find((u) => {
+    const uName = normalizeIdentifier(u.username);
+    const uMail = normalizeIdentifier(u.email || '');
+    const uCode = normalizeIdentifier(String((u as any).code || (u as any).userCode || ''));
+    const uMailLocal = uMail.includes('@') ? uMail.split('@')[0] : '';
+    return (
+      uName === cleanId ||
+      (uMail !== '' && uMail === cleanId) ||
+      (uCode !== '' && uCode === cleanId) ||
+      (!cleanId.includes('@') && uMailLocal !== '' && uMailLocal === cleanId)
+    );
+  });
+}
+
 function ensureAdminPresent(users: ManagedUser[]): ManagedUser[] {
   const map = new Map<string, ManagedUser>();
   for (const u of users) {
@@ -253,77 +298,118 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-async function fetchUsersFromSupabase(): Promise<ManagedUser[] | null> {
-  // 1. Try dedicated `app_users` table first (prioritizing live fallback DB fzdmdvgmorzifysygkhp.supabase.co)
+interface CloudUsersFetchResult {
+  users: ManagedUser[] | null;
+  timedOut: boolean;
+  error?: string;
+}
+
+const AUTH_QUERY_TIMEOUT_MS = 7_000;
+const AUTH_OVERALL_TIMEOUT_MS = 10_000;
+
+function mapAppUserRow(row: any): { user: ManagedUser | null; missingPermCols: boolean } {
+  const payload = row?.data && typeof row.data === 'object' ? row.data : row;
+  if (!payload) return { user: null, missingPermCols: false };
+  const username = String(row.username || payload.username || row.email || payload.email || '').trim();
+  if (!username) return { user: null, missingPermCols: false };
+  const roleVal = (['admin', 'editor', 'viewer'].includes(row.role || payload.role)
+    ? (row.role || payload.role)
+    : 'viewer') as UserRole;
+  const rawAllowed = row.allowed_sectors ?? payload.allowedSectors ?? payload.allowed_sectors;
+  const missingPermCols =
+    row.allowed_sectors === undefined || row.can_add === undefined || row.can_edit === undefined;
+  const allowedSectors =
+    Array.isArray(rawAllowed) && rawAllowed.length > 0
+      ? rawAllowed.map((s: any) => String(s || '').trim()).filter(Boolean)
+      : [String(row.sector || payload.sector || 'ALL')];
+  const canAdd =
+    roleVal === 'admin' ? true : (row.can_add ?? payload.canAdd ?? payload.can_add ?? roleVal === 'editor');
+  const canEdit =
+    roleVal === 'admin' ? true : (row.can_edit ?? payload.canEdit ?? payload.can_edit ?? roleVal === 'editor');
+  const canDelete =
+    roleVal === 'admin' ? true : (row.can_delete ?? payload.canDelete ?? payload.can_delete ?? false);
+
+  return {
+    missingPermCols,
+    user: {
+      id: String(row.id || payload.id || `usr-${username}`),
+      username,
+      email: row.email || payload.email || undefined,
+      displayName: String(row.display_name || payload.displayName || username),
+      password: String(row.password || payload.password || ''),
+      role: roleVal,
+      sector: allowedSectors.includes('ALL')
+        ? 'ALL'
+        : allowedSectors[0] || String(row.sector || payload.sector || 'ALL'),
+      allowedSectors,
+      canAdd: Boolean(canAdd),
+      canEdit: Boolean(canEdit),
+      canDelete: Boolean(canDelete),
+      isActive: row.is_active !== undefined ? Boolean(row.is_active) : payload.isActive !== false,
+      createdAt: String(row.created_at || payload.createdAt || new Date().toISOString()),
+      updatedAt: String(row.updated_at || payload.updatedAt || new Date().toISOString()),
+    } as ManagedUser,
+  };
+}
+
+async function fetchUsersFromClientBounded(
+  client: (typeof supabaseClients)[number],
+  timeoutMs: number
+): Promise<CloudUsersFetchResult> {
+  // Run `app_users` and `we_records` sentinel lookups in parallel with strict per-query timeout
+  // so missing columns, missing tables, or slow connections never hang sequentially.
+  const [tableRes, sentinelRes] = await Promise.allSettled([
+    withAuthTimeout(
+      client.from(USERS_TABLE_NAME).select('*').limit(500),
+      timeoutMs,
+      'انتهت مهلة قراءة جدول المستخدمين (app_users).'
+    ),
+    withAuthTimeout(
+      client.from('we_records').select('id, data').eq('id', SYNC_APP_USERS_ID).maybeSingle(),
+      timeoutMs,
+      'انتهت مهلة قراءة سجل مزامنة المستخدمين (we_records).'
+    ),
+  ]);
+
   let appUsersMapped: ManagedUser[] | null = null;
   let hasMissingPermCols = false;
-  for (const client of supabaseClients) {
-    try {
-      const { data, error } = await client.from(USERS_TABLE_NAME).select('*').limit(500);
-      if (!error && Array.isArray(data)) {
-        const mapped: ManagedUser[] = data
-          .map((row: any) => {
-            const payload = row.data && typeof row.data === 'object' ? row.data : row;
-            const username = String(row.username || payload.username || '').trim();
-            if (!username) return null;
-            const roleVal = (['admin', 'editor', 'viewer'].includes(row.role || payload.role)
-              ? (row.role || payload.role)
-              : 'viewer') as UserRole;
-            const rawAllowed = row.allowed_sectors ?? payload.allowedSectors ?? payload.allowed_sectors;
-            if (row.allowed_sectors === undefined || row.can_add === undefined || row.can_edit === undefined) {
-              hasMissingPermCols = true;
-            }
-            const allowedSectors = Array.isArray(rawAllowed) && rawAllowed.length > 0
-              ? rawAllowed.map((s: any) => String(s || '').trim()).filter(Boolean)
-              : [String(row.sector || payload.sector || 'ALL')];
-            const canAdd = roleVal === 'admin' ? true : (row.can_add ?? payload.canAdd ?? payload.can_add ?? (roleVal === 'editor'));
-            const canEdit = roleVal === 'admin' ? true : (row.can_edit ?? payload.canEdit ?? payload.can_edit ?? (roleVal === 'editor'));
-            const canDelete = roleVal === 'admin' ? true : (row.can_delete ?? payload.canDelete ?? payload.can_delete ?? false);
-            return {
-              id: String(row.id || payload.id || `usr-${username}`),
-              username,
-              email: row.email || payload.email || undefined,
-              displayName: String(row.display_name || payload.displayName || username),
-              password: String(row.password || payload.password || ''),
-              role: roleVal,
-              sector: allowedSectors.includes('ALL') ? 'ALL' : (allowedSectors[0] || String(row.sector || payload.sector || 'ALL')),
-              allowedSectors,
-              canAdd: Boolean(canAdd),
-              canEdit: Boolean(canEdit),
-              canDelete: Boolean(canDelete),
-              isActive: row.is_active !== undefined ? Boolean(row.is_active) : payload.isActive !== false,
-              createdAt: String(row.created_at || payload.createdAt || new Date().toISOString()),
-              updatedAt: String(row.updated_at || payload.updatedAt || new Date().toISOString()),
-            } as ManagedUser;
-          })
-          .filter(Boolean) as ManagedUser[];
-        appUsersMapped = mapped;
-        break;
+  let sentinelUsers: ManagedUser[] | null = null;
+  let timedOut = false;
+  let lastError: string | undefined;
+
+  if (tableRes.status === 'fulfilled') {
+    const { data, error } = tableRes.value;
+    if (!error && Array.isArray(data)) {
+      const mapped: ManagedUser[] = [];
+      for (const row of data) {
+        const res = mapAppUserRow(row);
+        if (res.missingPermCols) hasMissingPermCols = true;
+        if (res.user) mapped.push(res.user);
       }
-    } catch {
-      // try next client
+      appUsersMapped = mapped;
+    } else if (error) {
+      lastError = error.message;
     }
+  } else {
+    if (tableRes.reason instanceof AuthTimeoutError || String(tableRes.reason?.name) === 'AbortError') {
+      timedOut = true;
+    }
+    lastError = tableRes.reason?.message || String(tableRes.reason || 'Timeout');
   }
 
-  // 2. Live cloud sentinel record in `we_records` (`SYNC_APP_USERS_ID`) — serves both as fallback
-  // when `app_users` table is unavailable AND enriches granular permission fields if `app_users`
-  // lacks `allowed_sectors` / `can_add` / `can_edit` / `can_delete` columns.
-  let sentinelUsers: ManagedUser[] | null = null;
-  if (appUsersMapped === null || hasMissingPermCols) {
-    for (const client of [supabaseFallback, ...supabaseClients]) {
-      try {
-        const { data, error } = await client
-          .from('we_records')
-          .select('id, data')
-          .eq('id', SYNC_APP_USERS_ID)
-          .maybeSingle();
-        if (!error && data && data.data && Array.isArray(data.data.users)) {
-          sentinelUsers = data.data.users as ManagedUser[];
-          break;
-        }
-      } catch {
-        // continue
-      }
+  if (sentinelRes.status === 'fulfilled') {
+    const { data, error } = sentinelRes.value;
+    if (!error && data && data.data && Array.isArray((data.data as any).users)) {
+      sentinelUsers = (data.data as any).users as ManagedUser[];
+    } else if (error && !lastError) {
+      lastError = error.message;
+    }
+  } else {
+    if (sentinelRes.reason instanceof AuthTimeoutError || String(sentinelRes.reason?.name) === 'AbortError') {
+      timedOut = true;
+    }
+    if (!lastError) {
+      lastError = sentinelRes.reason?.message || String(sentinelRes.reason || 'Timeout');
     }
   }
 
@@ -334,23 +420,60 @@ async function fetchUsersFromSupabase(): Promise<ManagedUser[] | null> {
         if (su?.id) sentinelById.set(String(su.id), su);
         if (su?.username) sentinelById.set(`u:${normalizeIdentifier(su.username)}`, su);
       });
-      return appUsersMapped.map((u) => {
-        const sMatch = sentinelById.get(String(u.id)) || sentinelById.get(`u:${normalizeIdentifier(u.username)}`);
-        if (!sMatch) return u;
-        return {
-          ...u,
-          allowedSectors: Array.isArray(sMatch.allowedSectors) && sMatch.allowedSectors.length > 0 ? sMatch.allowedSectors : u.allowedSectors,
-          sector: sMatch.sector || u.sector,
-          canAdd: typeof sMatch.canAdd === 'boolean' ? sMatch.canAdd : u.canAdd,
-          canEdit: typeof sMatch.canEdit === 'boolean' ? sMatch.canEdit : u.canEdit,
-          canDelete: typeof sMatch.canDelete === 'boolean' ? sMatch.canDelete : u.canDelete,
-        };
-      });
+      return {
+        users: appUsersMapped.map((u) => {
+          const sMatch =
+            sentinelById.get(String(u.id)) || sentinelById.get(`u:${normalizeIdentifier(u.username)}`);
+          if (!sMatch) return u;
+          return {
+            ...u,
+            allowedSectors:
+              Array.isArray(sMatch.allowedSectors) && sMatch.allowedSectors.length > 0
+                ? sMatch.allowedSectors
+                : u.allowedSectors,
+            sector: sMatch.sector || u.sector,
+            canAdd: typeof sMatch.canAdd === 'boolean' ? sMatch.canAdd : u.canAdd,
+            canEdit: typeof sMatch.canEdit === 'boolean' ? sMatch.canEdit : u.canEdit,
+            canDelete: typeof sMatch.canDelete === 'boolean' ? sMatch.canDelete : u.canDelete,
+          };
+        }),
+        timedOut: false,
+      };
     }
-    return appUsersMapped;
+    return { users: appUsersMapped, timedOut: false };
   }
 
-  return sentinelUsers;
+  if (sentinelUsers !== null) {
+    return { users: sentinelUsers, timedOut: false };
+  }
+
+  return { users: null, timedOut, error: lastError };
+}
+
+async function fetchUsersFromSupabaseWithStatus(): Promise<CloudUsersFetchResult> {
+  const uniqueClients = Array.from(new Set(supabaseClients));
+  let anyTimedOut = false;
+  let lastError: string | undefined;
+
+  for (const client of uniqueClients) {
+    const res = await fetchUsersFromClientBounded(client, AUTH_QUERY_TIMEOUT_MS);
+    if (res.users !== null) {
+      return res;
+    }
+    if (res.timedOut) anyTimedOut = true;
+    if (res.error) lastError = res.error;
+  }
+
+  return {
+    users: null,
+    timedOut: anyTimedOut,
+    error: lastError,
+  };
+}
+
+async function fetchUsersFromSupabase(): Promise<ManagedUser[] | null> {
+  const res = await fetchUsersFromSupabaseWithStatus();
+  return res.users;
 }
 
 async function mirrorUsersToCloudSentinel(users: ManagedUser[]): Promise<boolean> {
@@ -600,23 +723,60 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { success: false, error: 'يرجى إدخال اسم المستخدم أو البريد الإلكتروني وكلمة المرور' };
       }
 
-      // Always fetch latest user credentials from live Supabase first (fallback to local only if offline)
-      let currentUsers = loadLocalUsers();
-      const cloud = await fetchUsersFromSupabase();
-      if (cloud && cloud.length > 0) {
-        currentUsers = ensureAdminPresent(cloud);
-        saveLocalUsers(currentUsers);
-        setManagedUsers(currentUsers);
-        setCloudUsersSynced(true);
+      let currentUsers = ensureAdminPresent([...loadLocalUsers(), ...managedUsers]);
+      let cloudStatus: CloudUsersFetchResult = { users: null, timedOut: false };
+
+      try {
+        cloudStatus = await withAuthTimeout(
+          fetchUsersFromSupabaseWithStatus(),
+          AUTH_OVERALL_TIMEOUT_MS,
+          'انتهت مهلة الاتصال بخادم التحقق (Supabase) بعد 10 ثوانٍ.'
+        );
+
+        if (cloudStatus.users && cloudStatus.users.length > 0) {
+          currentUsers = ensureAdminPresent(cloudStatus.users);
+          saveLocalUsers(currentUsers);
+          setManagedUsers(currentUsers);
+          setCloudUsersSynced(true);
+        } else if (cloudStatus.users !== null) {
+          setCloudUsersSynced(true);
+        } else {
+          setCloudUsersSynced(false);
+        }
+      } catch (err: any) {
+        setCloudUsersSynced(false);
+        cloudStatus = {
+          users: null,
+          timedOut: err instanceof AuthTimeoutError || String(err?.name) === 'AbortError',
+          error: err?.message || 'تعذر الاتصال بخادم المصادقة.',
+        };
       }
 
-      const found = currentUsers.find((u) => {
-        const uName = normalizeIdentifier(u.username);
-        const uMail = normalizeIdentifier(u.email || '');
-        return uName === cleanId || (uMail && uMail === cleanId);
-      });
+      const found = matchUserAccount(currentUsers, cleanId);
 
-      if (!found || found.password !== exactPass) {
+      // If account isn't cached locally and cloud verification timed out/failed, give an explicit diagnostic message
+      if (!found && cloudStatus.users === null) {
+        if (cloudStatus.timedOut) {
+          return {
+            success: false,
+            error:
+              'انتهت مهلة الاتصال بخادم التحقق (Supabase) بعد 10 ثوانٍ. تعذر جلب بيانات الحساب من السحابة؛ يرجى التحقق من اتصال الإنترنت أو حالة مشروع Supabase والمحاولة مرة أخرى.',
+          };
+        }
+        if (cloudStatus.error) {
+          return {
+            success: false,
+            error: `تعذر التحقق من الحساب عبر Supabase (${cloudStatus.error}). يرجى التأكد من تفعيل جداول المستخدمين أو المحاولة لاحقاً.`,
+          };
+        }
+      }
+
+      const passwordMatches =
+        Boolean(found) &&
+        (found!.password === exactPass ||
+          (exactPass.trim().length > 0 && String(found!.password || '').trim() === exactPass.trim()));
+
+      if (!found || !passwordMatches) {
         return {
           success: false,
           error: 'اسم المستخدم أو كلمة المرور غير صحيحة. يرجى التحقق وإعادة المحاولة.',
@@ -631,7 +791,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (selectedSector && selectedSector !== 'ALL' && found.role !== 'admin' && found.sector !== 'ALL') {
-        if (!isSectorMatch(found.sector, selectedSector)) {
+        const userSectors =
+          Array.isArray(found.allowedSectors) && found.allowedSectors.length > 0
+            ? found.allowedSectors
+            : [found.sector];
+        if (!userSectors.some((s) => isSectorMatch(s, selectedSector))) {
           return {
             success: false,
             error: `حساب (${found.displayName}) غير مصرح له بالدخول على (${selectedSector}).`,
@@ -641,12 +805,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       const authUser = toAuthUser(found);
       setUser(authUser);
-      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(authUser));
-      startUserSession(authUser, { forceNew: true });
+      try {
+        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(authUser));
+      } catch {
+        // ignore storage quota errors
+      }
+      try {
+        startUserSession(authUser, { forceNew: true });
+      } catch {
+        // never block login if audit logging fails
+      }
       setIsLoginModalOpen(false);
       return { success: true };
     },
-    []
+    [managedUsers]
   );
 
   const logout = useCallback(() => {

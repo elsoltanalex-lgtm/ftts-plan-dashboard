@@ -470,5 +470,38 @@ DROP POLICY IF EXISTS "Allow public delete project_material_issuances" ON public
 CREATE POLICY "Allow public delete project_material_issuances" ON public.project_material_issuances FOR DELETE USING (true);
 
 -- ==============================================================================
+-- 10. APP USERS & RBAC TABLE (public.app_users)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.app_users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL UNIQUE,
+    email TEXT,
+    display_name TEXT NOT NULL DEFAULT '',
+    password TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'viewer',
+    sector TEXT DEFAULT 'ALL',
+    allowed_sectors JSONB DEFAULT '["ALL"]'::jsonb,
+    can_add BOOLEAN DEFAULT false,
+    can_edit BOOLEAN DEFAULT false,
+    can_delete BOOLEAN DEFAULT false,
+    is_active BOOLEAN DEFAULT true,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_users_username ON public.app_users(username);
+CREATE INDEX IF NOT EXISTS idx_app_users_email ON public.app_users(email);
+
+ALTER TABLE public.app_users ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read app_users" ON public.app_users;
+CREATE POLICY "Allow public read app_users" ON public.app_users FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow public insert app_users" ON public.app_users;
+CREATE POLICY "Allow public insert app_users" ON public.app_users FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow public update app_users" ON public.app_users;
+CREATE POLICY "Allow public update app_users" ON public.app_users FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Allow public delete app_users" ON public.app_users;
+CREATE POLICY "Allow public delete app_users" ON public.app_users FOR DELETE USING (true);
+
+-- ==============================================================================
 -- Schema configuration completed successfully!
 -- ==============================================================================

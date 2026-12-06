@@ -1,19 +1,57 @@
 import { createClient } from '@supabase/supabase-js';
 
+export const DEFAULT_SUPABASE_TIMEOUT_MS = 12_000;
+
+/**
+ * Fetch wrapper enforcing a strict AbortController timeout so hanging network/Supabase
+ * sockets fail fast instead of leaving UI spinners stuck indefinitely.
+ */
+export function fetchWithTimeout(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  timeoutMs: number = DEFAULT_SUPABASE_TIMEOUT_MS
+): Promise<Response> {
+  if (typeof AbortController === 'undefined') {
+    return fetch(input, init);
+  }
+  const controller = new AbortController();
+  const externalSignal = init.signal;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(input, { ...init, signal: controller.signal }).finally(() => {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  });
+}
+
 // Sanitize URL in case /rest/v1 or trailing slashes are appended
 const rawUrl = (import.meta.env.VITE_SUPABASE_URL || 'https://ljwflhbaiszapocyqbqt.supabase.co').toString().trim();
 export const supabaseUrl = rawUrl.replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
 export const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_5OMbSan1EptgnMGnRQzD8A_k-RY2RD1').toString().trim();
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey);
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  global: { fetch: (input, init) => fetchWithTimeout(input, init) },
+});
 
 // Fallback Supabase client hosting live we_records with full permissions
 export const FALLBACK_SUPABASE_URL = 'https://fzdmdvgmorzifysygkhp.supabase.co';
 export const FALLBACK_SUPABASE_KEY = 'sb_publishable_J-ecQDFtFrIXGPP3caANTw_lup9wJay';
-export const supabaseFallback = createClient(FALLBACK_SUPABASE_URL, FALLBACK_SUPABASE_KEY);
+export const supabaseFallback = createClient(FALLBACK_SUPABASE_URL, FALLBACK_SUPABASE_KEY, {
+  global: { fetch: (input, init) => fetchWithTimeout(input, init) },
+});
 
-// Prioritize the active fallback client hosting live records with full write/read permissions
-export const supabaseClients = [supabaseFallback, supabase];
+// Prioritize the active fallback client hosting live records with full write/read permissions (deduplicated)
+export const supabaseClients =
+  supabaseUrl === FALLBACK_SUPABASE_URL ? [supabaseFallback] : [supabaseFallback, supabase];
 
 /**
  * Validates whether a string is a valid UUID

@@ -26,16 +26,32 @@ export const LoginScreen: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setErrorMessage('');
     setIsSubmitting(true);
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
     try {
-      const res = await login(username.trim(), password);
+      const res = await Promise.race([
+        login(username.trim(), password),
+        new Promise<{ success: false; error: string }>((resolve) => {
+          timeoutId = setTimeout(
+            () =>
+              resolve({
+                success: false,
+                error:
+                  'انتهت مهلة التحقق من بيانات الدخول (14 ثانية). يرجى التحقق من اتصال الإنترنت أو خادم Supabase والمحاولة مرة أخرى.',
+              }),
+            14_000
+          );
+        }),
+      ]);
       if (!res.success) {
         setErrorMessage(res.error || 'اسم المستخدم أو كلمة المرور غير صحيحة');
       }
     } catch {
       setErrorMessage('حدث خطأ أثناء الاتصال بالنظام، يرجى المحاولة مرة أخرى');
     } finally {
+      if (timeoutId !== undefined) clearTimeout(timeoutId);
       setIsSubmitting(false);
     }
   };
