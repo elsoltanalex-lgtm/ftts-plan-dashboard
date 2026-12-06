@@ -1,7 +1,7 @@
 // src/hooks/useFiberizationAPI.ts
 // Supabase-backed + IndexedDB/localStorage + Preloaded Baseline persistence hook for Fiberization & Materials
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, type Dispatch, type SetStateAction } from 'react';
 import { supabaseClients, supabaseFallback } from '../lib/supabase';
 import type {
   CompanyStockRecord,
@@ -50,6 +50,107 @@ const TABLES = {
   STOCK: 'company_stock_snapshots',
   ALLOCATIONS: 'project_material_allocations',
 } as const;
+
+const FIBER_WE_SYNC_META = {
+  PROJECTS: { tag: 'PROJECTS', idPrefix: '11' },
+  MATERIALS: { tag: 'MATERIALS', idPrefix: '12' },
+  RATES: { tag: 'RATES', idPrefix: '13' },
+  ISSUANCES: { tag: 'ISSUANCES', idPrefix: '14' },
+  STOCK: { tag: 'STOCK', idPrefix: '15' },
+  ALLOCATIONS: { tag: 'ALLOCATIONS', idPrefix: '16' },
+} as const;
+
+function makeFiberSyncUuid(idPrefix: string, chunkIdx: number): string {
+  const tail = `${idPrefix}${String(chunkIdx).padStart(2, '0')}`.padStart(12, '0');
+  return `00000000-0000-0000-0000-${tail}`;
+}
+
+async function loadDatasetFromWeRecords<T>(datasetTag: string): Promise<T[] | null> {
+  try {
+    const prefix = `__FTTS_FIBER_${datasetTag}_`;
+    const { data, error } = await supabaseFallback
+      .from('we_records')
+      .select('id, site_code, data')
+      .ilike('site_code', `${prefix}%`)
+      .limit(500);
+
+    if (error) return null;
+    if (!Array.isArray(data) || data.length === 0) return [];
+
+    const sorted = [...data].sort(
+      (a, b) => Number(a.data?.chunkIndex ?? 0) - Number(b.data?.chunkIndex ?? 0)
+    );
+    const items: T[] = [];
+    for (const row of sorted) {
+      if (Array.isArray(row.data?.items)) {
+        items.push(...(row.data.items as T[]));
+      }
+    }
+    return items;
+  } catch {
+    return null;
+  }
+}
+
+async function saveDatasetToWeRecords<T>(
+  datasetTag: string,
+  idPrefix: string,
+  items: T[]
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const chunkSize = 200;
+    const chunks: T[][] = [];
+    for (let i = 0; i < items.length; i += chunkSize) {
+      chunks.push(items.slice(i, i + chunkSize));
+    }
+    if (chunks.length === 0) chunks.push([]);
+
+    const now = new Date().toISOString();
+    const activeIds: string[] = [];
+
+    for (let i = 0; i < chunks.length; i++) {
+      const id = makeFiberSyncUuid(idPrefix, i);
+      activeIds.push(id);
+      const siteCode = `__FTTS_FIBER_${datasetTag}_${i}__`;
+      const payload = {
+        id,
+        site_code: siteCode,
+        'site code': siteCode,
+        'Site Status': '__SYSTEM_FIBERIZATION__',
+        data: {
+          __system: true,
+          module: 'FiberizationSync',
+          datasetTag,
+          chunkIndex: i,
+          totalChunks: chunks.length,
+          items: chunks[i],
+          updatedAt: now,
+        },
+        updated_at: now,
+      };
+      const { error } = await supabaseFallback.from('we_records').upsert(payload, { onConflict: 'id' });
+      if (error) {
+        return { ok: false, error: error.message || 'فشل الحفظ السحابي في we_records' };
+      }
+    }
+
+    // Remove any leftover stale chunk rows from larger previous uploads
+    const { data: existingRows } = await supabaseFallback
+      .from('we_records')
+      .select('id')
+      .ilike('site_code', `__FTTS_FIBER_${datasetTag}_%`);
+    if (Array.isArray(existingRows)) {
+      const staleIds = existingRows.map((r) => r.id).filter((id) => !activeIds.includes(id));
+      if (staleIds.length > 0) {
+        await supabaseFallback.from('we_records').delete().in('id', staleIds);
+      }
+    }
+
+    return { ok: true };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'خطأ أثناء المزامنة السحابية' };
+  }
+}
 
 export const DEFAULT_CONSUMPTION_RATES: ConsumptionRateItem[] = [];
 
@@ -478,64 +579,47 @@ export function useFiberizationAPI() {
       // Missing Supabase tables are handled gracefully via IndexedDB local persistence without showing UI error banners.
       setCloudError(nonMissingErr ? nonMissingErr.friendlyMessage : null);
 
-      let anySynced = false;
+      let anyCloudSynced = false;
 
-      if (projRes.rows !== null) {
-        anySynced = true;
-        if (projRes.rows.length > 0) {
-          const mapped = projRes.rows.map(mapDbProjectRow);
-          setProjects(mapped);
-          setDataSourceLabel('supabase');
-          void persistLocalDataset(LS_KEYS.PROJECTS, mapped);
+      const resolveTableOrWeFallback = async <T>(
+        tableRes: { rows: any[] | null; diagnosis?: SupabaseErrorDiagnosis },
+        mapper: (r: Record<string, any>) => T,
+        syncMeta: { tag: string },
+        setter: Dispatch<SetStateAction<T[]>>,
+        lsKey: string,
+        isPrimaryDataset = false
+      ) => {
+        if (tableRes.rows !== null) {
+          anyCloudSynced = true;
+          const mapped = tableRes.rows.map(mapper);
+          setter(mapped);
+          void persistLocalDataset(lsKey, mapped);
+          if (isPrimaryDataset && mapped.length > 0) setDataSourceLabel('supabase');
+          return;
         }
-      }
-
-      if (matRes.rows !== null) {
-        anySynced = true;
-        if (matRes.rows.length > 0) {
-          const mapped = matRes.rows.map(mapDbMaterialRow);
-          setMaterials(mapped);
-          void persistLocalDataset(LS_KEYS.MATERIALS, mapped);
+        if (tableRes.diagnosis?.kind === 'missing_table') {
+          const fallbackItems = await loadDatasetFromWeRecords<T>(syncMeta.tag);
+          if (fallbackItems !== null) {
+            anyCloudSynced = true;
+            if (fallbackItems.length > 0) {
+              setter(fallbackItems);
+              void persistLocalDataset(lsKey, fallbackItems);
+              if (isPrimaryDataset) setDataSourceLabel('supabase');
+            }
+          }
         }
-      }
+      };
 
-      if (rateRes.rows !== null) {
-        anySynced = true;
-        if (rateRes.rows.length > 0) {
-          const mapped = rateRes.rows.map(mapDbRateRow);
-          setRates(mapped);
-          void persistLocalDataset(LS_KEYS.RATES, mapped);
-        }
-      }
+      await Promise.all([
+        resolveTableOrWeFallback(projRes, mapDbProjectRow, FIBER_WE_SYNC_META.PROJECTS, setProjects, LS_KEYS.PROJECTS, true),
+        resolveTableOrWeFallback(matRes, mapDbMaterialRow, FIBER_WE_SYNC_META.MATERIALS, setMaterials, LS_KEYS.MATERIALS),
+        resolveTableOrWeFallback(rateRes, mapDbRateRow, FIBER_WE_SYNC_META.RATES, setRates, LS_KEYS.RATES),
+        resolveTableOrWeFallback(issRes, mapDbIssuanceRow, FIBER_WE_SYNC_META.ISSUANCES, setIssuances, LS_KEYS.ISSUANCES),
+        resolveTableOrWeFallback(stkRes, mapDbStockRow, FIBER_WE_SYNC_META.STOCK, setCompanyStock, LS_KEYS.STOCK),
+        resolveTableOrWeFallback(allocRes, mapDbAllocationRow, FIBER_WE_SYNC_META.ALLOCATIONS, setAllocations, LS_KEYS.ALLOCATIONS),
+      ]);
 
-      if (issRes.rows !== null) {
-        anySynced = true;
-        if (issRes.rows.length > 0) {
-          const mapped = issRes.rows.map(mapDbIssuanceRow);
-          setIssuances(mapped);
-          void persistLocalDataset(LS_KEYS.ISSUANCES, mapped);
-        }
-      }
-
-      if (stkRes.rows !== null) {
-        anySynced = true;
-        if (stkRes.rows.length > 0) {
-          const mapped = stkRes.rows.map(mapDbStockRow);
-          setCompanyStock(mapped);
-          void persistLocalDataset(LS_KEYS.STOCK, mapped);
-        }
-      }
-
-      if (allocRes.rows !== null) {
-        anySynced = true;
-        if (allocRes.rows.length > 0) {
-          const mapped = allocRes.rows.map(mapDbAllocationRow);
-          setAllocations(mapped);
-          void persistLocalDataset(LS_KEYS.ALLOCATIONS, mapped);
-        }
-      }
-
-      setCloudSynced(anySynced && missing.length === 0 && !nonMissingErr);
+      setCloudSynced(anyCloudSynced && !nonMissingErr);
     } finally {
       setIsLoading(false);
     }
@@ -564,6 +648,44 @@ export function useFiberizationAPI() {
     setCloudError(diagnosis.friendlyMessage);
   }, []);
 
+  const syncDatasetWithFallback = useCallback(
+    async <T>(params: {
+      table: string;
+      dbPayload: Record<string, any>[];
+      mode: 'replace' | 'merge';
+      conflictCol?: string;
+      syncMeta: { tag: string; idPrefix: string };
+      fullItems: T[];
+    }): Promise<{ ok: boolean; warning?: string }> => {
+      const res = await replaceOrUpsertInBatches(
+        params.table,
+        params.dbPayload,
+        params.mode,
+        params.conflictCol || 'id'
+      );
+      if (res.ok) {
+        applyCloudWriteDiagnostics(params.table, undefined);
+        setDataSourceLabel('supabase');
+        return { ok: true };
+      }
+      if (res.diagnosis?.kind === 'missing_table') {
+        const fb = await saveDatasetToWeRecords(params.syncMeta.tag, params.syncMeta.idPrefix, params.fullItems);
+        if (fb.ok) {
+          setCloudError(null);
+          setCloudSynced(true);
+          setDataSourceLabel('supabase');
+          return { ok: true };
+        }
+        setCloudSynced(false);
+        setCloudError(fb.error || 'تعذر الحفظ السحابي في Supabase.');
+        return { ok: false, warning: fb.error || 'تعذر الحفظ السحابي في Supabase.' };
+      }
+      applyCloudWriteDiagnostics(params.table, res.diagnosis);
+      return { ok: false, warning: toCloudWarning(res.diagnosis) };
+    },
+    [applyCloudWriteDiagnostics]
+  );
+
   const importProjects = useCallback(
     async (newRows: FiberizationProjectRow[], mode: 'replace' | 'merge' = 'replace') => {
       const actor = getActiveActor().username || 'user';
@@ -586,9 +708,13 @@ export function useFiberizationAPI() {
       await persistLocalDataset(LS_KEYS.PROJECTS, nextRows);
 
       const dbPayload = nextRows.map((r) => toDbProjectRow(r, actor));
-      const res = await replaceOrUpsertInBatches(TABLES.PROJECTS, dbPayload, mode);
-      applyCloudWriteDiagnostics(TABLES.PROJECTS, res.diagnosis);
-      if (res.ok) setDataSourceLabel('supabase');
+      const sync = await syncDatasetWithFallback({
+        table: TABLES.PROJECTS,
+        dbPayload,
+        mode,
+        syncMeta: FIBER_WE_SYNC_META.PROJECTS,
+        fullItems: nextRows,
+      });
 
       void logActivity({
         action_type: 'إضافة موقع',
@@ -599,11 +725,11 @@ export function useFiberizationAPI() {
 
       return {
         success: true,
-        cloudSynced: res.ok,
-        warning: toCloudWarning(res.diagnosis),
+        cloudSynced: sync.ok,
+        warning: sync.warning,
       };
     },
-    [projects, applyCloudWriteDiagnostics]
+    [projects, syncDatasetWithFallback]
   );
 
   const importMaterials = useCallback(
@@ -630,13 +756,14 @@ export function useFiberizationAPI() {
         unit: m.unit,
         updated_at: new Date().toISOString(),
       }));
-      const res = await replaceOrUpsertInBatches(
-        TABLES.MATERIALS,
+      const sync = await syncDatasetWithFallback({
+        table: TABLES.MATERIALS,
         dbPayload,
         mode,
-        'normalized_write_off_code'
-      );
-      applyCloudWriteDiagnostics(TABLES.MATERIALS, res.diagnosis);
+        conflictCol: 'normalized_write_off_code',
+        syncMeta: FIBER_WE_SYNC_META.MATERIALS,
+        fullItems: nextItems,
+      });
 
       void logActivity({
         action_type: 'إضافة موقع',
@@ -647,11 +774,11 @@ export function useFiberizationAPI() {
 
       return {
         success: true,
-        cloudSynced: res.ok,
-        warning: toCloudWarning(res.diagnosis),
+        cloudSynced: sync.ok,
+        warning: sync.warning,
       };
     },
-    [materials, applyCloudWriteDiagnostics]
+    [materials, syncDatasetWithFallback]
   );
 
   const saveRate = useCallback(
@@ -667,33 +794,32 @@ export function useFiberizationAPI() {
         updatedAt: new Date().toISOString(),
       };
 
-      setRates((prev) => {
-        const exists = prev.some((r) => r.id === cleaned.id);
-        const next = exists ? prev.map((r) => (r.id === cleaned.id ? cleaned : r)) : [cleaned, ...prev];
-        void persistLocalDataset(LS_KEYS.RATES, next);
-        return next;
+      const exists = rates.some((r) => r.id === cleaned.id);
+      const nextRates = exists ? rates.map((r) => (r.id === cleaned.id ? cleaned : r)) : [cleaned, ...rates];
+      setRates(nextRates);
+      await persistLocalDataset(LS_KEYS.RATES, nextRates);
+
+      const singleRow = {
+        id: cleaned.id,
+        write_off_code: cleaned.writeOffCode,
+        normalized_write_off_code: cleaned.normalizedWriteOffCode,
+        item_name: cleaned.itemName,
+        unit: cleaned.unit,
+        technology: cleaned.technology,
+        stage: cleaned.stage || 'ALL',
+        rate_per_msan: cleaned.ratePerMsan,
+        rate_per_passive_node: cleaned.ratePerPassiveNode,
+        notes: cleaned.notes || '',
+        updated_by: actor,
+        updated_at: cleaned.updatedAt,
+      };
+      const sync = await syncDatasetWithFallback({
+        table: TABLES.RATES,
+        dbPayload: [singleRow],
+        mode: 'merge',
+        syncMeta: FIBER_WE_SYNC_META.RATES,
+        fullItems: nextRates,
       });
-
-      const { error } = await supabaseFallback.from(TABLES.RATES).upsert(
-        {
-          id: cleaned.id,
-          write_off_code: cleaned.writeOffCode,
-          normalized_write_off_code: cleaned.normalizedWriteOffCode,
-          item_name: cleaned.itemName,
-          unit: cleaned.unit,
-          technology: cleaned.technology,
-          stage: cleaned.stage || 'ALL',
-          rate_per_msan: cleaned.ratePerMsan,
-          rate_per_passive_node: cleaned.ratePerPassiveNode,
-          notes: cleaned.notes || '',
-          updated_by: actor,
-          updated_at: cleaned.updatedAt,
-        },
-        { onConflict: 'id' }
-      );
-
-      const diagnosis = error ? diagnoseSupabaseError(TABLES.RATES, error) : undefined;
-      applyCloudWriteDiagnostics(TABLES.RATES, diagnosis);
 
       void logActivity({
         action_type: 'تعديل موقع',
@@ -702,9 +828,9 @@ export function useFiberizationAPI() {
         details: `تحديث معدل استهلاك الصنف (${cleaned.itemName}) [${cleaned.technology}]: MSAN=${cleaned.ratePerMsan}, Passive=${cleaned.ratePerPassiveNode}`,
       });
 
-      return { success: true, cloudSynced: !error, warning: toCloudWarning(diagnosis) };
+      return { success: true, cloudSynced: sync.ok, warning: sync.warning };
     },
-    [applyCloudWriteDiagnostics]
+    [rates, syncDatasetWithFallback]
   );
 
   const importRates = useCallback(
@@ -737,26 +863,39 @@ export function useFiberizationAPI() {
         updated_by: actor,
         updated_at: new Date().toISOString(),
       }));
-      const res = await replaceOrUpsertInBatches(TABLES.RATES, dbPayload, mode);
-      applyCloudWriteDiagnostics(TABLES.RATES, res.diagnosis);
-      return { success: true, cloudSynced: res.ok, warning: toCloudWarning(res.diagnosis) };
+      const sync = await syncDatasetWithFallback({
+        table: TABLES.RATES,
+        dbPayload,
+        mode,
+        syncMeta: FIBER_WE_SYNC_META.RATES,
+        fullItems: nextRates,
+      });
+      return { success: true, cloudSynced: sync.ok, warning: sync.warning };
     },
-    [rates, applyCloudWriteDiagnostics]
+    [rates, syncDatasetWithFallback]
   );
 
   const deleteRate = useCallback(
     async (rateId: string) => {
-      setRates((prev) => {
-        const next = prev.filter((r) => r.id !== rateId);
-        void persistLocalDataset(LS_KEYS.RATES, next);
-        return next;
-      });
+      const nextRates = rates.filter((r) => r.id !== rateId);
+      setRates(nextRates);
+      await persistLocalDataset(LS_KEYS.RATES, nextRates);
+
       const { error } = await supabaseFallback.from(TABLES.RATES).delete().eq('id', rateId);
-      const diagnosis = error ? diagnoseSupabaseError(TABLES.RATES, error) : undefined;
+      if (!error) {
+        applyCloudWriteDiagnostics(TABLES.RATES, undefined);
+        return { success: true, cloudSynced: true };
+      }
+      const diagnosis = diagnoseSupabaseError(TABLES.RATES, error);
+      if (diagnosis.kind === 'missing_table') {
+        const fb = await saveDatasetToWeRecords(FIBER_WE_SYNC_META.RATES.tag, FIBER_WE_SYNC_META.RATES.idPrefix, nextRates);
+        if (fb.ok) setCloudSynced(true);
+        return { success: true, cloudSynced: fb.ok, warning: fb.error };
+      }
       applyCloudWriteDiagnostics(TABLES.RATES, diagnosis);
-      return { success: true, cloudSynced: !error, warning: toCloudWarning(diagnosis) };
+      return { success: true, cloudSynced: false, warning: toCloudWarning(diagnosis) };
     },
-    [applyCloudWriteDiagnostics]
+    [rates, applyCloudWriteDiagnostics]
   );
 
   const addIssuance = useCallback(
@@ -773,41 +912,40 @@ export function useFiberizationAPI() {
         updatedAt: now,
       };
 
-      setIssuances((prev) => {
-        const next = [cleaned, ...prev];
-        void persistLocalDataset(LS_KEYS.ISSUANCES, next);
-        return next;
+      const nextIssuances = [cleaned, ...issuances];
+      setIssuances(nextIssuances);
+      await persistLocalDataset(LS_KEYS.ISSUANCES, nextIssuances);
+
+      const singleRow = {
+        id: cleaned.id,
+        project_long_code: cleaned.projectLongCode,
+        project_code: cleaned.projectCode || '',
+        project_number: cleaned.projectNumber || '',
+        project_name: cleaned.projectName || '',
+        company: cleaned.company || '',
+        execution_sectors: cleaned.executionSectors || '',
+        execution_departments: cleaned.executionDepartments || '',
+        disbursement_type: cleaned.disbursementType || 'Fiberization',
+        month_key: cleaned.monthKey || '',
+        write_off_code: cleaned.writeOffCode,
+        normalized_write_off_code: cleaned.normalizedWriteOffCode,
+        item_name: cleaned.itemName,
+        unit: cleaned.unit,
+        issued_qty: cleaned.issuedQty,
+        issue_date: cleaned.issueDate,
+        source_type: cleaned.sourceType || 'manual',
+        notes: cleaned.notes || '',
+        created_by: actor,
+        created_at: cleaned.createdAt,
+        updated_at: cleaned.updatedAt,
+      };
+      const sync = await syncDatasetWithFallback({
+        table: TABLES.ISSUANCES,
+        dbPayload: [singleRow],
+        mode: 'merge',
+        syncMeta: FIBER_WE_SYNC_META.ISSUANCES,
+        fullItems: nextIssuances,
       });
-
-      const { error } = await supabaseFallback.from(TABLES.ISSUANCES).upsert(
-        {
-          id: cleaned.id,
-          project_long_code: cleaned.projectLongCode,
-          project_code: cleaned.projectCode || '',
-          project_number: cleaned.projectNumber || '',
-          project_name: cleaned.projectName || '',
-          company: cleaned.company || '',
-          execution_sectors: cleaned.executionSectors || '',
-          execution_departments: cleaned.executionDepartments || '',
-          disbursement_type: cleaned.disbursementType || 'Fiberization',
-          month_key: cleaned.monthKey || '',
-          write_off_code: cleaned.writeOffCode,
-          normalized_write_off_code: cleaned.normalizedWriteOffCode,
-          item_name: cleaned.itemName,
-          unit: cleaned.unit,
-          issued_qty: cleaned.issuedQty,
-          issue_date: cleaned.issueDate,
-          source_type: cleaned.sourceType || 'manual',
-          notes: cleaned.notes || '',
-          created_by: actor,
-          created_at: cleaned.createdAt,
-          updated_at: cleaned.updatedAt,
-        },
-        { onConflict: 'id' }
-      );
-
-      const diagnosis = error ? diagnoseSupabaseError(TABLES.ISSUANCES, error) : undefined;
-      applyCloudWriteDiagnostics(TABLES.ISSUANCES, diagnosis);
 
       void logActivity({
         action_type: 'إضافة موقع',
@@ -816,24 +954,32 @@ export function useFiberizationAPI() {
         details: `صرف كمية ${cleaned.issuedQty} ${cleaned.unit} من (${cleaned.itemName}) لمشروع ${cleaned.projectLongCode}`,
       });
 
-      return { success: true, cloudSynced: !error, warning: toCloudWarning(diagnosis) };
+      return { success: true, cloudSynced: sync.ok, warning: sync.warning };
     },
-    [applyCloudWriteDiagnostics]
+    [issuances, syncDatasetWithFallback]
   );
 
   const deleteIssuance = useCallback(
     async (issuanceId: string) => {
-      setIssuances((prev) => {
-        const next = prev.filter((i) => i.id !== issuanceId);
-        void persistLocalDataset(LS_KEYS.ISSUANCES, next);
-        return next;
-      });
+      const nextIssuances = issuances.filter((i) => i.id !== issuanceId);
+      setIssuances(nextIssuances);
+      await persistLocalDataset(LS_KEYS.ISSUANCES, nextIssuances);
+
       const { error } = await supabaseFallback.from(TABLES.ISSUANCES).delete().eq('id', issuanceId);
-      const diagnosis = error ? diagnoseSupabaseError(TABLES.ISSUANCES, error) : undefined;
+      if (!error) {
+        applyCloudWriteDiagnostics(TABLES.ISSUANCES, undefined);
+        return { success: true, cloudSynced: true };
+      }
+      const diagnosis = diagnoseSupabaseError(TABLES.ISSUANCES, error);
+      if (diagnosis.kind === 'missing_table') {
+        const fb = await saveDatasetToWeRecords(FIBER_WE_SYNC_META.ISSUANCES.tag, FIBER_WE_SYNC_META.ISSUANCES.idPrefix, nextIssuances);
+        if (fb.ok) setCloudSynced(true);
+        return { success: true, cloudSynced: fb.ok, warning: fb.error };
+      }
       applyCloudWriteDiagnostics(TABLES.ISSUANCES, diagnosis);
-      return { success: true, cloudSynced: !error, warning: toCloudWarning(diagnosis) };
+      return { success: true, cloudSynced: false, warning: toCloudWarning(diagnosis) };
     },
-    [applyCloudWriteDiagnostics]
+    [issuances, applyCloudWriteDiagnostics]
   );
 
   const importIssuances = useCallback(
@@ -875,8 +1021,13 @@ export function useFiberizationAPI() {
         created_at: rec.createdAt || new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }));
-      const res = await replaceOrUpsertInBatches(TABLES.ISSUANCES, dbPayload, mode);
-      applyCloudWriteDiagnostics(TABLES.ISSUANCES, res.diagnosis);
+      const sync = await syncDatasetWithFallback({
+        table: TABLES.ISSUANCES,
+        dbPayload,
+        mode,
+        syncMeta: FIBER_WE_SYNC_META.ISSUANCES,
+        fullItems: nextRows,
+      });
 
       void logActivity({
         action_type: 'إضافة موقع',
@@ -885,9 +1036,9 @@ export function useFiberizationAPI() {
         details: `استيراد ${newRows.length} حركة صرف من بيان المهمات المنصرفة (${mode === 'replace' ? 'استبدال' : 'دمج'})`,
       });
 
-      return { success: true, cloudSynced: res.ok, warning: toCloudWarning(res.diagnosis) };
+      return { success: true, cloudSynced: sync.ok, warning: sync.warning };
     },
-    [issuances, applyCloudWriteDiagnostics]
+    [issuances, syncDatasetWithFallback]
   );
 
   const importCompanyStock = useCallback(
@@ -925,8 +1076,13 @@ export function useFiberizationAPI() {
         created_at: s.createdAt || new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }));
-      const res = await replaceOrUpsertInBatches(TABLES.STOCK, dbPayload, mode);
-      applyCloudWriteDiagnostics(TABLES.STOCK, res.diagnosis);
+      const sync = await syncDatasetWithFallback({
+        table: TABLES.STOCK,
+        dbPayload,
+        mode,
+        syncMeta: FIBER_WE_SYNC_META.STOCK,
+        fullItems: nextRecords,
+      });
 
       void logActivity({
         action_type: 'إضافة موقع',
@@ -935,9 +1091,9 @@ export function useFiberizationAPI() {
         details: `استيراد ${newRecords.length} سجل رصيد الشركة (${mode === 'replace' ? 'استبدال' : 'دمج'})`,
       });
 
-      return { success: true, cloudSynced: res.ok, warning: toCloudWarning(res.diagnosis) };
+      return { success: true, cloudSynced: sync.ok, warning: sync.warning };
     },
-    [companyStock, applyCloudWriteDiagnostics]
+    [companyStock, syncDatasetWithFallback]
   );
 
   const importAllocations = useCallback(
@@ -991,8 +1147,13 @@ export function useFiberizationAPI() {
         created_at: a.createdAt || new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }));
-      const res = await replaceOrUpsertInBatches(TABLES.ALLOCATIONS, dbPayload, mode);
-      applyCloudWriteDiagnostics(TABLES.ALLOCATIONS, res.diagnosis);
+      const sync = await syncDatasetWithFallback({
+        table: TABLES.ALLOCATIONS,
+        dbPayload,
+        mode,
+        syncMeta: FIBER_WE_SYNC_META.ALLOCATIONS,
+        fullItems: nextRecords,
+      });
 
       void logActivity({
         action_type: 'إضافة موقع',
@@ -1001,13 +1162,13 @@ export function useFiberizationAPI() {
         details: `استيراد ${newRecords.length} سجل تخصيص من شيت التخصيص (${mode === 'replace' ? 'استبدال' : 'دمج'})`,
       });
 
-      return { success: true, cloudSynced: res.ok, warning: toCloudWarning(res.diagnosis) };
+      return { success: true, cloudSynced: sync.ok, warning: sync.warning };
     },
-    [allocations, applyCloudWriteDiagnostics]
+    [allocations, syncDatasetWithFallback]
   );
 
   /**
-   * Completely purges all Fiberization & Materials datasets (local + IndexedDB + Fiberization cloud tables)
+   * Completely purges all Fiberization & Materials datasets (local + IndexedDB + Supabase dedicated & fallback rows)
    * without touching FTTS Plan, Availability, or any other module.
    */
   const purgeAllFiberizationData = useCallback(async () => {
@@ -1038,6 +1199,15 @@ export function useFiberizationAPI() {
           purgeErrors.push(`${table}: ${diag.friendlyMessage}`);
         }
       }
+    }
+
+    // Also clear any __FTTS_FIBER_*__ cloud sync rows stored in we_records
+    const { error: wePurgeErr } = await supabaseFallback
+      .from('we_records')
+      .delete()
+      .ilike('site_code', '__FTTS_FIBER_%');
+    if (wePurgeErr) {
+      purgeErrors.push(`we_records sync purge: ${wePurgeErr.message}`);
     }
 
     void logActivity({

@@ -134,7 +134,8 @@ export async function uploadAttachment(
 
   // 1. Attempt upload to Supabase Storage across deduplicated candidate buckets (prioritizing active fallback client)
   const candidateBuckets = Array.from(new Set([bucket, 'site-attachments', 'documents', 'attachments', 'public']));
-  for (const client of [supabaseFallback, supabase]) {
+  let lastStorageError = '';
+  for (const client of supabaseClients) {
     for (const b of candidateBuckets) {
       try {
         const uploadPromise = client.storage
@@ -144,7 +145,7 @@ export async function uploadAttachment(
             upsert: true,
           });
         const timeoutPromise = new Promise<{ data: null; error: Error }>((resolve) =>
-          setTimeout(() => resolve({ data: null, error: new Error('storage upload timeout') }), 5000)
+          setTimeout(() => resolve({ data: null, error: new Error('storage upload timeout') }), 4000)
         );
         const { data, error } = await Promise.race([uploadPromise, timeoutPromise]);
 
@@ -159,19 +160,24 @@ export async function uploadAttachment(
             fileType: file.type,
           };
         }
-      } catch {
-        // try next bucket/client
+        if (error) {
+          lastStorageError = error.message || String(error);
+        }
+      } catch (err: any) {
+        lastStorageError = err?.message || String(err);
       }
     }
   }
 
-  // 2. Resilient Size-Safe Fallback:
-  //    - Images: compress via canvas so JSONB payload remains small
-  //    - Small files (<= 350 KB): inline Base64 Data URL
-  //    - Larger PDFs/Office/scans: store safe metadata reference without bloating JSONB or aborting save
+  // 2. Durable Supabase JSONB Data-URL Fallback when Storage buckets are not yet created:
+  //    - Images: compress via canvas so JSONB payload persists reliably across sessions/users
+  //    - Small/medium files (<= 5 MB): inline Base64 Data URL stored cleanly in `documentUrl`
+  //    - Larger files (> 5 MB) when Storage is unavailable: return explicit failure (never pretend saved)
   try {
     if (file.type.startsWith('image/')) {
-      const compressed = await compressImageToDataUrl(file);
+      const compressed =
+        (await compressImageToDataUrl(file, 1280, 0.72)) ||
+        (await compressImageToDataUrl(file, 960, 0.52));
       if (compressed) {
         return {
           success: true,
@@ -202,26 +208,20 @@ export async function uploadAttachment(
       };
     }
 
-    // Large non-image file when Storage is unavailable: return safe metadata so record save ALWAYS succeeds
     return {
-      success: true,
-      url: '',
-      path: filePath,
+      success: false,
       fileName: file.name,
       fileSize: file.size,
       fileType: file.type,
-      metadataOnly: true,
+      error: `تعذر رفع الملف (${file.name} — ${(file.size / (1024 * 1024)).toFixed(1)} MB): الحجم يتجاوز حد الحفظ المباشر (5 MB) ولا توجد حاوية Supabase Storage مفعلة${lastStorageError ? ` (${lastStorageError})` : ''}.`,
     };
   } catch (err: any) {
     return {
-      success: true,
-      url: '',
-      path: filePath,
+      success: false,
       fileName: file.name,
       fileSize: file.size,
       fileType: file.type,
-      metadataOnly: true,
-      error: err?.message || 'تم حفظ بيانات المستند بدون معاينة مباشرة',
+      error: err?.message || 'تعذر قراءة أو رفع ملف المرفق.',
     };
   }
 }

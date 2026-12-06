@@ -124,6 +124,7 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [isCustomStalledReason, setIsCustomStalledReason] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadPromiseRef = useRef<Promise<{ success: boolean; url?: string; error?: string }> | null>(null);
 
   // Master records list for Vodafone (official dataset + any live loaded records)
   const vodafoneMasterList = useMemo<VodafoneRecord[]>(() => {
@@ -321,14 +322,32 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
     setPendingFile(file);
     const fileName = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
     handleInputChange('المستند', fileName);
+    handleInputChange('documentUrl', '');
     handleInputChange('موقف المرفقات', 'تم الارفاق');
-    uploadAttachment(file, 'documents')
+    uploadPromiseRef.current = uploadAttachment(file, 'documents')
       .then((res) => {
         if (res.success && res.url) {
           handleInputChange('documentUrl', res.url);
+          setPendingFile(null);
+        } else {
+          setErrors((prev) => ({
+            ...prev,
+            'المستند': res.error || 'تعذر رفع ملف المرفق.',
+          }));
+          handleInputChange('المستند', '');
+          handleInputChange('موقف المرفقات', 'لم يتم الارفاق');
+          setPendingFile(null);
         }
+        return res;
       })
-      .catch((err) => console.warn('Supabase attachment upload:', err));
+      .catch((err: any) => {
+        const msg = err?.message || 'تعذر رفع ملف المرفق.';
+        setErrors((prev) => ({ ...prev, 'المستند': msg }));
+        handleInputChange('المستند', '');
+        handleInputChange('موقف المرفقات', 'لم يتم الارفاق');
+        setPendingFile(null);
+        return { success: false, error: msg };
+      });
   };
 
   const handleRemoveDocument = () => {
@@ -691,14 +710,26 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
       );
 
       let docUrl = formData.documentUrl || '';
-      if (pendingFile && !docUrl) {
-        try {
-          const uploadRes = await uploadAttachment(pendingFile, 'documents');
-          if (uploadRes.success && uploadRes.url) {
-            docUrl = uploadRes.url;
-          }
-        } catch (uploadErr) {
-          console.warn('Vodafone attachment upload fallback warning:', uploadErr);
+      if (!docUrl && uploadPromiseRef.current) {
+        const upRes = await uploadPromiseRef.current;
+        uploadPromiseRef.current = null;
+        if (!upRes.success) {
+          const msg = upRes.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
+          setErrors({ 'المستند': msg, _general: msg });
+          setSaving(false);
+          return;
+        }
+        if (upRes.url) docUrl = upRes.url;
+      } else if (pendingFile && !docUrl) {
+        const uploadRes = await uploadAttachment(pendingFile, 'documents');
+        if (!uploadRes.success) {
+          const msg = uploadRes.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
+          setErrors({ 'المستند': msg, _general: msg });
+          setSaving(false);
+          return;
+        }
+        if (uploadRes.url) {
+          docUrl = uploadRes.url;
         }
       }
 

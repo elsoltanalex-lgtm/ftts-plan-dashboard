@@ -614,5 +614,32 @@ DROP POLICY IF EXISTS "Allow public delete app_users" ON public.app_users;
 CREATE POLICY "Allow public delete app_users" ON public.app_users FOR DELETE USING (true);
 
 -- ==============================================================================
+-- 11. SUPABASE STORAGE BUCKETS & POLICIES (Attachments & Excel Datasets)
+-- ==============================================================================
+INSERT INTO storage.buckets (id, name, public)
+VALUES
+  ('site-attachments', 'site-attachments', true),
+  ('excel-uploads', 'excel-uploads', true)
+ON CONFLICT (id) DO NOTHING;
+
+DROP POLICY IF EXISTS "Allow public read site-attachments" ON storage.objects;
+CREATE POLICY "Allow public read site-attachments" ON storage.objects
+  FOR SELECT USING (bucket_id IN ('site-attachments', 'excel-uploads'));
+
+DROP POLICY IF EXISTS "Allow public insert site-attachments" ON storage.objects;
+CREATE POLICY "Allow public insert site-attachments" ON storage.objects
+  FOR INSERT WITH CHECK (bucket_id IN ('site-attachments', 'excel-uploads'));
+
+DROP POLICY IF EXISTS "Allow public update site-attachments" ON storage.objects;
+CREATE POLICY "Allow public update site-attachments" ON storage.objects
+  FOR UPDATE USING (bucket_id IN ('site-attachments', 'excel-uploads'));
+
+DROP POLICY IF EXISTS "Allow public delete site-attachments" ON storage.objects;
+CREATE POLICY "Allow public delete site-attachments" ON storage.objects
+  FOR DELETE USING (bucket_id IN ('site-attachments', 'excel-uploads'));
+
+NOTIFY pgrst, 'reload schema';
+
+-- ==============================================================================
 -- Schema configuration completed successfully!
 -- ==============================================================================

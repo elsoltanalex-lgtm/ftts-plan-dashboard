@@ -610,8 +610,8 @@ export async function saveRecord(
     const normActivity = rawActivity.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
     const activity =
       normActivity === 'تم مدني' ||
-      normActivity.includes('تم مدني') ||
-      (normActivity.includes('مدن') && normActivity.startsWith('تم') && !normActivity.includes('انتهاء'))
+        normActivity.includes('تم مدني') ||
+        (normActivity.includes('مدن') && normActivity.startsWith('تم') && !normActivity.includes('انتهاء'))
         ? 'جاري كهربي'
         : rawActivity;
     const dateWeek = record['التاريخ المتوقع للانتهاء'] || '';
@@ -631,16 +631,16 @@ export async function saveRecord(
       String(activity || '').includes('معوق');
     const unifiedWeReason = isWeObstacleOrStalled
       ? normalizeWeObstacleReason(
-          String(
-            record['اسباب التعذر'] ||
-            (record as any)['اسباب التعّذر'] ||
-            (record as any)['أسباب التعذر'] ||
-            (record as any)['اسباب المعوق'] ||
-            (record as any)['أسباب المعوق'] ||
-            (record as any).obstacleReason ||
-            ''
-          ).trim()
-        )
+        String(
+          record['اسباب التعذر'] ||
+          (record as any)['اسباب التعّذر'] ||
+          (record as any)['أسباب التعذر'] ||
+          (record as any)['اسباب المعوق'] ||
+          (record as any)['أسباب المعوق'] ||
+          (record as any).obstacleReason ||
+          ''
+        ).trim()
+      )
       : normalizeWeObstacleReason(String(record['اسباب التعذر'] || 'لا يوجد تعذر').trim()) || 'لا يوجد تعذر';
     const fullData: WeRecord = {
       ...record,
@@ -700,13 +700,13 @@ export async function saveRecord(
     const buildSafePayload = (dataObj: WeRecord): Record<string, any> => {
       const resolvedSector = String(
         record['Exc Sectores'] ||
-          record['Sectores'] ||
-          record['Exc sector'] ||
-          record['Sectore'] ||
-          (record as any)['رئاسة قطاعات التنفيذ'] ||
-          (record as any)['قطاع التنفيذ'] ||
-          (record as any).sector ||
-          ''
+        record['Sectores'] ||
+        record['Exc sector'] ||
+        record['Sectore'] ||
+        (record as any)['رئاسة قطاعات التنفيذ'] ||
+        (record as any)['قطاع التنفيذ'] ||
+        (record as any).sector ||
+        ''
       ).trim();
       return {
         site_code: siteCode,
@@ -721,28 +721,12 @@ export async function saveRecord(
         'Site Status': record['Site Status'] || record['التصنيف'] || '',
         'NLongitude': record['NLongitude'] || '',
         'NLatitude': record['NLatitude'] || '',
-        'التاريخ الفعلى للانتهاء': String(
-          record['التاريخ الفعلى للانتهاء'] ||
-          (record as any)['تاريخ التسليم'] ||
-          (record as any).deliveryDate ||
-          ''
-        ).trim(),
         data: dataObj,
         updated_at: now,
       };
     };
 
-    // Candidate payloads: first with full attachment, then without inline Base64 data URL if payload was rejected
     const payloadVariants: Record<string, any>[] = [buildSafePayload(cloudData)];
-    if (isInlineDataUrl) {
-      payloadVariants.push(
-        buildSafePayload({
-          ...fullData,
-          documentUrl: '',
-          attachmentUrl: '',
-        })
-      );
-    }
 
     let cloudSaved = false;
     let savedRow: any = null;
@@ -780,6 +764,23 @@ export async function saveRecord(
               actionType = 'updated';
               console.log(`[WE Supabase] Successfully updated site ${siteCode} in ${table}`);
               break clientLoop;
+            }
+
+            // 1b. Direct UPDATE by UUID when site_code / 'site code' has casing or whitespace variance
+            if (targetId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(targetId))) {
+              const { data: uuidUpdated, error: uuidErr } = await client
+                .from(table)
+                .update(safePayload)
+                .eq('id', String(targetId))
+                .select();
+              if (!uuidErr && uuidUpdated && uuidUpdated.length > 0) {
+                cloudSaved = true;
+                savedRow = uuidUpdated[0];
+                actionType = 'updated';
+                console.log(`[WE Supabase] Successfully updated site ${siteCode} by UUID in ${table}`);
+                break clientLoop;
+              }
+              if (uuidErr) lastCloudError = uuidErr;
             }
 
             // 2. Search existing rows by siteCode to verify if row exists
@@ -889,7 +890,8 @@ export async function saveRecord(
       };
     }
 
-    // Return explicit error if cloud save failed
+    // Roll back unpersisted optimistic cache on cloud save failure
+    saveStoredWeRecords(currentStored);
     console.error(`[WE Supabase] All clients failed to save site ${siteCode}:`, lastCloudError);
     return {
       success: false,
@@ -1168,13 +1170,8 @@ export async function seedSupabaseFromBaseline(): Promise<{ success: boolean; co
         'site code': s.siteCode,
         'Exc sector': s.sector,
         'Sectores': s.sector,
-        'السنترال': s.central,
-        'اداره التنفيذ المختصه': s.competentAdmin,
         'Zone': s.competentAdmin,
         'Site Status': s.status === 'تم التسليم' ? 'ON AIR' : s.status,
-        'التصنيف': s.classification,
-        'التاريخ المتوقع للانتهاء': s.expectedDate,
-        'اسباب التعذر': s.obstacleReason,
         created_at: now,
         updated_at: now,
         data: {

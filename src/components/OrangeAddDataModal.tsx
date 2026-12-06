@@ -219,12 +219,20 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       .then((res) => {
         if (res.success && res.url) {
           setFormData((prev) => ({ ...prev, documentUrl: res.url }));
+          setPendingFile(null);
           return res.url;
         }
+        const errMsg = res.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
+        setErrors((prev) => ({ ...prev, 'المستند': errMsg, _general: errMsg }));
+        setFormData((prev) => ({ ...prev, المستند: '', documentUrl: '', 'موقف المرفقات': 'لم يتم الارفاق' }));
+        setPendingFile(null);
         return '';
       })
-      .catch((err) => {
-        console.warn('Supabase attachment upload:', err);
+      .catch((err: any) => {
+        const errMsg = err?.message || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
+        setErrors((prev) => ({ ...prev, 'المستند': errMsg, _general: errMsg }));
+        setFormData((prev) => ({ ...prev, المستند: '', documentUrl: '', 'موقف المرفقات': 'لم يتم الارفاق' }));
+        setPendingFile(null);
         return '';
       })
       .finally(() => {
@@ -580,13 +588,15 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         }
       }
       if (pendingFile && !docUrl) {
-        try {
-          const uploadRes = await uploadAttachment(pendingFile, 'documents');
-          if (uploadRes.success && uploadRes.url) {
-            docUrl = uploadRes.url;
-          }
-        } catch (uploadErr) {
-          console.warn('Orange attachment upload fallback warning:', uploadErr);
+        const uploadRes = await uploadAttachment(pendingFile, 'documents');
+        if (!uploadRes.success) {
+          const msg = uploadRes.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
+          setErrors({ 'المستند': msg, _general: msg });
+          setSaving(false);
+          return;
+        }
+        if (uploadRes.url) {
+          docUrl = uploadRes.url;
         }
       }
 

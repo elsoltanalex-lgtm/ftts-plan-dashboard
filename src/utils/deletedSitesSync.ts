@@ -20,10 +20,12 @@ export function isSystemSyncRecord(siteCode?: string | null, id?: string | null)
     sc === SYNC_APP_USERS_SITE_CODE ||
     sc === SYNC_SESSIONS_SITE_CODE ||
     sc === SYNC_ACTIVITY_LOGS_SITE_CODE ||
+    sc.startsWith('__FTTS_') ||
     normId === SYNC_DELETED_CODES_ID.toUpperCase() ||
     normId === SYNC_APP_USERS_ID.toUpperCase() ||
     normId === SYNC_SESSIONS_ID.toUpperCase() ||
-    normId === SYNC_ACTIVITY_LOGS_ID.toUpperCase()
+    normId === SYNC_ACTIVITY_LOGS_ID.toUpperCase() ||
+    normId.startsWith('00000000-0000-0000-0000-')
   );
 }
 

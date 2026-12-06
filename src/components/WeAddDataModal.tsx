@@ -682,6 +682,21 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
     const uploadTask = uploadAttachment(file, 'documents')
       .then((res) => {
         if (uploadSeqRef.current === seq) {
+          if (!res.success) {
+            setErrors((prev) => ({
+              ...prev,
+              'المستند': res.error || 'تعذر رفع المرفق إلى قاعدة البيانات السحابية.',
+            }));
+            setFormData((prev) => ({
+              ...prev,
+              'المستند': '',
+              documentUrl: '',
+              attachmentUrl: '',
+            }));
+            setPendingFile(null);
+            setUploadingDoc(false);
+            return res;
+          }
           setFormData((prev) => ({
             ...prev,
             documentUrl: res.url || '',
@@ -701,12 +716,14 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
         return res;
       })
       .catch((err) => {
-        console.warn('Supabase attachment upload fallback:', err);
+        const msg = err?.message || 'تعذر رفع المرفق إلى قاعدة البيانات السحابية.';
         if (uploadSeqRef.current === seq) {
+          setErrors((prev) => ({ ...prev, 'المستند': msg }));
+          setFormData((prev) => ({ ...prev, 'المستند': '', documentUrl: '', attachmentUrl: '' }));
           setPendingFile(null);
           setUploadingDoc(false);
         }
-        return { success: true, url: '', fileName: file.name, fileSize: file.size, fileType: file.type, metadataOnly: true };
+        return { success: false, url: '', fileName: file.name, fileSize: file.size, fileType: file.type, error: msg };
       });
 
     uploadPromiseRef.current = uploadTask;
@@ -798,58 +815,58 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
     return val;
   }, [formData['Exc sector'], formData['قطاع التنفيذ'], formData['Sectores']]);
 
-// ── WE General Execution Department Normalization & Deduplication Helpers ──
-function normalizeWeGenAdminKey(val: unknown): string {
-  return String(val ?? '')
-    .replace(/[\u064B-\u065F\u0670]/g, '')
-    .replace(/[أإآ]/g, 'ا')
-    .replace(/ة/g, 'ه')
-    .replace(/ى/g, 'ي')
-    .replace(/الاداه/g, 'الاداره')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase();
-}
+  // ── WE General Execution Department Normalization & Deduplication Helpers ──
+  function normalizeWeGenAdminKey(val: unknown): string {
+    return String(val ?? '')
+      .replace(/[\u064B-\u065F\u0670]/g, '')
+      .replace(/[أإآ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي')
+      .replace(/الاداه/g, 'الاداره')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
 
-function cleanWeGenAdminLabel(val: unknown): string {
-  return String(val ?? '')
-    .replace(/[\r\n\t]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .replace(/^الاداة\s+العامة/, 'الادارة العامة')
-    .replace(/^الإداة\s+العامة/, 'الإدارة العامة')
-    .trim();
-}
+  function cleanWeGenAdminLabel(val: unknown): string {
+    return String(val ?? '')
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/^الاداة\s+العامة/, 'الادارة العامة')
+      .replace(/^الإداة\s+العامة/, 'الإدارة العامة')
+      .trim();
+  }
 
-function deduplicateWeGenAdmins(items: string[]): string[] {
-  const map = new Map<string, string>();
-  for (const raw of items) {
-    const cleaned = cleanWeGenAdminLabel(raw);
-    if (!cleaned || cleaned === '-' || cleaned === '0') continue;
-    const key = normalizeWeGenAdminKey(cleaned);
-    if (!map.has(key)) {
-      map.set(key, cleaned);
+  function deduplicateWeGenAdmins(items: string[]): string[] {
+    const map = new Map<string, string>();
+    for (const raw of items) {
+      const cleaned = cleanWeGenAdminLabel(raw);
+      if (!cleaned || cleaned === '-' || cleaned === '0') continue;
+      const key = normalizeWeGenAdminKey(cleaned);
+      if (!map.has(key)) {
+        map.set(key, cleaned);
+      }
     }
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'ar'));
   }
-  return Array.from(map.values()).sort((a, b) => a.localeCompare(b, 'ar'));
-}
 
-function matchWeGenAdminOption(value: string, options: string[]): string {
-  const cleaned = cleanWeGenAdminLabel(value);
-  if (!cleaned) return '';
-  const targetKey = normalizeWeGenAdminKey(cleaned);
-  const matched = options.find((opt) => normalizeWeGenAdminKey(opt) === targetKey);
-  return matched || cleaned;
-}
-
-function lookupWeCompAdminsByGenAdmin(genAdmin: string): string[] | undefined {
-  if (!genAdmin) return undefined;
-  if (WE_GEN_TO_COMP_ADMINS[genAdmin]) return WE_GEN_TO_COMP_ADMINS[genAdmin];
-  const targetKey = normalizeWeGenAdminKey(genAdmin);
-  for (const [k, v] of Object.entries(WE_GEN_TO_COMP_ADMINS)) {
-    if (normalizeWeGenAdminKey(k) === targetKey) return v;
+  function matchWeGenAdminOption(value: string, options: string[]): string {
+    const cleaned = cleanWeGenAdminLabel(value);
+    if (!cleaned) return '';
+    const targetKey = normalizeWeGenAdminKey(cleaned);
+    const matched = options.find((opt) => normalizeWeGenAdminKey(opt) === targetKey);
+    return matched || cleaned;
   }
-  return undefined;
-}
+
+  function lookupWeCompAdminsByGenAdmin(genAdmin: string): string[] | undefined {
+    if (!genAdmin) return undefined;
+    if (WE_GEN_TO_COMP_ADMINS[genAdmin]) return WE_GEN_TO_COMP_ADMINS[genAdmin];
+    const targetKey = normalizeWeGenAdminKey(genAdmin);
+    for (const [k, v] of Object.entries(WE_GEN_TO_COMP_ADMINS)) {
+      if (normalizeWeGenAdminKey(k) === targetKey) return v;
+    }
+    return undefined;
+  }
 
   // Available General Administrations cascading based on currentSector
   const availableGenAdmins = useMemo(() => {
@@ -1952,10 +1969,16 @@ function lookupWeCompAdminsByGenAdmin(genAdmin: string): string[] | undefined {
       dataToSave['التاريخ الفعلى للانتهاء'] = manualDeliveryDate;
       (dataToSave as any).deliveryDate = manualDeliveryDate;
 
-      // Ensure any in-flight or pending attachment upload completes safely without ever blocking record save
+      // Ensure any in-flight or pending attachment upload completes and surfaces explicit error on failure
       if (uploadPromiseRef.current) {
         try {
           const uploadRes = await uploadPromiseRef.current;
+          if (uploadRes && !uploadRes.success) {
+            const msg = uploadRes.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
+            setErrors({ 'المستند': msg, _general: msg });
+            setSaving(false);
+            return;
+          }
           if (uploadRes) {
             if (uploadRes.url) {
               dataToSave['documentUrl'] = uploadRes.url;
@@ -1972,30 +1995,30 @@ function lookupWeCompAdminsByGenAdmin(genAdmin: string): string[] | undefined {
               };
             }
           }
-        } catch (uploadErr) {
-          console.warn('Supabase attachment upload fallback warning:', uploadErr);
         } finally {
           uploadPromiseRef.current = null;
         }
       } else if (pendingFile && !dataToSave['documentUrl']) {
-        try {
-          const uploadRes = await uploadAttachment(pendingFile, 'documents');
-          if (uploadRes.url) {
-            dataToSave['documentUrl'] = uploadRes.url;
-            dataToSave['attachmentUrl'] = uploadRes.url;
-          }
-          if (uploadRes.fileName) {
-            dataToSave['attachmentMeta'] = {
-              name: uploadRes.fileName,
-              size: uploadRes.fileSize,
-              type: uploadRes.fileType,
-              path: uploadRes.path || '',
-              metadataOnly: Boolean(uploadRes.metadataOnly),
-              uploadedAt: new Date().toISOString(),
-            };
-          }
-        } catch (uploadErr) {
-          console.warn('Supabase attachment upload fallback warning:', uploadErr);
+        const uploadRes = await uploadAttachment(pendingFile, 'documents');
+        if (!uploadRes.success) {
+          const msg = uploadRes.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
+          setErrors({ 'المستند': msg, _general: msg });
+          setSaving(false);
+          return;
+        }
+        if (uploadRes.url) {
+          dataToSave['documentUrl'] = uploadRes.url;
+          dataToSave['attachmentUrl'] = uploadRes.url;
+        }
+        if (uploadRes.fileName) {
+          dataToSave['attachmentMeta'] = {
+            name: uploadRes.fileName,
+            size: uploadRes.fileSize,
+            type: uploadRes.fileType,
+            path: uploadRes.path || '',
+            metadataOnly: Boolean(uploadRes.metadataOnly),
+            uploadedAt: new Date().toISOString(),
+          };
         }
       }
 

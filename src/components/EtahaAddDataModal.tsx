@@ -224,6 +224,7 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
   const [cloudDuplicate, setCloudDuplicate] = useState<DuplicateSiteInfo | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadPromiseRef = useRef<Promise<{ success: boolean; url?: string; error?: string }> | null>(null);
 
   // Bulk Excel Mode State
   const [bulkDownloading, setBulkDownloading] = useState(false);
@@ -865,6 +866,7 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       ...prev,
       المستند: fileName,
       'مستند الإثبات': fileName,
+      documentUrl: '',
     }));
     setErrors((prev) => {
       const next = { ...prev };
@@ -872,14 +874,36 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       return next;
     });
 
-    // Upload to Supabase Storage in the background
-    uploadAttachment(file, 'documents')
+    // Upload to Supabase Storage / durable JSONB and surface explicit errors if rejected
+    uploadPromiseRef.current = uploadAttachment(file, 'documents')
       .then((res) => {
         if (res.success && res.url) {
           setFormData((prev) => ({ ...prev, documentUrl: res.url }));
+        } else {
+          setErrors((prev) => ({
+            ...prev,
+            المستند: res.error || 'تعذر رفع مستند الإثبات إلى قاعدة البيانات.',
+          }));
+          setFormData((prev) => ({
+            ...prev,
+            المستند: '',
+            'مستند الإثبات': '',
+            documentUrl: '',
+          }));
         }
+        return res;
       })
-      .catch((err) => console.warn('Supabase attachment upload:', err));
+      .catch((err: any) => {
+        const msg = err?.message || 'تعذر رفع مستند الإثبات إلى قاعدة البيانات.';
+        setErrors((prev) => ({ ...prev, المستند: msg }));
+        setFormData((prev) => ({
+          ...prev,
+          المستند: '',
+          'مستند الإثبات': '',
+          documentUrl: '',
+        }));
+        return { success: false, error: msg };
+      });
   };
 
   const handleRemoveDocument = () => {
@@ -955,6 +979,19 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
     setCloudDuplicate(null);
     setSuccessMessage('');
     try {
+      if (uploadPromiseRef.current) {
+        const upRes = await uploadPromiseRef.current;
+        uploadPromiseRef.current = null;
+        if (!upRes.success) {
+          const msg = upRes.error || 'تعذر رفع مستند الإثبات إلى قاعدة البيانات.';
+          setErrors({ المستند: msg, general: msg });
+          setSaving(false);
+          return;
+        }
+        if (upRes.url) {
+          cleanedData.documentUrl = upRes.url;
+        }
+      }
       const code = String(formData.Code).trim();
       if (activeMode === 'add') {
         const liveDup = existingDuplicateSite || (await checkDuplicateSiteInSupabase('الإتاحة', code));

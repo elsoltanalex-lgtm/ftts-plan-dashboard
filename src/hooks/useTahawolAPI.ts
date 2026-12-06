@@ -16,6 +16,7 @@ import { normalizeArabicText } from '../utils/etahaMetrics';
 import { getSiteClassification } from '../data/dashboardData';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/auditService';
+import { formatSupabaseSaveError } from '../utils/siteValidation';
 
 export const TAHAWOL_STORAGE_KEY = 'digital_transformation_records_v3_496';
 const PREV_TAHAWOL_STORAGE_KEY = 'digital_transformation_records_v2_417';
@@ -612,6 +613,7 @@ export function useTahawolAPI() {
       };
 
       let cloudSynced = false;
+      let lastCloudError: any = null;
       for (const client of supabaseClients) {
         for (const table of TAHAWOL_TABLE_CANDIDATES) {
           try {
@@ -620,14 +622,16 @@ export function useTahawolAPI() {
               cloudSynced = true;
               break;
             }
+            if (upErr.code !== 'PGRST205') lastCloudError = upErr;
             // Graceful fallback if physical `special_target` or `tags` column hasn't been added yet (still saved inside JSONB `data`)
             const { error: fbErr } = await client.from(table).upsert(payloadFallback, { onConflict: 'id' });
             if (!fbErr) {
               cloudSynced = true;
               break;
             }
-          } catch {
-            // continue
+            if (fbErr.code !== 'PGRST205') lastCloudError = fbErr;
+          } catch (err: any) {
+            lastCloudError = err;
           }
         }
         if (cloudSynced) break;
@@ -667,19 +671,31 @@ export function useTahawolAPI() {
 
           let insRes = await client
             .from('we_records')
-            .insert([{ ...dtPayloadWithTags, created_at: enriched._createdAt || now }]);
+            .insert([{ ...dtPayloadWithTags, created_at: enriched._createdAt || now }])
+            .select('id');
           if (insRes.error) {
             insRes = await client
               .from('we_records')
-              .insert([{ ...dtBasePayload, created_at: enriched._createdAt || now }]);
+              .insert([{ ...dtBasePayload, created_at: enriched._createdAt || now }])
+              .select('id');
           }
-          if (!insRes.error) {
+          if (!insRes.error && insRes.data && insRes.data.length > 0) {
             cloudSynced = true;
             break;
           }
-        } catch {
-          // continue
+          if (insRes.error) lastCloudError = insRes.error;
+        } catch (err: any) {
+          lastCloudError = err;
         }
+      }
+
+      if (!cloudSynced) {
+        saveStoredTahawolRecords(current);
+        setTahawolRecords(current);
+        return {
+          success: false,
+          error: formatSupabaseSaveError(lastCloudError || { message: 'تعذر حفظ مشروع التحول الرقمي في Supabase' }, code),
+        };
       }
 
       await removeCloudDeletedCode(code);
@@ -834,6 +850,8 @@ export function useTahawolAPI() {
 
       // Persist strictly append-only in batches of 25 into live Supabase (`we_records` with DT- prefix)
       const BATCH_SIZE = 25;
+      let anyCloudInserted = false;
+      let lastBulkError: any = null;
       for (const client of supabaseClients) {
         let clientInserted = false;
         try {
@@ -864,17 +882,28 @@ export function useTahawolAPI() {
             const batch = dtRows.slice(i, i + BATCH_SIZE);
             const { error: insErr } = await client.from('we_records').insert(batch);
             if (insErr) {
+              lastBulkError = insErr;
               batchSuccess = false;
               break;
             }
           }
           if (batchSuccess) {
             clientInserted = true;
+            anyCloudInserted = true;
           }
-        } catch {
-          // try next client
+        } catch (err: any) {
+          lastBulkError = err;
         }
         if (clientInserted) break;
+      }
+
+      if (!anyCloudInserted) {
+        saveStoredTahawolRecords(current);
+        setTahawolRecords(current);
+        return {
+          success: false,
+          error: formatSupabaseSaveError(lastBulkError || { message: 'تعذر حفظ الإضافة الجماعية في Supabase' }, 'bulk-tahawol'),
+        };
       }
 
       for (const rec of toAppend) {
