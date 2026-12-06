@@ -31,7 +31,15 @@ import { ActivitySessionsModal } from '../components/ActivitySessionsModal';
 import { logActivity } from '../utils/auditService';
 import { useAuth } from '../context/AuthContext';
 import { ShieldCheck, Building2, Eye, LogIn, Lock, LogOut, Globe, Trash2, PlusCircle, Edit3, X, Search, AlertTriangle, Landmark, Mail, PieChart, ChevronRight, Download, Loader2, Database, Tag, FileSpreadsheet } from 'lucide-react';
-import { isRecordInSector, isRecordInAllowedSectors, toCanonicalSector, normalizeSectorName, getCanonicalSiteSector } from '../utils/sectorPermissions';
+import {
+  isRecordInSector,
+  isRecordInAllowedSectors,
+  hasGlobalSectorAccess,
+  getUserAllowedSectors,
+  toCanonicalSector,
+  normalizeSectorName,
+  getCanonicalSiteSector,
+} from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { toFilterArray } from '../utils/filterUtils';
 import { matchesSiteSearchQuery } from '../utils/vodafoneNormalizer';
@@ -426,10 +434,27 @@ export const Dashboard: React.FC = () => {
     refetchOrangeRecords,
   } = useOrangeAPI();
 
+  const hasGlobalAccess = useMemo(() => hasGlobalSectorAccess(user), [user]);
+  const allowedSectorsList = useMemo(() => getUserAllowedSectors(user), [user]);
+
+  const filterByUserScope = useCallback(
+    <T,>(items: T[]): T[] => {
+      if (!user) return [];
+      if (hasGlobalAccess) return items;
+      return items.filter((item) => isRecordInAllowedSectors(allowedSectorsList, item));
+    },
+    [user, hasGlobalAccess, allowedSectorsList]
+  );
+
   // Instant handler for adding/editing records with immediate local state reflection
   const handleWeRecordSaved = useCallback((savedRecord: WeRecord) => {
     const recordToSave = { ...savedRecord };
-    if (user && user.role !== 'admin' && user.sector && user.sector !== 'ALL') {
+    if (user && !hasGlobalAccess && user.sector && user.sector !== 'ALL') {
+      const check = checkMutationPermission('edit', recordToSave);
+      if (!check.allowed) {
+        setToastMessage(`⛔ ${check.reason}`);
+        return;
+      }
       recordToSave['Exc sector'] = user.sector;
       recordToSave['Sectores'] = user.sector;
       recordToSave['Exc Sectores'] = user.sector;
@@ -450,7 +475,7 @@ export const Dashboard: React.FC = () => {
     refetchWeRecords();
     refetchWeCodes();
     setToastMessage(`تم حفظ بيانات الموقع (${code || ''}) بنجاح في قاعدة البيانات ✅`);
-  }, [user, updateOrAddRecordLocally, addCodeLocally, refetchWeRecords, refetchWeCodes]);
+  }, [user, hasGlobalAccess, checkMutationPermission, updateOrAddRecordLocally, addCodeLocally, refetchWeRecords, refetchWeCodes]);
 
   // Robust deletion handler with immediate optimistic removal & Supabase delete
   const handleDeleteSite = useCallback(
@@ -458,6 +483,19 @@ export const Dashboard: React.FC = () => {
       const siteCode = typeof siteOrCode === 'string' ? siteOrCode : siteOrCode.siteCode;
       const siteId = typeof siteOrCode === 'string' ? siteOrCode : (siteOrCode.id || siteOrCode.siteCode);
       const siteName = typeof siteOrCode === 'string' ? siteOrCode : (siteOrCode.siteName || siteCode);
+
+      if (!hasGlobalAccess) {
+        const targetObj =
+          typeof siteOrCode === 'object'
+            ? siteOrCode
+            : liveWeSites.find((s) => String(s?.siteCode || '').trim().toUpperCase() === String(siteCode || '').trim().toUpperCase()) ||
+              weCentralRecords.find((r) => String(r?.['site code'] || r?.['Site code'] || '').trim().toUpperCase() === String(siteCode || '').trim().toUpperCase());
+        const perm = checkMutationPermission('delete', targetObj);
+        if (!perm.allowed) {
+          setToastMessage(`⛔ ${perm.reason}`);
+          return false;
+        }
+      }
 
       try {
         // 1. Optimistic instant local removal & cloud deleted codes persistence
@@ -545,6 +583,34 @@ export const Dashboard: React.FC = () => {
     // Clean codes
     const siteCodes = rawSiteCodes.map((c) => String(c).trim()).filter(Boolean);
     if (siteCodes.length === 0) return;
+
+    if (!hasGlobalAccess) {
+      const permCheck = checkMutationPermission('delete', allowedSectorsList[0] || '');
+      if (!permCheck.allowed) {
+        setToastMessage(`⛔ ${permCheck.reason}`);
+        return;
+      }
+      const allLookup = [
+        ...liveWeSites,
+        ...vodafoneSites,
+        ...orangeSites,
+        ...etahaSites,
+        ...tahawolSites,
+      ];
+      const outOfScope = siteCodes.find((code) => {
+        const upper = code.toUpperCase();
+        const bare = code.replace(/^(VDF-|ORG-|ORANGE-|ETAH-|DT-)/i, '').trim().toUpperCase();
+        const foundRec = allLookup.find((s) => {
+          const sc = String(s?.siteCode || '').trim().toUpperCase();
+          return sc === upper || sc === bare;
+        });
+        return !foundRec || !isRecordInAllowedSectors(allowedSectorsList, foundRec);
+      });
+      if (outOfScope) {
+        setToastMessage(`⛔ غير مصرح بحذف الموقع (${outOfScope}) لأنه خارج النطاق الجغرافي المسموح به لحسابك.`);
+        return;
+      }
+    }
 
     // 1. Optimistic instant UI update & authoritative cloud deleted codes sync
     setDeletedSiteCodes((prev) => {
@@ -879,23 +945,26 @@ export const Dashboard: React.FC = () => {
     return authorizedScopeData;
   }, [authorizedScopeData, filters.company]);
 
-  // WE Central Records scoped to user's sector
+  // WE Central Records scoped to user's sector(s)
   const authorizedWeCentralRecords = useMemo(() => {
-    if (!user) return [];
-    if (user.role === 'admin' || user.sector === 'ALL') return weCentralRecords;
-    return weCentralRecords.filter((r) => isRecordInSector(user.sector, r));
-  }, [weCentralRecords, user]);
+    return filterByUserScope(weCentralRecords);
+  }, [weCentralRecords, filterByUserScope]);
 
-  // WE Site Codes scoped to user's sector
+  const authorizedWeSites = useMemo(() => filterByUserScope(liveWeSites), [liveWeSites, filterByUserScope]);
+  const authorizedOrangeSites = useMemo(() => filterByUserScope(orangeSites), [orangeSites, filterByUserScope]);
+  const authorizedVodafoneSites = useMemo(() => filterByUserScope(vodafoneSites), [vodafoneSites, filterByUserScope]);
+  const authorizedEtahaSites = useMemo(() => filterByUserScope(etahaSites), [etahaSites, filterByUserScope]);
+  const authorizedTahawolSites = useMemo(() => filterByUserScope(tahawolSites), [tahawolSites, filterByUserScope]);
+
+  // WE Site Codes scoped to user's sector(s)
   const authorizedWeCodes = useMemo(() => {
     if (!user) return [];
-    if (user.role === 'admin' || user.sector === 'ALL') {
+    if (hasGlobalAccess) {
       if (weCentralCodes && weCentralCodes.length > 0) return weCentralCodes;
       return [...new Set(liveWeSites.map((s) => s.siteCode).filter(Boolean))].sort();
     }
-    const sectorSites = liveWeSites.filter((s) => isRecordInSector(user.sector, s));
-    return [...new Set(sectorSites.map((s) => s.siteCode).filter(Boolean))].sort();
-  }, [weCentralCodes, liveWeSites, user]);
+    return [...new Set(authorizedWeSites.map((s) => s.siteCode).filter(Boolean))].sort();
+  }, [weCentralCodes, liveWeSites, authorizedWeSites, user, hasGlobalAccess]);
 
   // Dynamic filter application across authorized scope (Supports Multi-Select & Search)
   const filteredSites = useMemo(() => {
@@ -1749,44 +1818,68 @@ export const Dashboard: React.FC = () => {
     return counts;
   }, [activeScope, authorizedScopeData]);
 
-  // FTTS Operator cards stats scoped to user's authorized dataset
+  // FTTS Operator, Availability & Fiberization cards stats strictly scoped to user's allowed sector(s)
   const companyStats = useMemo(() => {
-    const fttsScoped = user && user.role !== 'admin' && user.sector !== 'ALL'
-      ? combinedFttsSites.filter((s) => isRecordInSector(user.sector, s))
-      : combinedFttsSites;
+    const fttsScoped = filterByUserScope(combinedFttsSites);
+    const weSitesScoped = fttsScoped.filter((s) => s.company === 'WE');
+    const vodafoneSitesScoped = fttsScoped.filter((s) => s.company === 'Vodafone');
+    const orangeSitesScoped = fttsScoped.filter((s) => s.company === 'Orange');
 
-    const weSites = fttsScoped.filter((s) => s.company === 'WE');
-    const vodafoneSites = fttsScoped.filter((s) => s.company === 'Vodafone');
-    const orangeSites = fttsScoped.filter((s) => s.company === 'Orange');
+    const etahaScoped = authorizedEtahaSites.filter((s) =>
+      deletedSiteCodes.size === 0
+        ? true
+        : !deletedSiteCodes.has(String(s?.siteCode || '').trim().toUpperCase()) &&
+          !deletedSiteCodes.has(String(s?.id || '').trim().toUpperCase())
+    );
+    const tahawolScoped = authorizedTahawolSites.filter((s) =>
+      deletedSiteCodes.size === 0
+        ? true
+        : !deletedSiteCodes.has(String(s?.siteCode || '').trim().toUpperCase()) &&
+          !deletedSiteCodes.has(String(s?.id || '').trim().toUpperCase())
+    );
+
+    const fiberRowsScoped = filterByUserScope(fiberizationApi.projects);
+    const fiberProjectSummariesScoped = aggregateFiberizationProjects(fiberRowsScoped);
+    const visibleFiberLongCodes = new Set(fiberProjectSummariesScoped.map((p) => p.projectLongCode.trim()));
+    const fiberIssuancesScoped = hasGlobalAccess
+      ? fiberizationApi.issuances
+      : fiberizationApi.issuances.filter((rec) =>
+          visibleFiberLongCodes.has(String(rec.projectLongCode || '').trim())
+        );
 
     return {
       allCount: fttsScoped.length,
       allLinks: fttsScoped.reduce((sum, s) => sum + s.linksCount, 0),
-      weCount: weSites.length,
-      weLinks: weSites.reduce((sum, s) => sum + s.linksCount, 0),
-      vodafoneCount: vodafoneSites.length,
-      vodafoneLinks: vodafoneSites.reduce((sum, s) => sum + s.linksCount, 0),
-      orangeCount: orangeSites.length,
-      orangeLinks: orangeSites.reduce((sum, s) => sum + s.linksCount, 0),
-      etahaCount: (deletedSiteCodes.size === 0
-        ? etahaSites
-        : etahaSites.filter((s) => !deletedSiteCodes.has(String(s?.siteCode || '').trim().toUpperCase()) && !deletedSiteCodes.has(String(s?.id || '').trim().toUpperCase()))
-      ).length,
-      tahawolCount: (deletedSiteCodes.size === 0
-        ? tahawolSites
-        : tahawolSites.filter((s) => !deletedSiteCodes.has(String(s?.siteCode || '').trim().toUpperCase()) && !deletedSiteCodes.has(String(s?.id || '').trim().toUpperCase()))
-      ).length,
-      fiberizationProjectsCount: aggregateFiberizationProjects(fiberizationApi.projects).length,
+      weCount: weSitesScoped.length,
+      weLinks: weSitesScoped.reduce((sum, s) => sum + s.linksCount, 0),
+      vodafoneCount: vodafoneSitesScoped.length,
+      vodafoneLinks: vodafoneSitesScoped.reduce((sum, s) => sum + s.linksCount, 0),
+      orangeCount: orangeSitesScoped.length,
+      orangeLinks: orangeSitesScoped.reduce((sum, s) => sum + s.linksCount, 0),
+      etahaCount: etahaScoped.length,
+      tahawolCount: tahawolScoped.length,
+      fiberizationProjectsCount: fiberProjectSummariesScoped.length,
       fiberizationMaterialsCount: fiberizationApi.materials.length,
       fiberizationRatesCount: fiberizationApi.rates.length,
       fiberizationExceededCount: buildProjectQuotaReport(
-        aggregateFiberizationProjects(fiberizationApi.projects),
+        fiberProjectSummariesScoped,
         fiberizationApi.rates,
-        fiberizationApi.issuances,
+        fiberIssuancesScoped,
         fiberizationApi.materials
       ).filter((q) => q.exceedsQuota).length,
     };
-  }, [combinedFttsSites, etahaSites, tahawolSites, user, deletedSiteCodes, fiberizationApi.projects, fiberizationApi.materials, fiberizationApi.rates, fiberizationApi.issuances]);
+  }, [
+    combinedFttsSites,
+    authorizedEtahaSites,
+    authorizedTahawolSites,
+    filterByUserScope,
+    hasGlobalAccess,
+    deletedSiteCodes,
+    fiberizationApi.projects,
+    fiberizationApi.materials,
+    fiberizationApi.rates,
+    fiberizationApi.issuances,
+  ]);
 
   // Active filters count
   const activeFiltersCount = useMemo(() => {
@@ -1941,14 +2034,14 @@ export const Dashboard: React.FC = () => {
     setToastMessage('جارِ تجميع كافة البيانات والمستندات المرفوعة من Supabase وتجهيز حزمة النسخة الاحتياطية...');
     try {
       const res = await exportFullDatabaseBackup({
-        liveWeSites,
-        vodafoneSites,
-        orangeSites,
-        etahaSites,
-        tahawolSites,
+        liveWeSites: authorizedWeSites,
+        vodafoneSites: authorizedVodafoneSites,
+        orangeSites: authorizedOrangeSites,
+        etahaSites: authorizedEtahaSites,
+        tahawolSites: authorizedTahawolSites,
         deletedSiteCodes,
         userName: user?.displayName || 'مدير النظام',
-        userSector: user?.sector || (user?.role === 'admin' ? 'كافة القطاعات' : 'قطاع عام'),
+        userSector: user?.sector || (hasGlobalAccess ? 'كافة القطاعات' : 'قطاع مقيد'),
       });
       const docNote = res.documentsCount > 0 ? ` + ${res.documentsCount} مستند ومرفق PDF` : '';
       logActivity({
@@ -3001,6 +3094,12 @@ export const Dashboard: React.FC = () => {
                   (r) => String(r?.['Code'] || r?.['siteCode'] || r?.Code || '').trim().toUpperCase() === targetCode
                 ) || (matchedEtaha?.rawRecord as EtahaRecord) || null;
 
+                const perm = checkMutationPermission('edit', etRec || matchedEtaha);
+                if (!perm.allowed) {
+                  setToastMessage(`⛔ ${perm.reason}`);
+                  return;
+                }
+
                 setEtahaEditingSiteCode(targetCode);
                 setEtahaEditingRecord(etRec);
                 setEtahaModalMode('edit');
@@ -3013,6 +3112,17 @@ export const Dashboard: React.FC = () => {
                 liveWeSites.find((s) => String(s?.siteCode || '').trim().toUpperCase() === targetCode) ||
                 orangeSites.find((s) => String(s?.siteCode || '').trim().toUpperCase() === targetCode) ||
                 vodafoneSites.find((s) => String(s?.siteCode || '').trim().toUpperCase() === targetCode);
+
+              if (!matched) {
+                setToastMessage(`⛔ الموقع (${targetCode}) غير موجود ضمن نطاقك الجغرافي.`);
+                return;
+              }
+
+              const editPerm = checkMutationPermission('edit', matched);
+              if (!editPerm.allowed) {
+                setToastMessage(`⛔ ${editPerm.reason}`);
+                return;
+              }
 
               if (matched?.company === 'Orange') {
                 const orgRec = orangeRecords.find(
@@ -3106,6 +3216,11 @@ export const Dashboard: React.FC = () => {
               if (!code) return;
               const targetCode = code.toUpperCase();
               const matched = authorizedScopeData.find((s) => String(s?.siteCode || '').trim().toUpperCase() === targetCode);
+              const delPerm = checkMutationPermission('delete', matched || (typeof siteOrCode === 'object' ? siteOrCode : undefined));
+              if (!delPerm.allowed) {
+                setToastMessage(`⛔ ${delPerm.reason}`);
+                return;
+              }
               if (activeScope === 'ETAHA' || activeScope === 'AVAILABILITY' || matched?.company === 'Availability' || matched?.company === 'الإتاحة') {
                 await deleteEtahaRecord(code);
                 await refetchEtahaRecords();
@@ -3153,7 +3268,7 @@ export const Dashboard: React.FC = () => {
       <WeDataAnalysisModal
         isOpen={isWeAnalysisOpen}
         onClose={() => setIsWeAnalysisOpen(false)}
-        weSites={user && user.role !== 'admin' && user.sector !== 'ALL' ? liveWeSites.filter(s => isRecordInSector(user.sector, s)) : liveWeSites}
+        weSites={authorizedWeSites}
       />
       <WeDataManagerModal
         isOpen={isWeManagerOpen}
@@ -3163,13 +3278,18 @@ export const Dashboard: React.FC = () => {
           await Promise.all([refetchWeRecords(), refetchWeCodes()]);
         }}
         onAddNew={() => {
-          if (user?.role !== 'admin' && user?.sector !== 'ALL') return;
+          if (!hasGlobalAccess) return;
           setEditingSiteCode(undefined);
           setEditingRecord(null);
           setWeModalMode('add');
           setIsWeAddDataOpen(true);
         }}
         onEditRecord={(siteCode, record) => {
+          const perm = checkMutationPermission('edit', record || allowedSectorsList[0]);
+          if (!perm.allowed) {
+            setToastMessage(`⛔ ${perm.reason}`);
+            return;
+          }
           setEditingSiteCode(siteCode);
           setEditingRecord(record || null);
           setWeModalMode('edit');
@@ -3210,10 +3330,7 @@ export const Dashboard: React.FC = () => {
         onClose={() => setIsBulkImportOpen(false)}
         baselineSites={(() => {
           const base = liveWeSites.length > 0 ? liveWeSites : combinedFttsSites.filter((s) => s.company === 'WE');
-          if (user && user.role !== 'admin' && user.sector && user.sector !== 'ALL') {
-            return base.filter((s) => isRecordInSector(user.sector, s));
-          }
-          return base;
+          return filterByUserScope(base);
         })()}
         userSector={user?.sector}
         isAdmin={user?.role === 'admin'}
@@ -3240,11 +3357,7 @@ export const Dashboard: React.FC = () => {
       <OrangeDataAnalysisModal
         isOpen={isOrangeAnalysisOpen}
         onClose={() => setIsOrangeAnalysisOpen(false)}
-        orangeSites={
-          user && user.role !== 'admin' && user.sector !== 'ALL'
-            ? orangeSites.filter((s) => isRecordInSector(user.sector, s))
-            : orangeSites
-        }
+        orangeSites={authorizedOrangeSites}
       />
 
       <ModalErrorBoundary
@@ -3263,11 +3376,11 @@ export const Dashboard: React.FC = () => {
             setOrangeEditingSiteCode(undefined);
             setOrangeEditingRecord(null);
           }}
-          allSiteCodes={orangeSites.map((s) => s.siteCode)}
+          allSiteCodes={authorizedOrangeSites.map((s) => s.siteCode)}
           initialSiteCode={orangeEditingSiteCode}
           initialRecord={orangeEditingRecord}
           mode={orangeModalMode}
-          sitesData={orangeSites}
+          sitesData={authorizedOrangeSites}
           onSave={async (record) => {
             const perm = checkMutationPermission(orangeModalMode === 'add' ? 'add' : 'edit', record);
             if (!perm.allowed) {
@@ -3302,8 +3415,15 @@ export const Dashboard: React.FC = () => {
       <OrangeBulkImportModal
         isOpen={isOrangeBulkImportOpen}
         onClose={() => setIsOrangeBulkImportOpen(false)}
-        baselineSites={orangeSites}
+        baselineSites={authorizedOrangeSites}
         onSuccess={async (savedRecords) => {
+          const firstDenied = savedRecords
+            .map((rec) => checkMutationPermission('add', rec))
+            .find((perm) => !perm.allowed);
+          if (firstDenied) {
+            setToastMessage(`⛔ ${firstDenied.reason}`);
+            return { success: false, savedCount: 0, insertedCount: 0, updatedCount: 0, error: firstDenied.reason };
+          }
           const res = await bulkImportOrangeRecords(savedRecords);
           if (res.success) {
             await refetchOrangeRecords();
@@ -3326,8 +3446,15 @@ export const Dashboard: React.FC = () => {
       <VodafoneBulkImportModal
         isOpen={isVodafoneBulkImportOpen}
         onClose={() => setIsVodafoneBulkImportOpen(false)}
-        baselineSites={vodafoneSites}
+        baselineSites={authorizedVodafoneSites}
         onSuccess={async (savedRecords) => {
+          const firstDenied = savedRecords
+            .map((rec) => checkMutationPermission('add', rec))
+            .find((perm) => !perm.allowed);
+          if (firstDenied) {
+            setToastMessage(`⛔ ${firstDenied.reason}`);
+            return { success: false, savedCount: 0, insertedCount: 0, updatedCount: 0, error: firstDenied.reason };
+          }
           const res = await bulkImportVodafoneRecords(savedRecords);
           if (res.success) {
             await refetchVodafoneRecords();
@@ -3351,13 +3478,17 @@ export const Dashboard: React.FC = () => {
       <VodafoneDataAnalysisModal
         isOpen={isVodafoneAnalysisOpen}
         onClose={() => setIsVodafoneAnalysisOpen(false)}
-        vodafoneSites={
-          user && user.role !== 'admin' && user.sector !== 'ALL'
-            ? vodafoneSites.filter((s) => isRecordInSector(user.sector, s))
-            : vodafoneSites
-        }
+        vodafoneSites={authorizedVodafoneSites}
         activeFilters={filters}
         onEditSite={(code) => {
+          const matchedVdf = authorizedVodafoneSites.find(
+            (s) => String(s?.siteCode || '').trim().toUpperCase() === String(code || '').trim().toUpperCase()
+          );
+          const perm = checkMutationPermission('edit', matchedVdf || code);
+          if (!perm.allowed) {
+            setToastMessage(`⛔ ${perm.reason}`);
+            return;
+          }
           setVodafoneEditingSiteCode(code);
           setVodafoneEditingRecord(null);
           setVodafoneModalMode('edit');
@@ -3382,11 +3513,11 @@ export const Dashboard: React.FC = () => {
             setVodafoneEditingSiteCode(undefined);
             setVodafoneEditingRecord(null);
           }}
-          allSiteCodes={vodafoneSites.map((s) => s.siteCode)}
+          allSiteCodes={authorizedVodafoneSites.map((s) => s.siteCode)}
           initialSiteCode={vodafoneEditingSiteCode}
           initialRecord={vodafoneEditingRecord}
           mode={vodafoneModalMode}
-          sitesData={vodafoneSites}
+          sitesData={authorizedVodafoneSites}
           onSave={async (record) => {
             const perm = checkMutationPermission(vodafoneModalMode === 'add' ? 'add' : 'edit', record);
             if (!perm.allowed) {
@@ -3423,8 +3554,15 @@ export const Dashboard: React.FC = () => {
       <EtahaBulkImportModal
         isOpen={isEtahaBulkImportOpen}
         onClose={() => setIsEtahaBulkImportOpen(false)}
-        baselineSites={etahaSites}
+        baselineSites={authorizedEtahaSites}
         onSuccess={async (savedRecords) => {
+          const firstDenied = savedRecords
+            .map((rec) => checkMutationPermission('add', rec))
+            .find((perm) => !perm.allowed);
+          if (firstDenied) {
+            setToastMessage(`⛔ ${firstDenied.reason}`);
+            return { success: false, savedCount: 0, insertedCount: 0, updatedCount: 0, error: firstDenied.reason };
+          }
           const res = await bulkImportEtahaRecords(savedRecords);
           if (res.success) {
             await refetchEtahaRecords();
@@ -3461,11 +3599,11 @@ export const Dashboard: React.FC = () => {
             setEtahaEditingSiteCode(undefined);
             setEtahaEditingRecord(null);
           }}
-          allSiteCodes={etahaSites.map((s) => s.siteCode)}
+          allSiteCodes={authorizedEtahaSites.map((s) => s.siteCode)}
           initialSiteCode={etahaEditingSiteCode}
           initialRecord={etahaEditingRecord}
           mode={etahaModalMode}
-          sitesData={etahaSites}
+          sitesData={authorizedEtahaSites}
           onSave={async (record) => {
             const perm = checkMutationPermission(etahaModalMode === 'add' ? 'add' : 'edit', record);
             if (!perm.allowed) {
@@ -3491,6 +3629,13 @@ export const Dashboard: React.FC = () => {
             return res;
           }}
           onBulkSave={async (savedRecords) => {
+            const firstDenied = savedRecords
+              .map((rec) => checkMutationPermission('add', rec))
+              .find((perm) => !perm.allowed);
+            if (firstDenied) {
+              setToastMessage(`⛔ ${firstDenied.reason}`);
+              return { success: false, savedCount: 0, insertedCount: 0, updatedCount: 0, error: firstDenied.reason };
+            }
             const res = await bulkImportEtahaRecords(savedRecords);
             if (res.success) {
               await refetchEtahaRecords();
@@ -3525,11 +3670,11 @@ export const Dashboard: React.FC = () => {
             setTahawolEditingSiteCode(undefined);
             setTahawolEditingRecord(null);
           }}
-          allSiteCodes={tahawolSites.map((s) => s.siteCode)}
+          allSiteCodes={authorizedTahawolSites.map((s) => s.siteCode)}
           initialSiteCode={tahawolEditingSiteCode}
           initialRecord={tahawolEditingRecord}
           mode={tahawolModalMode}
-          sitesData={tahawolSites}
+          sitesData={authorizedTahawolSites}
           availableTags={allTahawolTags}
           onSwitchToBulk={() => {
             setIsTahawolAddDataOpen(false);
@@ -3571,7 +3716,7 @@ export const Dashboard: React.FC = () => {
         <TahawolBulkImportModal
           isOpen={isTahawolBulkImportOpen}
           onClose={() => setIsTahawolBulkImportOpen(false)}
-          existingSites={tahawolSites}
+          existingSites={authorizedTahawolSites}
           onSwitchToManual={() => {
             setIsTahawolBulkImportOpen(false);
             setTahawolEditingSiteCode(undefined);

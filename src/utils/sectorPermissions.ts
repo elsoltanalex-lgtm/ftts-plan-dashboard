@@ -308,115 +308,147 @@ export function isSectorMatch(userSector?: string | null, targetSector?: string 
 }
 
 /**
- * Extract canonical sector name from any record structure (WeRecord or SiteRecord).
+ * Collects all raw sector/region/administration values from any module record
+ * (WE, Vodafone, Orange, Etaha/Availability, Tahawol/Digital Transformation, Fiberization).
  */
-export function extractRecordSector(record: any): string {
-  if (!record) return '';
-  const raw =
-    record['Sectore'] ||
-    record['Sectores'] ||
-    record['sector'] ||
-    record.sector ||
-    record['Exc sector'] ||
-    record['Exc Sectores'] ||
-    record['Zone'] ||
-    '';
-  return toCanonicalSector(raw);
+export function collectRecordSectorFields(record: any): string[] {
+  if (!record || typeof record !== 'object') return [];
+  const raw = (record.rawRecord && typeof record.rawRecord === 'object') ? record.rawRecord : {};
+  const dataObj = (record.data && typeof record.data === 'object') ? record.data : {};
+  const candidates = [
+    record['Sectore'],
+    record['Sectores'],
+    record['sector'],
+    record.sector,
+    record['Exc sector'],
+    record['Exc Sectores'],
+    record['قطاع التنفيذ'],
+    record['رئاسة قطاعات التنفيذ'],
+    record['رئاسة القطاعات'],
+    record['رئاسة القطاعات '],
+    record['القطاعات'],
+    record['القطاع'],
+    record.executionSectors,
+    record.regionalSectors,
+    record.executionGMs,
+    record.regionalGMs,
+    record.regionalDirectors,
+    record['Zone'],
+    record['Exc Zone'],
+    record['الادارة العامة المنفذة'],
+    record['generalAdmin'],
+    record['اداره التنفيذ المختصه'],
+    record['الادارة العامة لتنفيذ الشبكات'],
+    record['المحافظة'],
+    raw['Sectore'],
+    raw['Sectores'],
+    raw['sector'],
+    raw['Exc sector'],
+    raw['Exc Sectores'],
+    raw['قطاع التنفيذ'],
+    raw['رئاسة قطاعات التنفيذ'],
+    raw['رئاسة القطاعات'],
+    raw['رئاسة القطاعات '],
+    raw['القطاعات'],
+    raw['القطاع'],
+    raw['الادارة العامة المنفذة'],
+    raw['المحافظة'],
+    dataObj['Sectore'],
+    dataObj['Sectores'],
+    dataObj['sector'],
+    dataObj['Exc sector'],
+    dataObj['Exc Sectores'],
+    dataObj['قطاع التنفيذ'],
+    dataObj['رئاسة قطاعات التنفيذ'],
+    dataObj['القطاعات'],
+    dataObj['القطاع'],
+    dataObj['execution_sectors'],
+    dataObj['regional_sectors'],
+  ];
+  return Array.from(
+    new Set(
+      candidates
+        .map((v) => String(v ?? '').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim())
+        .filter((v) => Boolean(v) && v !== 'غير محدد' && v !== '-')
+    )
+  );
 }
 
 /**
- * Checks if a record belongs strictly to a user's sector domain.
+ * Extract canonical sector name from any record structure (WeRecord, Etaha, Tahawol, Fiberization, or SiteRecord).
+ */
+export function extractRecordSector(record: any): string {
+  if (!record) return '';
+  const fields = collectRecordSectorFields(record);
+  if (fields.length === 0) return '';
+  return toCanonicalSector(fields[0]);
+}
+
+/**
+ * Checks if a record belongs strictly to a user's sector domain across all modules.
  */
 export function isRecordInSector(userSector?: string | null, record?: any): boolean {
   if (!userSector) return false;
-  if (userSector.toUpperCase() === 'ALL') return true;
+  if (String(userSector).trim().toUpperCase() === 'ALL') return true;
   if (!record) return false;
 
   const uCanon = toCanonicalSector(userSector);
 
-  // Fast check: Check record sector directly
-  const recordSector = record.sector || record['Sectore'] || record['sector'] || record['رئاسة قطاعات التنفيذ'] || record['رئاسة القطاعات '] || record['رئاسة القطاعات'];
-  if (recordSector) {
-    if (normalizeSectorName(recordSector) === normalizeSectorName(userSector)) {
+  // Check primary and multi-module sector fields
+  const fields = collectRecordSectorFields(record);
+  for (const fieldVal of fields) {
+    if (normalizeSectorName(fieldVal) === normalizeSectorName(userSector)) {
       return true;
     }
-    if (String(recordSector).trim().toLowerCase() === String(userSector).trim().toLowerCase()) {
+    if (fieldVal.toLowerCase() === String(userSector).trim().toLowerCase()) {
       return true;
     }
-    if (normalizeSectorString(recordSector) === normalizeSectorString(userSector)) {
+    if (normalizeSectorString(fieldVal) === normalizeSectorString(userSector)) {
       return true;
     }
-    if (toCanonicalSector(recordSector) === uCanon) {
+    if (toCanonicalSector(fieldVal) === uCanon) {
       return true;
     }
   }
 
-  const code = (record.siteCode || record['site code'] || (record as any).site_code || '').toString();
-  const sectore = normalizeSectorString(record['Sectore'] || record['Sectores'] || record['Zone'] || '');
-  const excSector = normalizeSectorString(record['Exc sector'] || record['Exc Sectores'] || '');
-  const siteSector = normalizeSectorString(record['sector'] || record.sector || '');
-  const generalAdmin = normalizeSectorString(record['generalAdmin'] || record['اداره التنفيذ المختصه'] || record['Exc Zone'] || record['الادارة العامة لتنفيذ الشبكات'] || '');
-  const notes = normalizeSectorString(record['notes'] || record['الملاحظات'] || '');
+  const code = (record.siteCode || record['site code'] || (record as any).site_code || '').toString().toUpperCase();
+  const normalizedJoined = fields.map((f) => normalizeSectorString(f)).join(' | ');
 
   // 1. إسكندرية والساحل ومطروح
   if (uCanon === 'قطاع إسكندرية والساحل') {
     return (
-      sectore.includes('ساحل') ||
-      sectore.includes('مطروح') ||
-      sectore.includes('اسكندر') ||
-      siteSector.includes('ساحل') ||
-      siteSector.includes('مطروح') ||
-      siteSector.includes('اسكندر') ||
-      excSector.includes('اسكندرية والساحل') ||
-      generalAdmin.includes('اسكندر') ||
-      generalAdmin.includes('ساحل')
+      normalizedJoined.includes('اسكندر') ||
+      normalizedJoined.includes('ساحل') ||
+      normalizedJoined.includes('مطروح') ||
+      normalizedJoined.includes('برج العرب')
     );
   }
 
   // 2. شرق الدلتا
   if (uCanon === 'قطاع شرق الدلتا') {
-    return (
-      sectore.includes('شرق الدلتا') ||
-      siteSector.includes('شرق الدلتا') ||
-      generalAdmin.includes('شرق الدلتا')
-    );
+    return normalizedJoined.includes('شرق الدلتا') || normalizedJoined.includes('شرقيه');
   }
 
   // 3. غرب الدلتا
   if (uCanon === 'قطاع مناطق غرب الدلتا') {
-    return (
-      sectore.includes('غرب الدلتا') ||
-      siteSector.includes('غرب الدلتا') ||
-      generalAdmin.includes('غرب الدلتا')
-    );
+    return normalizedJoined.includes('غرب الدلتا') || normalizedJoined.includes('غربيه');
   }
 
   // 4. وسط الدلتا
   if (uCanon === 'قطاع مناطق وسط الدلتا') {
-    return (
-      sectore.includes('وسط الدلتا') ||
-      siteSector.includes('وسط الدلتا') ||
-      generalAdmin.includes('وسط الدلتا')
-    );
+    return normalizedJoined.includes('وسط الدلتا');
   }
 
   // 5. الإسماعيلية
   if (uCanon === 'قطاع مناطق الإسماعيلية') {
-    return (
-      sectore.includes('اسماعيل') ||
-      siteSector.includes('اسماعيل') ||
-      generalAdmin.includes('اسماعيل') ||
-      code.startsWith('LSINI')
-    );
+    return normalizedJoined.includes('اسماعيل') || code.startsWith('LSINI');
   }
 
   // 6. السويس
   if (uCanon === 'قطاع مناطق السويس') {
     return (
-      sectore.includes('سويس') ||
-      siteSector.includes('سويس') ||
-      generalAdmin.includes('سويس') ||
-      sectore.includes('سيناء') ||
+      normalizedJoined.includes('سويس') ||
+      normalizedJoined.includes('سيناء') ||
       code.startsWith('LSINS') ||
       code.startsWith('BSIN')
     );
@@ -424,35 +456,20 @@ export function isRecordInSector(userSector?: string | null, record?: any): bool
 
   // 7. القاهرة الكبرى
   if (uCanon === 'قطاع مناطق القاهرة الكبرى') {
-    return (
-      sectore.includes('قاهره') ||
-      sectore.includes('قاهرة') ||
-      siteSector.includes('قاهره') ||
-      siteSector.includes('قاهرة') ||
-      generalAdmin.includes('قاهره')
-    );
+    return normalizedJoined.includes('قاهره');
   }
 
   // 8. الجيزة وأكتوبر
   if (uCanon === 'قطاع مناطق الجيزة وأكتوبر') {
-    return (
-      sectore.includes('اكتوبر') ||
-      sectore.includes('جيزه') ||
-      siteSector.includes('اكتوبر') ||
-      siteSector.includes('جيزه') ||
-      generalAdmin.includes('اكتوبر') ||
-      generalAdmin.includes('جيزه')
-    );
+    return normalizedJoined.includes('اكتوبر') || normalizedJoined.includes('جيزه');
   }
 
   // 9. الصعيد
   if (uCanon === 'قطاع مناطق الصعيد') {
     return (
-      sectore.includes('صعيد') ||
-      sectore.includes('قبلي') ||
-      siteSector.includes('صعيد') ||
-      siteSector.includes('قبلي') ||
-      generalAdmin.includes('قبلي')
+      normalizedJoined.includes('صعيد') ||
+      normalizedJoined.includes('قبلي') ||
+      normalizedJoined.includes('جنوب')
     );
   }
 
@@ -477,4 +494,31 @@ export function isRecordInAllowedSectors(allowedSectors?: string[] | null, recor
   if (allowedSectors.some((s) => String(s || '').trim().toUpperCase() === 'ALL')) return true;
   if (!record) return false;
   return allowedSectors.some((allowed) => isRecordInSector(allowed, record));
+}
+
+/**
+ * Returns true if the user has global ('ALL' / Admin) sector visibility.
+ */
+export function hasGlobalSectorAccess(
+  user?: { role?: string; sector?: string; allowedSectors?: string[] } | null
+): boolean {
+  if (!user) return false;
+  if (user.role === 'admin') return true;
+  if (String(user.sector || '').trim().toUpperCase() === 'ALL') return true;
+  return Array.isArray(user.allowedSectors) && user.allowedSectors.some((s) => String(s || '').trim().toUpperCase() === 'ALL');
+}
+
+/**
+ * Returns the normalized non-empty allowed sectors array for a user.
+ */
+export function getUserAllowedSectors(
+  user?: { role?: string; sector?: string; allowedSectors?: string[] } | null
+): string[] {
+  if (!user) return [];
+  if (hasGlobalSectorAccess(user)) return ['ALL'];
+  if (Array.isArray(user.allowedSectors) && user.allowedSectors.length > 0) {
+    return user.allowedSectors.map((s) => String(s || '').trim()).filter(Boolean);
+  }
+  const single = String(user.sector || '').trim();
+  return single ? [single] : [];
 }

@@ -257,6 +257,78 @@ export interface MutationPermissionResult {
   reason?: string;
 }
 
+export function evaluateUserMutationPermission(
+  user: Pick<AuthUser, 'role' | 'sector' | 'allowedSectors' | 'canAdd' | 'canEdit' | 'canDelete'> | null | undefined,
+  action: 'add' | 'edit' | 'delete',
+  targetRecordOrSector?: any
+): MutationPermissionResult {
+  if (!user) {
+    return { allowed: false, reason: 'يرجى تسجيل الدخول أولاً لتنفيذ هذا الإجراء.' };
+  }
+  if (user.role === 'admin') {
+    return { allowed: true };
+  }
+
+  const actionLabels: Record<'add' | 'edit' | 'delete', string> = {
+    add: 'إضافة مواقع',
+    edit: 'تعديل بيانات المواقع',
+    delete: 'حذف المواقع',
+  };
+
+  const hasActionFlag =
+    action === 'add' ? Boolean(user.canAdd) : action === 'edit' ? Boolean(user.canEdit) : Boolean(user.canDelete);
+
+  if (!hasActionFlag) {
+    return {
+      allowed: false,
+      reason: `حسابك غير مصرح له بصلاحية (${actionLabels[action]}). يرجى مراجعة مدير النظام.`,
+    };
+  }
+
+  const userAllowed = Array.isArray(user.allowedSectors) && user.allowedSectors.length > 0
+    ? user.allowedSectors
+    : [user.sector || ''];
+
+  if (userAllowed.some((s) => String(s || '').trim().toUpperCase() === 'ALL')) {
+    return { allowed: true };
+  }
+
+  const cleanAllowed = userAllowed.map((s) => String(s || '').trim()).filter(Boolean);
+  if (cleanAllowed.length === 0) {
+    return {
+      allowed: false,
+      reason: 'لا يوجد قطاع جغرافي مسند إلى هذا الحساب؛ تم حظر التعديل حفاظاً على عزل القطاعات.',
+    };
+  }
+
+  // Strict geographic enforcement: non-global users MUST pass a valid in-scope record or sector
+  if (!targetRecordOrSector) {
+    return {
+      allowed: false,
+      reason: `غير مصرح لحسابك بتنفيذ (${actionLabels[action]}) بدون تحديد القطاع المسموح به: (${cleanAllowed.join('، ')}).`,
+    };
+  }
+
+  const targetSectorLabel =
+    typeof targetRecordOrSector === 'string'
+      ? targetRecordOrSector.trim()
+      : extractRecordSector(targetRecordOrSector);
+
+  const sectorOk =
+    typeof targetRecordOrSector === 'string'
+      ? Boolean(targetSectorLabel) && isSectorAllowed(cleanAllowed, targetSectorLabel)
+      : isRecordInAllowedSectors(cleanAllowed, targetRecordOrSector);
+
+  if (!sectorOk) {
+    return {
+      allowed: false,
+      reason: `غير مصرح لحسابك بتنفيذ (${actionLabels[action]}) على قطاع "${targetSectorLabel || 'غير محدد'}". القطاعات المسموح بها لحسابك: (${cleanAllowed.join('، ')}).`,
+    };
+  }
+
+  return { allowed: true };
+}
+
 interface AuthContextType {
   user: AuthUser | null;
   isAuthenticated: boolean;
@@ -1002,61 +1074,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const canManageUsers = isAdmin;
 
   const checkMutationPermission = useCallback(
-    (action: 'add' | 'edit' | 'delete', targetRecordOrSector?: any): MutationPermissionResult => {
-      if (!user) {
-        return { allowed: false, reason: 'يرجى تسجيل الدخول أولاً لتنفيذ هذا الإجراء.' };
-      }
-      if (user.role === 'admin') {
-        return { allowed: true };
-      }
-
-      const actionLabels: Record<'add' | 'edit' | 'delete', string> = {
-        add: 'إضافة مواقع',
-        edit: 'تعديل بيانات المواقع',
-        delete: 'حذف المواقع',
-      };
-
-      const hasActionFlag =
-        action === 'add' ? Boolean(user.canAdd) : action === 'edit' ? Boolean(user.canEdit) : Boolean(user.canDelete);
-
-      if (!hasActionFlag) {
-        return {
-          allowed: false,
-          reason: `حسابك غير مصرح له بصلاحية (${actionLabels[action]}). يرجى مراجعة مدير النظام.`,
-        };
-      }
-
-      const userAllowed = Array.isArray(user.allowedSectors) && user.allowedSectors.length > 0
-        ? user.allowedSectors
-        : [user.sector || 'ALL'];
-
-      if (userAllowed.some((s) => String(s || '').trim().toUpperCase() === 'ALL')) {
-        return { allowed: true };
-      }
-
-      const targetSector =
-        typeof targetRecordOrSector === 'string'
-          ? targetRecordOrSector.trim()
-          : extractRecordSector(targetRecordOrSector);
-
-      if (!targetRecordOrSector || !targetSector) {
-        return { allowed: true };
-      }
-
-      const sectorOk =
-        typeof targetRecordOrSector === 'string'
-          ? isSectorAllowed(userAllowed, targetSector)
-          : isRecordInAllowedSectors(userAllowed, targetRecordOrSector);
-
-      if (!sectorOk) {
-        return {
-          allowed: false,
-          reason: `غير مصرح لحسابك بتنفيذ (${actionLabels[action]}) على قطاع "${targetSector}". القطاعات المسموح بها لحسابك: (${userAllowed.join('، ')}).`,
-        };
-      }
-
-      return { allowed: true };
-    },
+    (action: 'add' | 'edit' | 'delete', targetRecordOrSector?: any): MutationPermissionResult =>
+      evaluateUserMutationPermission(user, action, targetRecordOrSector),
     [user]
   );
 

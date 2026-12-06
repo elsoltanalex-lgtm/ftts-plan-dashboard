@@ -31,7 +31,11 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { isSectorAllowed } from '../utils/sectorPermissions';
+import {
+  getUserAllowedSectors,
+  hasGlobalSectorAccess,
+  isRecordInAllowedSectors,
+} from '../utils/sectorPermissions';
 import { useFiberizationAPI } from '../hooks/useFiberizationAPI';
 import { FiberizationProjectDetailView } from './FiberizationProjectDetailView';
 import {
@@ -76,10 +80,21 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
   onShowToast,
   fiberizationApi,
 }) => {
-  const { user, isAdmin, isViewer, canAddSite, canEditAny, canDeleteAny } = useAuth();
+  const {
+    user,
+    isAdmin,
+    isViewer,
+    canAddSite,
+    canEditAny,
+    canDeleteAny,
+    checkMutationPermission,
+  } = useAuth();
 
-  // Preserve established Editor vs Viewer permissions
+  // Preserve established Editor vs Viewer permissions + Global vs Sector-Scoped distinction
+  const hasAllSectorsAccess = useMemo(() => hasGlobalSectorAccess(user), [user]);
+  const allowedSectorsList = useMemo(() => getUserAllowedSectors(user), [user]);
   const canMutate = Boolean(user) && !isViewer && (isAdmin || canAddSite || canEditAny);
+  const canMutateGlobal = canMutate && hasAllSectorsAccess;
   const canDelete = Boolean(user) && !isViewer && (isAdmin || canDeleteAny);
 
   const {
@@ -103,37 +118,34 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
     resetToBaseline,
   } = fiberizationApi;
 
-  // ── Sector-scoped filtering for non-admin users ──
-  const hasAllSectorsAccess =
-    isAdmin ||
-    user?.sector === 'ALL' ||
-    (Array.isArray(user?.allowedSectors) && user.allowedSectors.includes('ALL'));
-
   const visibleProjectRows = useMemo(() => {
     if (!user) return [];
     if (hasAllSectorsAccess) return projects;
-    return projects.filter((r) => {
-      const sectors = [r.executionSectors, r.regionalSectors, r.executionGMs, r.regionalGMs, r.regionalDirectors]
-        .map((v) => String(v || '').trim())
-        .filter(Boolean);
-      if (sectors.length === 0) return true;
-      return sectors.some((sec) => isSectorAllowed(user.allowedSectors, sec));
-    });
-  }, [projects, user, hasAllSectorsAccess]);
+    return projects.filter((r) => isRecordInAllowedSectors(allowedSectorsList, r));
+  }, [projects, user, hasAllSectorsAccess, allowedSectorsList]);
 
   const projectSummaries = useMemo(
     () => aggregateFiberizationProjects(visibleProjectRows),
     [visibleProjectRows]
   );
 
+  const visibleProjectLongCodes = useMemo(
+    () => new Set(projectSummaries.map((p) => p.projectLongCode.trim())),
+    [projectSummaries]
+  );
+
   const visibleIssuances = useMemo(() => {
     if (!user) return [];
     if (hasAllSectorsAccess) return issuances;
     return issuances.filter((rec) => {
-      if (!rec.executionSectors) return true;
-      return isSectorAllowed(user.allowedSectors, rec.executionSectors);
+      const codeMatch = visibleProjectLongCodes.has(String(rec.projectLongCode || '').trim());
+      if (!codeMatch) return false;
+      if (rec.executionSectors) {
+        return isRecordInAllowedSectors(allowedSectorsList, rec);
+      }
+      return true;
     });
-  }, [issuances, user, hasAllSectorsAccess]);
+  }, [issuances, user, hasAllSectorsAccess, visibleProjectLongCodes, allowedSectorsList]);
 
   const quotaReport = useMemo(
     () => buildProjectQuotaReport(projectSummaries, rates, visibleIssuances, materials),
@@ -399,29 +411,49 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
       const warnings: string[] = [];
 
       if (smart.projectsResult) {
-        const res = await importProjects(smart.projectsResult.rows, importMode);
-        messages.push(
-          `المشروعات (${smart.projectsResult.sheetName}، صف العناوين #${smart.projectsResult.headerRowNumber}): استيراد ${smart.projectsResult.rows.length.toLocaleString()} صف` +
-            (smart.projectsResult.skippedRows > 0 ? ` (تخطي ${smart.projectsResult.skippedRows})` : '')
-        );
-        if (res.warning) warnings.push(res.warning);
-        setProjPage(1);
+        let rowsToImport = smart.projectsResult.rows;
+        let blockedOutOfScope = 0;
+        if (!hasAllSectorsAccess) {
+          rowsToImport = rowsToImport.filter((r) => isRecordInAllowedSectors(allowedSectorsList, r));
+          blockedOutOfScope = smart.projectsResult.rows.length - rowsToImport.length;
+        }
+        if (rowsToImport.length === 0) {
+          warnings.push('جميع صفوف المشروعات في الملف خارج النطاق الجغرافي المسموح لحسابك.');
+        } else {
+          const effectiveMode = hasAllSectorsAccess ? importMode : 'merge';
+          const res = await importProjects(rowsToImport, effectiveMode);
+          messages.push(
+            `المشروعات (${smart.projectsResult.sheetName}، صف العناوين #${smart.projectsResult.headerRowNumber}): استيراد ${rowsToImport.length.toLocaleString()} صف` +
+              (smart.projectsResult.skippedRows > 0 ? ` (تخطي ${smart.projectsResult.skippedRows})` : '') +
+              (blockedOutOfScope > 0 ? ` (تم تجاهل ${blockedOutOfScope} صف خارج نطاق قطاعك)` : '')
+          );
+          if (res.warning) warnings.push(res.warning);
+          setProjPage(1);
+        }
       }
 
       if (smart.materialsResult) {
-        const res = await importMaterials(smart.materialsResult.items, importMode);
-        messages.push(
-          `المهمات (${smart.materialsResult.sheetName}، صف العناوين #${smart.materialsResult.headerRowNumber}): استيراد ${smart.materialsResult.items.length.toLocaleString()} صنف` +
-            (smart.materialsResult.skippedRows > 0 ? ` (تخطي ${smart.materialsResult.skippedRows})` : '')
-        );
-        if (res.warning) warnings.push(res.warning);
-        setMatPage(1);
+        if (!hasAllSectorsAccess) {
+          warnings.push('تعديل دليل المهمات العام متاح لحسابات الإدارة والقطاعات الشاملة فقط.');
+        } else {
+          const res = await importMaterials(smart.materialsResult.items, importMode);
+          messages.push(
+            `المهمات (${smart.materialsResult.sheetName}، صف العناوين #${smart.materialsResult.headerRowNumber}): استيراد ${smart.materialsResult.items.length.toLocaleString()} صنف` +
+              (smart.materialsResult.skippedRows > 0 ? ` (تخطي ${smart.materialsResult.skippedRows})` : '')
+          );
+          if (res.warning) warnings.push(res.warning);
+          setMatPage(1);
+        }
       }
 
       if (smart.ratesResult) {
-        const res = await importRates(smart.ratesResult.rates, importMode);
-        messages.push(`معدلات الاستهلاك (${smart.ratesResult.sheetName}): ${smart.ratesResult.rates.length} معدل`);
-        if (res.warning) warnings.push(res.warning);
+        if (!hasAllSectorsAccess) {
+          warnings.push('تعديل معدلات الاستهلاك العامة متاح لحسابات الإدارة والقطاعات الشاملة فقط.');
+        } else {
+          const res = await importRates(smart.ratesResult.rates, importMode);
+          messages.push(`معدلات الاستهلاك (${smart.ratesResult.sheetName}): ${smart.ratesResult.rates.length} معدل`);
+          if (res.warning) warnings.push(res.warning);
+        }
       }
 
       if (warnings.length > 0) {
@@ -448,18 +480,30 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
         showFeedback('error', 'لم يتم العثور على صفوف صالحة في ملف Fiberization.');
         return;
       }
-      const res = await importProjects(parsed.rows, importMode);
+      let rowsToImport = parsed.rows;
+      let blockedOutOfScope = 0;
+      if (!hasAllSectorsAccess) {
+        rowsToImport = parsed.rows.filter((r) => isRecordInAllowedSectors(allowedSectorsList, r));
+        blockedOutOfScope = parsed.rows.length - rowsToImport.length;
+        if (rowsToImport.length === 0) {
+          showFeedback('error', `⛔ جميع الصفوف في الملف (${parsed.rows.length}) تقع خارج نطاقك الجغرافي (${allowedSectorsList.join('، ')}).`);
+          return;
+        }
+      }
+      const effectiveMode = hasAllSectorsAccess ? importMode : 'merge';
+      const res = await importProjects(rowsToImport, effectiveMode);
       const skipInfo = parsed.skippedRows > 0 ? `، تم تخطي ${parsed.skippedRows} صف فارغ/بدون كود` : '';
+      const scopeInfo = blockedOutOfScope > 0 ? `، تم استبعاد ${blockedOutOfScope} صف خارج قطاعك` : '';
       const headerInfo = `(شيت "${parsed.sheetName}"، صف العناوين #${parsed.headerRowNumber})`;
       if (!res.cloudSynced && res.warning) {
         showFeedback(
           'warning',
-          `تم استيراد ${parsed.rows.length.toLocaleString()} صف نشاط ${headerInfo}${skipInfo} وحُفظت محلياً (IndexedDB). تعذر المزامنة مع Supabase: ${res.warning}`
+          `تم استيراد ${rowsToImport.length.toLocaleString()} صف نشاط ${headerInfo}${skipInfo}${scopeInfo} وحُفظت محلياً (IndexedDB). تعذر المزامنة مع Supabase: ${res.warning}`
         );
       } else {
         showFeedback(
           'success',
-          `تم استيراد ${parsed.rows.length.toLocaleString()} صف نشاط ${headerInfo}${skipInfo} ومزامنتها سحابياً.`
+          `تم استيراد ${rowsToImport.length.toLocaleString()} صف نشاط ${headerInfo}${skipInfo}${scopeInfo} ومزامنتها سحابياً.`
         );
       }
       setProjPage(1);
@@ -471,7 +515,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
   const handleMaterialsExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !canMutate) return;
+    if (!file || !canMutateGlobal) return;
     try {
       const buf = await file.arrayBuffer();
       const parsed = parseMaterialsCatalogExcel(buf);
@@ -499,7 +543,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
   const handleRatesExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || !canMutate) return;
+    if (!file || !canMutateGlobal) return;
     try {
       const buf = await file.arrayBuffer();
       const parsed = parseConsumptionRatesExcel(buf);
@@ -519,7 +563,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
 
   const handleAddNewRate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canMutate) return;
+    if (!canMutateGlobal) return;
     const code = cleanWriteOffCodeDisplay(newRateForm.writeOffCode);
     if (!code) {
       showFeedback('error', 'يرجى إدخال رقم الشطب.');
@@ -553,7 +597,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
   };
 
   const handleSaveEditedRate = async () => {
-    if (!canMutate || !editRateDraft) return;
+    if (!canMutateGlobal || !editRateDraft) return;
     await saveRate(editRateDraft);
     setEditingRateId(null);
     setEditRateDraft(null);
@@ -565,6 +609,17 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
     if (!canMutate) return;
     if (!selectedProjectObj) {
       showFeedback('error', 'يرجى اختيار المشروع أولاً.');
+      return;
+    }
+    const perm = checkMutationPermission('add', {
+      executionSectors: selectedProjectObj.executionSectors,
+      regionalSectors: selectedProjectObj.regionalSectors,
+      executionGMs: selectedProjectObj.executionGMs,
+      regionalGMs: selectedProjectObj.regionalGMs,
+      regionalDirectors: selectedProjectObj.regionalDirectors,
+    });
+    if (!perm.allowed) {
+      showFeedback('error', `⛔ ${perm.reason}`);
       return;
     }
     if (!selectedWriteOffCode) {
@@ -707,7 +762,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                 <span>Smart Upload Excel</span>
               </button>
             )}
-            {canMutate && dataSourceLabel === 'indexeddb' && (
+            {canMutateGlobal && dataSourceLabel === 'indexeddb' && (
               <button
                 type="button"
                 onClick={() => {
@@ -951,15 +1006,17 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
 
               {canMutate && (
                 <>
-                  <select
-                    value={importMode}
-                    onChange={(e) => setImportMode(e.target.value as 'replace' | 'merge')}
-                    className="px-2 py-1.5 rounded-xl text-xs font-bold bg-slate-50 border border-slate-200 text-slate-700"
-                    title="Import Mode"
-                  >
-                    <option value="replace">Replace on Import</option>
-                    <option value="merge">Merge on Import</option>
-                  </select>
+                  {hasAllSectorsAccess && (
+                    <select
+                      value={importMode}
+                      onChange={(e) => setImportMode(e.target.value as 'replace' | 'merge')}
+                      className="px-2 py-1.5 rounded-xl text-xs font-bold bg-slate-50 border border-slate-200 text-slate-700"
+                      title="Import Mode"
+                    >
+                      <option value="replace">Replace on Import</option>
+                      <option value="merge">Merge on Import</option>
+                    </select>
+                  )}
                   <button
                     type="button"
                     onClick={() => projectFileInputRef.current?.click()}
@@ -1273,6 +1330,16 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
             onBackToProjects={() => onChangeSubTab('projects')}
             onNavigateToRates={() => onChangeSubTab('rates')}
             onRecordIssuance={async (rec) => {
+              const perm = checkMutationPermission('add', {
+                executionSectors: activeDetailProject.executionSectors,
+                regionalSectors: activeDetailProject.regionalSectors,
+                executionGMs: activeDetailProject.executionGMs,
+                regionalGMs: activeDetailProject.regionalGMs,
+                regionalDirectors: activeDetailProject.regionalDirectors,
+              });
+              if (!perm.allowed) {
+                throw new Error(perm.reason || 'غير مصرح بالصرف خارج القطاع.');
+              }
               const res = await addIssuance(rec);
               showFeedback(
                 res.cloudSynced ? 'success' : 'warning',
@@ -1311,7 +1378,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                 <Download className="w-3.5 h-3.5" />
                 <span>Template</span>
               </button>
-              {canMutate && (
+              {canMutateGlobal && (
                 <button
                   type="button"
                   onClick={() => materialFileInputRef.current?.click()}
@@ -1402,7 +1469,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                                 <CheckCircle2 className="w-3 h-3" />
                                 Configured
                               </span>
-                            ) : canMutate ? (
+                            ) : canMutateGlobal ? (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1457,8 +1524,8 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
       {/* ════════════════════════════════════════════════════════════════════ */}
       {activeSubTab === 'rates' && (
         <div className="space-y-4">
-          {/* Add New Rate Card (Editors/Admins Only) */}
-          {canMutate && (
+          {/* Add New Rate Card (Global Editors/Admins Only) */}
+          {canMutateGlobal && (
             <form
               onSubmit={handleAddNewRate}
               className="pbi-card p-4 bg-white border border-slate-200/90 rounded-2xl shadow-xs space-y-3"
@@ -1630,7 +1697,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                     <th className="p-2.5 text-right">Rate / MSAN</th>
                     <th className="p-2.5 text-right">Rate / Passive Node</th>
                     <th className="p-2.5">Notes</th>
-                    {canMutate && <th className="p-2.5 text-center">Actions</th>}
+                    {canMutateGlobal && <th className="p-2.5 text-center">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1745,7 +1812,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                             rate.notes || '—'
                           )}
                         </td>
-                        {canMutate && (
+                        {canMutateGlobal && (
                           <td className="p-2.5 text-center whitespace-nowrap">
                             {isEditing ? (
                               <div className="inline-flex items-center gap-1">
@@ -2129,7 +2196,14 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                           <td className="p-2.5 text-center">
                             <button
                               type="button"
-                              onClick={() => void deleteIssuance(rec.id)}
+                              onClick={() => {
+                                const perm = checkMutationPermission('delete', rec);
+                                if (!perm.allowed) {
+                                  showFeedback('error', `⛔ ${perm.reason}`);
+                                  return;
+                                }
+                                void deleteIssuance(rec.id);
+                              }}
                               className="p-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 cursor-pointer"
                               title="Delete Issuance"
                             >
