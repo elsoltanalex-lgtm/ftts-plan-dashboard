@@ -5,6 +5,7 @@ import {
   parseCompanyStockExcel,
   parseConsumptionRatesExcel,
   parseIssuedMaterialsExcel,
+  parseSmartFiberizationWorkbook,
 } from '../fiberizationExcelService';
 import {
   buildReconciliationRollup,
@@ -111,6 +112,24 @@ describe('Governance Excel Parsers (Stock, Allocation, Issued Materials, Rates w
     expect(res.usedZeroBaselineFallback).toBe(false);
     expect(res.skippedRows).toBe(2);
     expect(res.diagnosticMessage).toContain('وتخطي 1 صف بدون كميات/مشروع و1 صف بدون رقم شطب');
+  });
+
+  it('auto-detects Allocation Sheet & Company Stock via parseSmartFiberizationWorkbook', () => {
+    const allocBuf = aoaToArrayBuffer('العامريه تحالف الكابلات ', [
+      ['رقم الشطب', 'أسم _الصنف', 'الوحده', 'اسم الشركه', 'اجمالى التخطيط', 'اجمالي ما تم صرفه ', 'منصرف على اعمال تم تنفيذها طبقا Fieldbook '],
+      ['007/005/1451', 'كابل فيبر 4 فرعة ABF', '( متر )', 'تحالف الكابلات', 60000, 30000, 18000],
+    ]);
+    const smartAlloc = parseSmartFiberizationWorkbook(allocBuf);
+    expect(smartAlloc.allocationResult?.records).toHaveLength(1);
+    expect(smartAlloc.materialsResult).toBeUndefined();
+
+    const stockBuf = aoaToArrayBuffer('رصيد الشركة', [
+      ['رقم الشطب', 'أسم _الصنف', 'الوحده', 'رصيد الشركة', 'اسم الشركه'],
+      ['007/005/1451', 'كابل فيبر 4 فرعة ABF', '( متر )', 15000, 'تحالف الكابلات'],
+    ]);
+    const smartStock = parseSmartFiberizationWorkbook(stockBuf);
+    expect(smartStock.stockResult?.records).toHaveLength(1);
+    expect(smartStock.materialsResult).toBeUndefined();
   });
 
   it('parses Issued Materials ("يوميات 2026") stripping Tatweel and filtering Fiberization rows', () => {

@@ -475,11 +475,8 @@ export function useFiberizationAPI() {
       setMissingCloudTables(missing);
 
       const nonMissingErr = diagnoses.find((d) => d.kind !== 'missing_table');
-      setCloudError(
-        nonMissingErr
-          ? nonMissingErr.friendlyMessage
-          : diagnoses[0]?.friendlyMessage || null
-      );
+      // Missing Supabase tables are handled gracefully via IndexedDB local persistence without showing UI error banners.
+      setCloudError(nonMissingErr ? nonMissingErr.friendlyMessage : null);
 
       let anySynced = false;
 
@@ -548,6 +545,9 @@ export function useFiberizationAPI() {
     void fetchAll();
   }, [fetchAll]);
 
+  const toCloudWarning = (diagnosis?: SupabaseErrorDiagnosis): string | undefined =>
+    diagnosis && diagnosis.kind !== 'missing_table' ? diagnosis.friendlyMessage : undefined;
+
   const applyCloudWriteDiagnostics = useCallback((table: string, diagnosis?: SupabaseErrorDiagnosis) => {
     if (!diagnosis) {
       setCloudError(null);
@@ -556,10 +556,12 @@ export function useFiberizationAPI() {
       return;
     }
     setCloudSynced(false);
-    setCloudError(diagnosis.friendlyMessage);
     if (diagnosis.kind === 'missing_table') {
+      setCloudError(null);
       setMissingCloudTables((prev) => (prev.includes(table) ? prev : [...prev, table]));
+      return;
     }
+    setCloudError(diagnosis.friendlyMessage);
   }, []);
 
   const importProjects = useCallback(
@@ -598,7 +600,7 @@ export function useFiberizationAPI() {
       return {
         success: true,
         cloudSynced: res.ok,
-        warning: res.diagnosis?.friendlyMessage,
+        warning: toCloudWarning(res.diagnosis),
       };
     },
     [projects, applyCloudWriteDiagnostics]
@@ -646,7 +648,7 @@ export function useFiberizationAPI() {
       return {
         success: true,
         cloudSynced: res.ok,
-        warning: res.diagnosis?.friendlyMessage,
+        warning: toCloudWarning(res.diagnosis),
       };
     },
     [materials, applyCloudWriteDiagnostics]
@@ -700,7 +702,7 @@ export function useFiberizationAPI() {
         details: `تحديث معدل استهلاك الصنف (${cleaned.itemName}) [${cleaned.technology}]: MSAN=${cleaned.ratePerMsan}, Passive=${cleaned.ratePerPassiveNode}`,
       });
 
-      return { success: true, cloudSynced: !error, warning: diagnosis?.friendlyMessage };
+      return { success: true, cloudSynced: !error, warning: toCloudWarning(diagnosis) };
     },
     [applyCloudWriteDiagnostics]
   );
@@ -737,7 +739,7 @@ export function useFiberizationAPI() {
       }));
       const res = await replaceOrUpsertInBatches(TABLES.RATES, dbPayload, mode);
       applyCloudWriteDiagnostics(TABLES.RATES, res.diagnosis);
-      return { success: true, cloudSynced: res.ok, warning: res.diagnosis?.friendlyMessage };
+      return { success: true, cloudSynced: res.ok, warning: toCloudWarning(res.diagnosis) };
     },
     [rates, applyCloudWriteDiagnostics]
   );
@@ -752,7 +754,7 @@ export function useFiberizationAPI() {
       const { error } = await supabaseFallback.from(TABLES.RATES).delete().eq('id', rateId);
       const diagnosis = error ? diagnoseSupabaseError(TABLES.RATES, error) : undefined;
       applyCloudWriteDiagnostics(TABLES.RATES, diagnosis);
-      return { success: true, cloudSynced: !error, warning: diagnosis?.friendlyMessage };
+      return { success: true, cloudSynced: !error, warning: toCloudWarning(diagnosis) };
     },
     [applyCloudWriteDiagnostics]
   );
@@ -814,7 +816,7 @@ export function useFiberizationAPI() {
         details: `صرف كمية ${cleaned.issuedQty} ${cleaned.unit} من (${cleaned.itemName}) لمشروع ${cleaned.projectLongCode}`,
       });
 
-      return { success: true, cloudSynced: !error, warning: diagnosis?.friendlyMessage };
+      return { success: true, cloudSynced: !error, warning: toCloudWarning(diagnosis) };
     },
     [applyCloudWriteDiagnostics]
   );
@@ -829,7 +831,7 @@ export function useFiberizationAPI() {
       const { error } = await supabaseFallback.from(TABLES.ISSUANCES).delete().eq('id', issuanceId);
       const diagnosis = error ? diagnoseSupabaseError(TABLES.ISSUANCES, error) : undefined;
       applyCloudWriteDiagnostics(TABLES.ISSUANCES, diagnosis);
-      return { success: true, cloudSynced: !error, warning: diagnosis?.friendlyMessage };
+      return { success: true, cloudSynced: !error, warning: toCloudWarning(diagnosis) };
     },
     [applyCloudWriteDiagnostics]
   );
@@ -883,7 +885,7 @@ export function useFiberizationAPI() {
         details: `استيراد ${newRows.length} حركة صرف من بيان المهمات المنصرفة (${mode === 'replace' ? 'استبدال' : 'دمج'})`,
       });
 
-      return { success: true, cloudSynced: res.ok, warning: res.diagnosis?.friendlyMessage };
+      return { success: true, cloudSynced: res.ok, warning: toCloudWarning(res.diagnosis) };
     },
     [issuances, applyCloudWriteDiagnostics]
   );
@@ -933,7 +935,7 @@ export function useFiberizationAPI() {
         details: `استيراد ${newRecords.length} سجل رصيد الشركة (${mode === 'replace' ? 'استبدال' : 'دمج'})`,
       });
 
-      return { success: true, cloudSynced: res.ok, warning: res.diagnosis?.friendlyMessage };
+      return { success: true, cloudSynced: res.ok, warning: toCloudWarning(res.diagnosis) };
     },
     [companyStock, applyCloudWriteDiagnostics]
   );
@@ -999,7 +1001,7 @@ export function useFiberizationAPI() {
         details: `استيراد ${newRecords.length} سجل تخصيص من شيت التخصيص (${mode === 'replace' ? 'استبدال' : 'دمج'})`,
       });
 
-      return { success: true, cloudSynced: res.ok, warning: res.diagnosis?.friendlyMessage };
+      return { success: true, cloudSynced: res.ok, warning: toCloudWarning(res.diagnosis) };
     },
     [allocations, applyCloudWriteDiagnostics]
   );

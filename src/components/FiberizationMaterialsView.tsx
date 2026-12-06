@@ -494,13 +494,51 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
         }
       }
 
-      if (warnings.length > 0) {
-        showFeedback(
-          'warning',
-          `${messages.join(' | ')} — تم الحفظ في المتصفح (IndexedDB)، ولكن تعذر الحفظ في Supabase: ${warnings[0]}`
-        );
+      if (smart.allocationResult) {
+        if (!hasAllSectorsAccess) {
+          warnings.push('استيراد شيت التخصيص متاح لحسابات الإدارة والقطاعات الشاملة فقط.');
+        } else {
+          const res = await importAllocations(smart.allocationResult.records, importMode);
+          messages.push(
+            `شيت التخصيص (${smart.allocationResult.sheetName}): ${smart.allocationResult.records.length.toLocaleString()} سجل`
+          );
+          if (smart.allocationResult.diagnosticMessage) {
+            warnings.push(smart.allocationResult.diagnosticMessage);
+          }
+          if (res.warning) warnings.push(res.warning);
+        }
+      }
+
+      if (smart.stockResult) {
+        if (!hasAllSectorsAccess) {
+          warnings.push('استيراد رصيد الشركة متاح لحسابات الإدارة والقطاعات الشاملة فقط.');
+        } else {
+          const res = await importCompanyStock(smart.stockResult.records, importMode);
+          messages.push(
+            `رصيد الشركة (${smart.stockResult.sheetName}): ${smart.stockResult.records.length.toLocaleString()} سجل`
+          );
+          if (res.warning) warnings.push(res.warning);
+        }
+      }
+
+      if (smart.issuancesResult) {
+        if (!hasAllSectorsAccess) {
+          warnings.push('استيراد بيان المنصرف متاح لحسابات الإدارة والقطاعات الشاملة فقط.');
+        } else {
+          const res = await importIssuances(smart.issuancesResult.issuances, importMode);
+          messages.push(
+            `بيان المهمات المنصرفة (${smart.issuancesResult.sheetName}): ${smart.issuancesResult.issuances.length.toLocaleString()} حركة`
+          );
+          if (res.warning) warnings.push(res.warning);
+        }
+      }
+
+      if (warnings.length > 0 && messages.length === 0) {
+        showFeedback('warning', warnings.join(' | '));
+      } else if (warnings.length > 0) {
+        showFeedback('warning', `${messages.join(' | ')} — ${warnings[0]}`);
       } else {
-        showFeedback('success', `${messages.join(' | ')} — تم الحفظ والمزامنة مع Supabase بنجاح.`);
+        showFeedback('success', `✅ ${messages.join(' | ')} — تم الاستيراد والحفظ بنجاح.`);
       }
     } catch (err: any) {
       showFeedback('error', err?.message || 'فشل قراءة ملف الإكسيل.');
@@ -533,15 +571,15 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
       const skipInfo = parsed.skippedRows > 0 ? `، تم تخطي ${parsed.skippedRows} صف فارغ/بدون كود` : '';
       const scopeInfo = blockedOutOfScope > 0 ? `، تم استبعاد ${blockedOutOfScope} صف خارج قطاعك` : '';
       const headerInfo = `(شيت "${parsed.sheetName}"، صف العناوين #${parsed.headerRowNumber})`;
-      if (!res.cloudSynced && res.warning) {
+      if (res.warning) {
         showFeedback(
           'warning',
-          `تم استيراد ${rowsToImport.length.toLocaleString()} صف نشاط ${headerInfo}${skipInfo}${scopeInfo} وحُفظت محلياً (IndexedDB). تعذر المزامنة مع Supabase: ${res.warning}`
+          `تم استيراد ${rowsToImport.length.toLocaleString()} صف نشاط ${headerInfo}${skipInfo}${scopeInfo}: ${res.warning}`
         );
       } else {
         showFeedback(
           'success',
-          `تم استيراد ${rowsToImport.length.toLocaleString()} صف نشاط ${headerInfo}${skipInfo}${scopeInfo} ومزامنتها سحابياً.`
+          `✅ تم استيراد ${rowsToImport.length.toLocaleString()} صف نشاط ${headerInfo}${skipInfo}${scopeInfo} وحفظها بنجاح.`
         );
       }
       setProjPage(1);
@@ -561,15 +599,15 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
       const skipInfo = parsed.skippedRows > 0 ? `، تخطي ${parsed.skippedRows} صف` : '';
       const dupInfo = parsed.duplicatesMerged > 0 ? `، دمج ${parsed.duplicatesMerged} مكرر` : '';
       const headerInfo = `(شيت "${parsed.sheetName}"، صف العناوين #${parsed.headerRowNumber})`;
-      if (!res.cloudSynced && res.warning) {
+      if (res.warning) {
         showFeedback(
           'warning',
-          `تم استيراد ${parsed.items.length.toLocaleString()} صنف مهمة ${headerInfo}${skipInfo}${dupInfo} وحُفظت محلياً (IndexedDB). تعذر المزامنة مع Supabase: ${res.warning}`
+          `تم استيراد ${parsed.items.length.toLocaleString()} صنف مهمة ${headerInfo}${skipInfo}${dupInfo}: ${res.warning}`
         );
       } else {
         showFeedback(
           'success',
-          `تم استيراد ${parsed.items.length.toLocaleString()} صنف مهمة ${headerInfo}${skipInfo}${dupInfo} ومزامنتها سحابياً.`
+          `✅ تم استيراد ${parsed.items.length.toLocaleString()} صنف مهمة ${headerInfo}${skipInfo}${dupInfo} وحفظها بنجاح.`
         );
       }
       setMatPage(1);
@@ -586,13 +624,13 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
       const buf = await file.arrayBuffer();
       const parsed = parseConsumptionRatesExcel(buf);
       const res = await importRates(parsed.rates, importMode);
-      if (!res.cloudSynced && res.warning) {
+      if (res.warning) {
         showFeedback(
           'warning',
-          `تم استيراد ${parsed.rates.length} معدل استهلاك محلياً. تعذر المزامنة مع Supabase: ${res.warning}`
+          `تم استيراد ${parsed.rates.length} معدل استهلاك: ${res.warning}`
         );
       } else {
-        showFeedback('success', `تم استيراد ${parsed.rates.length} معدل استهلاك ومزامنتها مع Supabase.`);
+        showFeedback('success', `✅ تم استيراد ${parsed.rates.length} معدل استهلاك وحفظها بنجاح.`);
       }
     } catch (err: any) {
       showFeedback('error', err?.message || 'فشل قراءة ملف معدلات الاستهلاك.');
@@ -804,17 +842,15 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
               className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
                 cloudSynced
                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-amber-50 text-amber-800 border-amber-200'
+                  : 'bg-indigo-50 text-indigo-700 border-indigo-200'
               }`}
             >
               <Database className="w-3.5 h-3.5" />
               {cloudSynced
                 ? 'Supabase Cloud Synced'
-                : missingCloudTables.length > 0
-                  ? 'Local Standby (Run SQL Schema)'
-                  : dataSourceLabel === 'clean'
-                    ? 'Clean Workspace Ready'
-                    : 'Local IndexedDB + Standby'}
+                : dataSourceLabel === 'clean'
+                  ? 'IndexedDB Ready'
+                  : 'Local IndexedDB Saved'}
             </span>
             {!hasAllSectorsAccess && (
               <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200">
@@ -844,42 +880,13 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
           </div>
         </div>
 
-        {(missingCloudTables.length > 0 || cloudError) && (
-          <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3" dir="rtl">
+        {cloudError && (
+          <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-center justify-between gap-3" dir="rtl">
             <div className="flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                {missingCloudTables.length > 0 && (
-                  <div>
-                    <strong>تنبيه قاعدة البيانات السحابية:</strong> الجداول التالية غير منشأة بعد في Supabase (
-                    <span className="font-mono text-[11px]">{missingCloudTables.join(', ')}</span>).
-                    البيانات المرفوعة عبر إكسيل تعمل وتُحفظ محلياً (IndexedDB) لحين تشغيل سكربت SQL.
-                  </div>
-                )}
-                {cloudError && missingCloudTables.length === 0 && (
-                  <div>
-                    <strong>تفاصيل خطأ Supabase:</strong> {cloudError}
-                  </div>
-                )}
+              <div>
+                <strong>ملاحظة المزامنة:</strong> {cloudError}
               </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleCopySql()}
-                className="px-3 py-1.5 rounded-xl text-xs font-extrabold bg-amber-700 hover:bg-amber-800 text-white inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
-              >
-                {sqlCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{sqlCopied ? 'تم النسخ ✓' : 'نسخ سكربت SQL'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowSqlModal(true)}
-                className="px-3 py-1.5 rounded-xl text-xs font-bold bg-white hover:bg-amber-100 text-amber-900 border border-amber-300 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Code2 className="w-3.5 h-3.5" />
-                <span>عرض السكربت</span>
-              </button>
             </div>
           </div>
         )}
@@ -1545,7 +1552,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
               }
               const res = await addIssuance(rec);
               showFeedback(
-                res.cloudSynced ? 'success' : 'warning',
+                res.warning ? 'warning' : 'success',
                 `تم تسجيل صرف (${rec.issuedQty} ${rec.unit}) لمشروع ${rec.projectLongCode}${res.warning ? ` — ${res.warning}` : ''}`
               );
             }}

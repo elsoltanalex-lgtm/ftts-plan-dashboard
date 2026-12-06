@@ -710,12 +710,16 @@ export interface SmartWorkbookParseResult {
   projectsResult?: ParseFiberizationResult;
   materialsResult?: ParseMaterialsResult;
   ratesResult?: ParseRatesResult;
+  allocationResult?: ParseAllocationResult;
+  stockResult?: ParseCompanyStockResult;
+  issuancesResult?: ParseIssuedMaterialsResult;
   inspectedSheets: string[];
 }
 
 /**
  * Inspects every sheet of an uploaded Excel workbook and extracts whichever datasets
- * are present (Fiberization2 projects, بيان المهمات بأرقام الشطب materials, Consumption Rates).
+ * are present (Fiberization2 projects, شيت التخصيص allocations, رصيد الشركة stock,
+ * بيان المهمات المنصرفة issuances, بيان المهمات بأرقام الشطب materials, Consumption Rates).
  */
 export function parseSmartFiberizationWorkbook(buffer: ArrayBuffer): SmartWorkbookParseResult {
   const wb = XLSX.read(buffer, { type: 'array' });
@@ -726,6 +730,9 @@ export function parseSmartFiberizationWorkbook(buffer: ArrayBuffer): SmartWorkbo
   let projectsResult: ParseFiberizationResult | undefined;
   let materialsResult: ParseMaterialsResult | undefined;
   let ratesResult: ParseRatesResult | undefined;
+  let allocationResult: ParseAllocationResult | undefined;
+  let stockResult: ParseCompanyStockResult | undefined;
+  let issuancesResult: ParseIssuedMaterialsResult | undefined;
 
   for (const sheetName of wb.SheetNames) {
     const ws = wb.Sheets[sheetName];
@@ -739,6 +746,51 @@ export function parseSmartFiberizationWorkbook(buffer: ArrayBuffer): SmartWorkbo
         if (res.rows.length > 0) {
           projectsResult = res;
           continue;
+        }
+      }
+    }
+
+    if (!allocationResult) {
+      const allocHeader = findBestHeaderBlock(aoa, ALLOCATION_HEADER_KEYWORDS, allocationPredicate);
+      if (allocHeader) {
+        try {
+          const res = parseAllocationSheetExcel(buffer, { forcedSheetName: sheetName });
+          if (res.records.length > 0) {
+            allocationResult = res;
+            continue;
+          }
+        } catch {
+          // continue checking other specialized schemas
+        }
+      }
+    }
+
+    if (!stockResult) {
+      const stkHeader = findBestHeaderBlock(aoa, STOCK_HEADER_KEYWORDS, stockPredicate);
+      if (stkHeader) {
+        try {
+          const res = parseCompanyStockExcel(buffer, { forcedSheetName: sheetName });
+          if (res.records.length > 0) {
+            stockResult = res;
+            continue;
+          }
+        } catch {
+          // continue
+        }
+      }
+    }
+
+    if (!issuancesResult) {
+      const issHeader = findBestHeaderBlock(aoa, ISSUANCES_HEADER_KEYWORDS, issuancesPredicate);
+      if (issHeader) {
+        try {
+          const res = parseIssuedMaterialsExcel(buffer, { forcedSheetName: sheetName });
+          if (res.issuances.length > 0) {
+            issuancesResult = res;
+            continue;
+          }
+        } catch {
+          // continue
         }
       }
     }
@@ -769,9 +821,16 @@ export function parseSmartFiberizationWorkbook(buffer: ArrayBuffer): SmartWorkbo
     }
   }
 
-  if (!projectsResult && !materialsResult && !ratesResult) {
+  if (
+    !projectsResult &&
+    !materialsResult &&
+    !ratesResult &&
+    !allocationResult &&
+    !stockResult &&
+    !issuancesResult
+  ) {
     throw new Error(
-      `لم يتم التعرف على أعمدة Fiberization2 أو بيان المهمات بأرقام الشطب في أي من الأوراق: [${wb.SheetNames.join(', ')}].`
+      `لم يتم التعرف على أعمدة Fiberization2 أو التخصيص أو الرصيد أو المهمات في أي من الأوراق: [${wb.SheetNames.join(', ')}].`
     );
   }
 
@@ -779,6 +838,9 @@ export function parseSmartFiberizationWorkbook(buffer: ArrayBuffer): SmartWorkbo
     projectsResult,
     materialsResult,
     ratesResult,
+    allocationResult,
+    stockResult,
+    issuancesResult,
     inspectedSheets: wb.SheetNames,
   };
 }
