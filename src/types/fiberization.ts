@@ -289,6 +289,7 @@ export interface ReconciliationFilterOptions {
   varianceFilter?: 'ALL' | 'SURPLUS' | 'DEFICIT' | 'BALANCED';
   assumedMonthlyCabinetsPace?: number;
   stockHoldMonthsThreshold?: number;
+  unexecutedCustodyHoldPct?: number;
 }
 
 export interface IssuanceEligibilityDecision {
@@ -328,8 +329,12 @@ export interface ReconciliationRow {
   transferOutQty: number;
   netIssuedQty: number;
   fieldbookUsedQty: number;
+  hasFieldbookBaseline: boolean;
+  executionBaselineSource: 'fieldbook' | 'cabinet_rate';
   cabinetExecutedEquivalentQty: number;
   effectiveExecutedQty: number;
+  fieldbookVsRateVarianceQty: number;
+  unexecutedCustodyPct: number;
   companyStockQty: number;
   remainingWithCompanyQty: number;
   plusMinusVarianceQty: number;

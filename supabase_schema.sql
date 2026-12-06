@@ -552,6 +552,16 @@ CREATE TABLE IF NOT EXISTS public.project_material_allocations (
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE public.project_material_allocations ADD COLUMN IF NOT EXISTS execution_departments TEXT DEFAULT '';
+ALTER TABLE public.project_material_allocations ADD COLUMN IF NOT EXISTS planned_qty NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE public.project_material_allocations ADD COLUMN IF NOT EXISTS issued_qty NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE public.project_material_allocations ADD COLUMN IF NOT EXISTS transfer_in_qty NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE public.project_material_allocations ADD COLUMN IF NOT EXISTS transfer_out_qty NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE public.project_material_allocations ADD COLUMN IF NOT EXISTS fieldbook_used_qty NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE public.project_material_allocations ADD COLUMN IF NOT EXISTS net_balance NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE public.project_material_allocations ADD COLUMN IF NOT EXISTS remaining_with_company NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE public.project_material_allocations ADD COLUMN IF NOT EXISTS requested_qty NUMERIC NOT NULL DEFAULT 0;
+
 CREATE INDEX IF NOT EXISTS idx_allocations_project_long_code ON public.project_material_allocations(project_long_code);
 CREATE INDEX IF NOT EXISTS idx_allocations_project_number ON public.project_material_allocations(project_number);
 CREATE INDEX IF NOT EXISTS idx_allocations_company ON public.project_material_allocations(company);

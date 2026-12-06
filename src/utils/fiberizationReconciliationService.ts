@@ -110,8 +110,10 @@ export interface AtomicReconciliationFact {
   transferOutQty: number;
   netIssuedQty: number;
   fieldbookUsedQty: number;
+  hasFieldbookBaseline: boolean;
   cabinetExecutedEquivalentQty: number;
   effectiveExecutedQty: number;
+  fieldbookVsRateVarianceQty: number;
   requestedQty: number;
   remainingWithCompanyOverride?: number;
   monthlyBurnRateQty: number;
@@ -143,6 +145,10 @@ export function evaluateIssuanceEligibility(params: {
   quotaAllowedQty: number;
   remainingAllowedQuotaQty: number;
   plusMinusVarianceQty: number;
+  netIssuedQty?: number;
+  fieldbookUsedQty?: number;
+  remainingWithCompanyQty?: number;
+  hasFieldbookBaseline?: boolean;
   plannedPassive: number;
   achievedPassive: number;
   plannedMsan: number;
@@ -150,12 +156,18 @@ export function evaluateIssuanceEligibility(params: {
   companyStockQty: number;
   monthsOfCover: number | null;
   stockHoldMonthsThreshold?: number;
+  unexecutedCustodyHoldPct?: number;
 }): IssuanceEligibilityDecision {
   const thresholdMonths = params.stockHoldMonthsThreshold ?? 3;
+  const custodyHoldPct = params.unexecutedCustodyHoldPct ?? 25;
   const remainingCabinets =
     Math.max(0, params.plannedPassive - params.achievedPassive) +
     Math.max(0, params.plannedMsan - params.achievedMsan);
   const hasCabinetsPlan = params.plannedPassive + params.plannedMsan > 0;
+  const netIssued = params.netIssuedQty ?? 0;
+  const fieldbookUsed = params.fieldbookUsedQty ?? 0;
+  const custodyQty = params.remainingWithCompanyQty ?? params.plusMinusVarianceQty;
+  const custodyPct = netIssued > 0 ? round2((Math.max(0, custodyQty) / netIssued) * 100) : 0;
 
   if (params.quotaAllowedQty <= 0 && params.plannedMaterialQty <= 0) {
     return {
@@ -168,11 +180,30 @@ export function evaluateIssuanceEligibility(params: {
   }
 
   if (params.remainingAllowedQuotaQty <= 0) {
+    const custodyNote =
+      custodyQty > 0
+        ? ` | المتبقي طرف الشركة: ${round2(custodyQty).toLocaleString()} (${custodyPct}%)`
+        : '';
     return {
       status: 'HOLD',
-      labelAr: 'لا يُصرف (إيقاف)',
-      labelEn: 'HOLD (Quota Exhausted)',
-      reasonAr: `تم استنفاد الحصة التخطيطية بالكامل (المتبقي المسموح: ${round2(params.remainingAllowedQuotaQty).toLocaleString()}).`,
+      labelAr: 'يُراجع — تجاوز الحصة',
+      labelEn: 'HOLD (Quota Exceeded)',
+      reasonAr: `يُراجع — تم استنفاد أو تجاوز الحصة المسموح بها (المتبقي المسموح: ${round2(params.remainingAllowedQuotaQty).toLocaleString()}${custodyNote}).`,
+      allowedToDrawQty: 0,
+    };
+  }
+
+  if (
+    custodyQty > 0 &&
+    netIssued > 0 &&
+    custodyPct >= custodyHoldPct &&
+    (params.hasFieldbookBaseline || fieldbookUsed > 0)
+  ) {
+    return {
+      status: 'HOLD',
+      labelAr: 'يُراجع — يوجد رصيد غير منفذ بالـ Fieldbook',
+      labelEn: `HOLD (${custodyPct}% Unexecuted Custody)`,
+      reasonAr: `يُراجع — يوجد رصيد غير منفذ بالـ Fieldbook طرف الشركة بمقدار ${round2(custodyQty).toLocaleString()} (${custodyPct}% من صافي المنصرف ${round2(netIssued).toLocaleString()} مقابل منفذ ${round2(fieldbookUsed).toLocaleString()}).`,
       allowedToDrawQty: 0,
     };
   }
@@ -197,7 +228,7 @@ export function evaluateIssuanceEligibility(params: {
       status: 'HOLD',
       labelAr: 'لا يُصرف (رصيد كافٍ)',
       labelEn: `HOLD (≥ ${thresholdMonths}M Cover)`,
-      reasonAr: `الرصيد المتاح (${params.companyStockQty > 0 ? 'رصيد الشركة' : 'فائض المنصرف بالموقع'}) يكفي لمدة ${round2(params.monthsOfCover)} شهراً (أكبر من حد الإيقاف ${thresholdMonths} أشهر).`,
+      reasonAr: `الرصيد المتاح (${params.companyStockQty > 0 ? 'رصيد الشركة' : 'فائض طرف الشركة غير المنفذ'}) يكفي لمدة ${round2(params.monthsOfCover)} شهراً (أكبر من حد الإيقاف ${thresholdMonths} أشهر).`,
       allowedToDrawQty: 0,
     };
   }
@@ -207,7 +238,7 @@ export function evaluateIssuanceEligibility(params: {
       status: 'ALLOWED',
       labelAr: 'مسموح بالصرف (عجز منفذ)',
       labelEn: 'ALLOWED (Earned Deficit)',
-      reasonAr: `يوجد استحقاق/عجز فعلي بمقدار ${round2(Math.abs(params.plusMinusVarianceQty)).toLocaleString()} طبقاً للكبائن المحققة، والمتبقي من الحصة ${round2(params.remainingAllowedQuotaQty).toLocaleString()}.`,
+      reasonAr: `يوجد استحقاق/عجز فعلي بمقدار ${round2(Math.abs(params.plusMinusVarianceQty)).toLocaleString()} طبقاً للـ Fieldbook/المنفذ، والمتبقي من الحصة ${round2(params.remainingAllowedQuotaQty).toLocaleString()}.`,
       allowedToDrawQty: round4(params.remainingAllowedQuotaQty),
     };
   }
@@ -216,7 +247,7 @@ export function evaluateIssuanceEligibility(params: {
     status: 'ALLOWED',
     labelAr: 'مسموح بالصرف',
     labelEn: 'ALLOWED',
-    reasonAr: `المتبقي المسموح بالصرف ${round2(params.remainingAllowedQuotaQty).toLocaleString()}${params.monthsOfCover !== null ? ` (تغطية المخزون الحالية ${round2(params.monthsOfCover)} شهر)` : ''}.`,
+    reasonAr: `المتبقي المسموح بالصرف ${round2(params.remainingAllowedQuotaQty).toLocaleString()}${custodyQty > 0 ? ` | المتبقي طرف الشركة (Fieldbook): ${round2(custodyQty).toLocaleString()}` : ''}${params.monthsOfCover !== null ? ` (تغطية ${round2(params.monthsOfCover)} شهر)` : ''}.`,
     allowedToDrawQty: round4(params.remainingAllowedQuotaQty),
   };
 }
@@ -341,8 +372,15 @@ export function buildReconciliationFacts(
       const issuedGrossQty = allocIssuedQty > 0 ? Math.max(allocIssuedQty, ledgerIssuedQty) : ledgerIssuedQty;
       const netIssuedQty = round4(issuedGrossQty + transferInQty - transferOutQty);
 
-      const effectiveExecutedQty =
-        cabinetExecutedEquivalentQty > 0 ? cabinetExecutedEquivalentQty : fieldbookUsedQty;
+      // Fieldbook executed quantity ("منصرف على اعمال تم تنفيذها طبقا Fieldbook") is the PRIMARY execution baseline
+      const hasFieldbookBaseline = matchedAlloc.length > 0 || fieldbookUsedQty > 0;
+      const effectiveExecutedQty = hasFieldbookBaseline
+        ? fieldbookUsedQty
+        : cabinetExecutedEquivalentQty;
+      const fieldbookVsRateVarianceQty =
+        hasFieldbookBaseline && (ratePerPassive > 0 || ratePerMsan > 0)
+          ? round4(fieldbookUsedQty - cabinetExecutedEquivalentQty)
+          : 0;
 
       // Burn rate estimate for this fact
       const distinctMonths = new Set(matchedIss.map(getMonthKeyFromIssuance).filter(Boolean)).size;
@@ -400,8 +438,10 @@ export function buildReconciliationFacts(
         transferOutQty,
         netIssuedQty,
         fieldbookUsedQty,
+        hasFieldbookBaseline,
         cabinetExecutedEquivalentQty,
         effectiveExecutedQty,
+        fieldbookVsRateVarianceQty,
         requestedQty,
         monthlyBurnRateQty,
       });
@@ -434,6 +474,7 @@ export function buildReconciliationFacts(
 
     const issuedGrossQty = allocIssuedQty > 0 ? Math.max(allocIssuedQty, ledgerIssuedQty) : ledgerIssuedQty;
     const netIssuedQty = round4(issuedGrossQty + transferInQty - transferOutQty);
+    const hasFieldbookBaseline = matchedAlloc.length > 0 || fieldbookUsedQty > 0;
     const effectiveExecutedQty = fieldbookUsedQty;
 
     const distinctMonths = new Set(matchedIss.map(getMonthKeyFromIssuance).filter(Boolean)).size;
@@ -481,8 +522,10 @@ export function buildReconciliationFacts(
       transferOutQty,
       netIssuedQty,
       fieldbookUsedQty,
+      hasFieldbookBaseline,
       cabinetExecutedEquivalentQty: 0,
       effectiveExecutedQty,
+      fieldbookVsRateVarianceQty: 0,
       requestedQty,
       monthlyBurnRateQty,
     });
@@ -578,8 +621,10 @@ export function buildReconciliationRollup(
     transferOutQty: number;
     netIssuedQty: number;
     fieldbookUsedQty: number;
+    hasFieldbookBaseline: boolean;
     cabinetExecutedEquivalentQty: number;
     effectiveExecutedQty: number;
+    fieldbookVsRateVarianceQty: number;
     requestedQty: number;
     monthlyBurnRateQty: number;
   }
@@ -614,8 +659,10 @@ export function buildReconciliationRollup(
         transferOutQty: 0,
         netIssuedQty: 0,
         fieldbookUsedQty: 0,
+        hasFieldbookBaseline: false,
         cabinetExecutedEquivalentQty: 0,
         effectiveExecutedQty: 0,
+        fieldbookVsRateVarianceQty: 0,
         requestedQty: 0,
         monthlyBurnRateQty: 0,
       };
@@ -658,8 +705,10 @@ export function buildReconciliationRollup(
     acc.transferOutQty += f.transferOutQty;
     acc.netIssuedQty += f.netIssuedQty;
     acc.fieldbookUsedQty += f.fieldbookUsedQty;
+    if (f.hasFieldbookBaseline) acc.hasFieldbookBaseline = true;
     acc.cabinetExecutedEquivalentQty += f.cabinetExecutedEquivalentQty;
     acc.effectiveExecutedQty += f.effectiveExecutedQty;
+    acc.fieldbookVsRateVarianceQty += f.fieldbookVsRateVarianceQty;
     acc.requestedQty += f.requestedQty;
     acc.monthlyBurnRateQty += f.monthlyBurnRateQty;
   }
@@ -704,8 +753,10 @@ export function buildReconciliationRollup(
           transferOutQty: 0,
           netIssuedQty: 0,
           fieldbookUsedQty: 0,
+          hasFieldbookBaseline: false,
           cabinetExecutedEquivalentQty: 0,
           effectiveExecutedQty: 0,
+          fieldbookVsRateVarianceQty: 0,
           requestedQty: 0,
           monthlyBurnRateQty: 0,
         });
@@ -784,11 +835,18 @@ export function buildReconciliationRollup(
       }
     }
 
+    const unexecutedCustodyPct =
+      netIssuedQty > 0 ? round2((Math.max(0, remainingWithCompanyQty) / netIssuedQty) * 100) : 0;
+
     const decision = evaluateIssuanceEligibility({
       plannedMaterialQty,
       quotaAllowedQty,
       remainingAllowedQuotaQty,
       plusMinusVarianceQty,
+      netIssuedQty,
+      fieldbookUsedQty: round4(acc.fieldbookUsedQty),
+      remainingWithCompanyQty,
+      hasFieldbookBaseline: acc.hasFieldbookBaseline,
       plannedPassive,
       achievedPassive,
       plannedMsan,
@@ -796,6 +854,7 @@ export function buildReconciliationRollup(
       companyStockQty,
       monthsOfCover,
       stockHoldMonthsThreshold: thresholdMonths,
+      unexecutedCustodyHoldPct: filters.unexecutedCustodyHoldPct,
     });
 
     rows.push({
@@ -827,8 +886,12 @@ export function buildReconciliationRollup(
       transferOutQty: round4(acc.transferOutQty),
       netIssuedQty,
       fieldbookUsedQty: round4(acc.fieldbookUsedQty),
+      hasFieldbookBaseline: acc.hasFieldbookBaseline,
+      executionBaselineSource: acc.hasFieldbookBaseline ? 'fieldbook' : 'cabinet_rate',
       cabinetExecutedEquivalentQty: round4(acc.cabinetExecutedEquivalentQty),
       effectiveExecutedQty,
+      fieldbookVsRateVarianceQty: round4(acc.fieldbookVsRateVarianceQty),
+      unexecutedCustodyPct,
       companyStockQty,
       remainingWithCompanyQty,
       plusMinusVarianceQty,

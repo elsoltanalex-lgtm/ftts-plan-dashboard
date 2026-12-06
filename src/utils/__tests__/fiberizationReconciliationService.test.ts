@@ -368,6 +368,41 @@ describe('Reconciliation Engine, Variance (+ / -), Months Cover, Eligibility & M
     }
     expect(FIBERIZATION_SUPABASE_SQL).not.toContain('TRUNCATE TABLE');
     expect(FIBERIZATION_SUPABASE_SQL).not.toContain('DROP TABLE');
+    expect(FIBERIZATION_SUPABASE_SQL).toContain('ALTER TABLE public.project_material_allocations ADD COLUMN IF NOT EXISTS fieldbook_used_qty');
     expect(FIBERIZATION_SUPABASE_SQL).toContain("NOTIFY pgrst, 'reload schema'");
+  });
+
+  it('uses Fieldbook executed qty as primary baseline, detects discrepancy vs cabinet rate, and flags unexecuted custody HOLD', () => {
+    // Project has 5 achieved passive nodes * 6000 = 30000 theoretical rate equivalent,
+    // Allocation has Issued=36000, TransferIn=4000, TransferOut=2000 => NetIssued=38000,
+    // Fieldbook Executed = 14000 => Remaining Custody = 24000 (63.16% >= 25% -> HOLD)
+    // and Fieldbook vs Rate Variance = 14000 - 30000 = -16000.
+    const fbDataset = {
+      ...dataset,
+      stockRecords: [],
+      allocations: [
+        {
+          ...sampleAllocations[0],
+          issuedQty: 36000,
+          transferInQty: 4000,
+          transferOutQty: 2000,
+          fieldbookUsedQty: 14000,
+          netBalance: 38000,
+          remainingWithCompany: 24000,
+        },
+      ],
+    };
+
+    const items = buildReconciliationRollup(fbDataset, 'item', { unexecutedCustodyHoldPct: 25 });
+    const fiber = items.find((r) => r.normalizedWriteOffCode === '007/005/1451')!;
+    expect(fiber.executionBaselineSource).toBe('fieldbook');
+    expect(fiber.effectiveExecutedQty).toBe(14000);
+    expect(fiber.cabinetExecutedEquivalentQty).toBe(30000);
+    expect(fiber.remainingWithCompanyQty).toBe(24000);
+    expect(fiber.fieldbookVsRateVarianceQty).toBe(-16000);
+    expect(fiber.unexecutedCustodyPct).toBeCloseTo(63.16, 1);
+    expect(fiber.eligibilityStatus).toBe('HOLD');
+    expect(fiber.eligibilityLabelAr).toContain('Fieldbook');
+    expect(fiber.eligibilityReasonAr).toContain('24,000');
   });
 });

@@ -80,6 +80,7 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
   const [varianceFilter, setVarianceFilter] = useState<'ALL' | 'SURPLUS' | 'DEFICIT' | 'BALANCED'>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [holdThresholdMonths, setHoldThresholdMonths] = useState<number>(3);
+  const [custodyHoldPct, setCustodyHoldPct] = useState<number>(25);
   const [paceOverride, setPaceOverride] = useState<string>('');
 
   // Quick request checker inside Reconciliation
@@ -144,6 +145,7 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
         eligibilityFilter,
         varianceFilter,
         stockHoldMonthsThreshold: holdThresholdMonths,
+        unexecutedCustodyHoldPct: custodyHoldPct,
         assumedMonthlyCabinetsPace: parsedPace > 0 ? parsedPace : undefined,
       }
     );
@@ -163,6 +165,7 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
     eligibilityFilter,
     varianceFilter,
     holdThresholdMonths,
+    custodyHoldPct,
     paceOverride,
   ]);
 
@@ -170,6 +173,9 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
     let totalPlanned = 0;
     let totalNetIssued = 0;
     let totalExecutedEq = 0;
+    let totalFieldbook = 0;
+    let totalCabinetEq = 0;
+    let totalCustody = 0;
     let totalPlus = 0;
     let totalMinus = 0;
     let totalCompanyStock = 0;
@@ -181,6 +187,9 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
       totalPlanned += r.plannedMaterialQty;
       totalNetIssued += r.netIssuedQty;
       totalExecutedEq += r.effectiveExecutedQty;
+      totalFieldbook += r.fieldbookUsedQty;
+      totalCabinetEq += r.cabinetExecutedEquivalentQty;
+      totalCustody += Math.max(0, r.remainingWithCompanyQty);
       totalCompanyStock += r.companyStockQty;
       monthlyBurnSum += r.monthlyBurnRateQty;
       if (r.plusMinusVarianceQty > 0) totalPlus += r.plusMinusVarianceQty;
@@ -193,6 +202,9 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
       totalPlanned,
       totalNetIssued,
       totalExecutedEq,
+      totalFieldbook,
+      totalCabinetEq,
+      totalCustody,
       netVariance: totalNetIssued - totalExecutedEq,
       totalPlus,
       totalMinus,
@@ -218,6 +230,10 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
       quotaAllowedQty: selectedCheckRow.quotaAllowedQty,
       remainingAllowedQuotaQty: remainingAfterReq,
       plusMinusVarianceQty: selectedCheckRow.plusMinusVarianceQty,
+      netIssuedQty: selectedCheckRow.netIssuedQty,
+      fieldbookUsedQty: selectedCheckRow.fieldbookUsedQty,
+      remainingWithCompanyQty: selectedCheckRow.remainingWithCompanyQty,
+      hasFieldbookBaseline: selectedCheckRow.hasFieldbookBaseline,
       plannedPassive: selectedCheckRow.plannedPassive,
       achievedPassive: selectedCheckRow.achievedPassive,
       plannedMsan: selectedCheckRow.plannedMsan,
@@ -225,9 +241,10 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
       companyStockQty: selectedCheckRow.companyStockQty,
       monthsOfCover: selectedCheckRow.monthsOfCover,
       stockHoldMonthsThreshold: holdThresholdMonths,
+      unexecutedCustodyHoldPct: custodyHoldPct,
     });
     return { req, remainingAfterReq, ...baseDecision };
-  }, [selectedCheckRow, requestedCheckQty, holdThresholdMonths]);
+  }, [selectedCheckRow, requestedCheckQty, holdThresholdMonths, custodyHoldPct]);
 
   const handleDrillDown = (row: ReconciliationRow) => {
     if (level === 'enterprise') {
@@ -276,8 +293,13 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
       'كبائن Passive المحققة': r.achievedPassive,
       'المخطط / الحصة المسموحة': r.plannedMaterialQty,
       'صافي المنصرف (بعد المناقلات)': r.netIssuedQty,
-      'المكافئ المنفذ على الأرض': r.effectiveExecutedQty,
-      'الفرق (+ فائض / - عجز)': r.plusMinusVarianceQty,
+      'المنفذ فعلياً (Fieldbook)': r.fieldbookUsedQty,
+      'المكافئ المتوقع (كبائن × معدل)': r.cabinetExecutedEquivalentQty,
+      'أساس الاحتساب المعتمد': r.executionBaselineSource === 'fieldbook' ? 'Fieldbook' : 'Cabinet Rate',
+      'المتبقي طرف الشركة (عهدة غير منفذة)': r.remainingWithCompanyQty,
+      'نسبة غير المنفذ (%)': r.unexecutedCustodyPct,
+      'فرق Fieldbook مقابل المعدل (+ / -)': r.fieldbookVsRateVarianceQty,
+      'الفرق الصافي (+ فائض / - عجز)': r.plusMinusVarianceQty,
       'المتبقي من الحصة المسموحة': r.remainingAllowedQuotaQty,
       'رصيد الشركة (جرد)': r.companyStockQty,
       'يكفي كام كابينة': r.equivalentCabinetsCovered,
@@ -465,6 +487,18 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
           </label>
 
           <label className="inline-flex items-center gap-2 font-bold">
+            <span>حد المراجعة للعهدة غير المنفذة بالـ Fieldbook (%):</span>
+            <input
+              type="number"
+              min="5"
+              max="100"
+              value={custodyHoldPct}
+              onChange={(e) => setCustodyHoldPct(Math.max(5, Math.min(100, Number(e.target.value) || 25)))}
+              className="w-16 px-2 py-1 rounded-lg border border-slate-200 bg-slate-50 font-mono text-center font-bold"
+            />
+          </label>
+
+          <label className="inline-flex items-center gap-2 font-bold">
             <span>معدل تنفيذ شهري افتراضي (كابينة/شهر عند غياب السجل):</span>
             <input
               type="number"
@@ -498,11 +532,13 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
         </div>
 
         <div className="pbi-card p-3 bg-white rounded-2xl border border-indigo-200 shadow-xs">
-          <div className="text-[11px] font-bold text-indigo-700">المكافئ المنفذ فعلياً</div>
+          <div className="text-[11px] font-bold text-indigo-700">المنفذ (Fieldbook أولاً)</div>
           <div className="text-lg font-black font-mono text-indigo-900 mt-0.5">
             {formatQtyClean(summaryStats.totalExecutedEq)}
           </div>
-          <div className="text-[10px] text-indigo-500">Achieved Passive × Rate / Fieldbook</div>
+          <div className="text-[10px] text-indigo-600">
+            Fieldbook: {formatQtyClean(summaryStats.totalFieldbook)} | معدل الكابينة: {formatQtyClean(summaryStats.totalCabinetEq)}
+          </div>
         </div>
 
         <div
@@ -512,7 +548,7 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
               : 'bg-rose-50/70 border-rose-200'
           }`}
         >
-          <div className="text-[11px] font-bold text-slate-700">الفرق الصافي (+ / -)</div>
+          <div className="text-[11px] font-bold text-slate-700">المتبقي طرف الشركة / الفرق (+ / -)</div>
           <div
             className={`text-lg font-black font-mono mt-0.5 ${
               summaryStats.netVariance >= 0 ? 'text-emerald-800' : 'text-rose-800'
@@ -521,7 +557,7 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
             {summaryStats.netVariance > 0 ? `+${formatQtyClean(summaryStats.netVariance)}` : formatQtyClean(summaryStats.netVariance)}
           </div>
           <div className="text-[10px] text-slate-500">
-            فائض +{formatQtyClean(summaryStats.totalPlus)} | عجز -{formatQtyClean(summaryStats.totalMinus)}
+            عهدة غير منفذة {formatQtyClean(summaryStats.totalCustody)} | عجز -{formatQtyClean(summaryStats.totalMinus)}
           </div>
         </div>
 
@@ -657,7 +693,9 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
                   <th className="p-2.5 text-left">كبائن Passive (مخطط / محقق)</th>
                   <th className="p-2.5 text-left">المخطط (BOQ)</th>
                   <th className="p-2.5 text-left">صافي المنصرف</th>
-                  <th className="p-2.5 text-left">المكافئ المنفذ</th>
+                  <th className="p-2.5 text-left">منفذ Fieldbook</th>
+                  <th className="p-2.5 text-left">المكافئ بالمعدل</th>
+                  <th className="p-2.5 text-left">المتبقي طرف الشركة</th>
                   <th className="p-2.5 text-left">الفرق (+ / -)</th>
                   <th className="p-2.5 text-left">المتبقي المسموح</th>
                   <th className="p-2.5 text-left">رصيد الشركة</th>
@@ -714,7 +752,29 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
                         )}
                       </td>
                       <td className="p-2.5 text-left font-mono font-bold text-indigo-800 whitespace-nowrap">
-                        {formatQtyClean(row.effectiveExecutedQty)}
+                        <div>{formatQtyClean(row.executionBaselineSource === 'fieldbook' ? row.fieldbookUsedQty : row.effectiveExecutedQty)}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {row.executionBaselineSource === 'fieldbook' ? 'Fieldbook' : 'تقدير بالمعدل'}
+                        </div>
+                      </td>
+                      <td className="p-2.5 text-left font-mono font-semibold text-slate-600 whitespace-nowrap">
+                        {formatQtyClean(row.cabinetExecutedEquivalentQty)}
+                      </td>
+                      <td
+                        className={`p-2.5 text-left font-mono font-extrabold whitespace-nowrap ${
+                          row.remainingWithCompanyQty > 0 && row.unexecutedCustodyPct >= custodyHoldPct
+                            ? 'text-amber-800 bg-amber-50/70'
+                            : row.remainingWithCompanyQty < 0
+                              ? 'text-rose-700'
+                              : 'text-slate-800'
+                        }`}
+                      >
+                        <div>{formatQtyClean(row.remainingWithCompanyQty)}</div>
+                        {row.remainingWithCompanyQty > 0 && row.netIssuedQty > 0 && (
+                          <div className="text-[10px] text-slate-500">
+                            {row.unexecutedCustodyPct}% عهدة
+                          </div>
+                        )}
                       </td>
                       <td
                         className={`p-2.5 text-left font-mono font-black whitespace-nowrap ${
@@ -725,9 +785,21 @@ export const FiberizationReconciliationView: React.FC<FiberizationReconciliation
                               : 'text-slate-600'
                         }`}
                       >
-                        {isSurplus
-                          ? `+${formatQtyClean(row.plusMinusVarianceQty)}`
-                          : formatQtyClean(row.plusMinusVarianceQty)}
+                        <div>
+                          {isSurplus
+                            ? `+${formatQtyClean(row.plusMinusVarianceQty)}`
+                            : formatQtyClean(row.plusMinusVarianceQty)}
+                        </div>
+                        {row.fieldbookVsRateVarianceQty !== 0 && (
+                          <div
+                            className={`text-[10px] font-bold ${
+                              row.fieldbookVsRateVarianceQty > 0 ? 'text-indigo-700' : 'text-amber-700'
+                            }`}
+                            title="فرق Fieldbook مقابل المكافئ المتوقع (كبائن × معدل)"
+                          >
+                            معدل: {row.fieldbookVsRateVarianceQty > 0 ? `+${formatQtyClean(row.fieldbookVsRateVarianceQty)}` : formatQtyClean(row.fieldbookVsRateVarianceQty)}
+                          </div>
+                        )}
                       </td>
                       <td
                         className={`p-2.5 text-left font-mono font-extrabold whitespace-nowrap ${
