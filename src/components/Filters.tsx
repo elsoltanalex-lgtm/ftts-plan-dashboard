@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import type { FilterState, SiteRecord } from '../types/dashboard';
 import { useAuth } from '../context/AuthContext';
-import { getCanonicalSiteSector, toCanonicalSector } from '../utils/sectorPermissions';
+import { getCanonicalSiteSector, toCanonicalSector, normalizeSectorName } from '../utils/sectorPermissions';
 import {
   normalizeEtahaInternalPath,
   normalizeEtahaDeliveryStatus,
@@ -359,7 +359,19 @@ export const Filters: React.FC<FiltersProps> = ({
   activeScope,
 }) => {
   const { user } = useAuth();
-  const isSectorLocked = Boolean(user && user.role !== 'admin' && user.sector !== 'ALL');
+  const userAllowedSectors = useMemo(() => {
+    if (!user || user.role === 'admin') return ['ALL'];
+    const list =
+      Array.isArray(user.allowedSectors) && user.allowedSectors.length > 0
+        ? user.allowedSectors
+        : [user.sector || 'ALL'];
+    return list.map((s) => String(s || '').trim()).filter(Boolean);
+  }, [user]);
+  const hasAllSectorAccess =
+    !user ||
+    user.role === 'admin' ||
+    userAllowedSectors.some((s) => s.toUpperCase() === 'ALL');
+  const isSectorLocked = Boolean(user && !hasAllSectorAccess && userAllowedSectors.length === 1);
   const isEtaha = activeScope === 'ETAHA' || activeScope === 'AVAILABILITY';
 
   // Base dataset: when specific operator is selected, strictly scope to those sites
@@ -400,8 +412,18 @@ export const Filters: React.FC<FiltersProps> = ({
 
   // Level 1: Dynamic Sectors strictly from baseSites (deduplicated & normalized)
   const dynamicSectors = useMemo(() => {
-    if (isSectorLocked && user?.sector) {
-      return [normalizeSectorName(toCanonicalSector(user.sector))];
+    if (isSectorLocked && userAllowedSectors[0]) {
+      const sec = normalizeSectorName(toCanonicalSector(userAllowedSectors[0])) || userAllowedSectors[0];
+      return [sec];
+    }
+    if (!hasAllSectorAccess && userAllowedSectors.length > 0) {
+      return Array.from(
+        new Set(
+          userAllowedSectors
+            .map((sec) => normalizeSectorName(toCanonicalSector(sec)) || sec)
+            .filter(Boolean)
+        )
+      ).sort((a, b) => a.localeCompare(b, 'ar'));
     }
     return Array.from(
       new Set(
@@ -415,7 +437,7 @@ export const Filters: React.FC<FiltersProps> = ({
           .filter((sec) => Boolean(sec) && sec !== 'غير محدد')
       )
     ).sort((a, b) => a.localeCompare(b, 'ar'));
-  }, [baseSites, user, isSectorLocked, isEtaha]);
+  }, [baseSites, isSectorLocked, hasAllSectorAccess, userAllowedSectors, isEtaha]);
 
   // Level 2: Scoped by chosen Sector(s) -> Feeds General Admin
   const sectorScopedSites = useMemo(() => {

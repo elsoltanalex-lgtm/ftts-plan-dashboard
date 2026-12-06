@@ -240,7 +240,7 @@ interface AuthContextType {
   refreshUsers: () => Promise<void>;
   createUser: (input: CreateUserInput) => Promise<{ success: boolean; error?: string }>;
   updateUser: (userId: string, updates: UpdateUserInput) => Promise<{ success: boolean; cloudSynced?: boolean; error?: string }>;
-  changeUserPassword: (userId: string, newPassword: string) => Promise<{ success: boolean; error?: string }>;
+  changeUserPassword: (userId: string, newPassword: string) => Promise<{ success: boolean; cloudSynced?: boolean; error?: string }>;
   deleteUser: (userId: string) => Promise<{ success: boolean; error?: string }>;
   isUserManagementOpen: boolean;
   openUserManagement: () => void;
@@ -772,7 +772,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: true, cloudSynced: synced };
   }, []);
 
-  const changeUserPassword = useCallback(async (userId: string, newPassword: string): Promise<{ success: boolean; error?: string }> => {
+  const changeUserPassword = useCallback(async (userId: string, newPassword: string): Promise<{ success: boolean; cloudSynced?: boolean; error?: string }> => {
     const cleanPass = String(newPassword || '').trim();
     if (cleanPass.length < 4) {
       return { success: false, error: 'كلمة المرور الجديدة يجب ألا تقل عن 4 أحرف' };
