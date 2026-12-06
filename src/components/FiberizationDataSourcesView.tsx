@@ -111,24 +111,36 @@ export const FiberizationDataSourcesView: React.FC<FiberizationDataSourcesViewPr
       let res: SyncResult = { success: true };
       let msg = '';
 
+      let hasDiagnosticWarning = false;
+
       if (kind === 'stock') {
         const parsed = parseCompanyStockExcel(buffer, {
           defaultCompany: defaultCompanyInput.trim() || undefined,
         });
         res = await onImportStock(parsed.records, importMode);
-        msg = `✅ تم استيراد ${parsed.records.length} سجل لرصيد الشركة من شيت "${parsed.sheetName}".`;
+        msg = `✅ تم استيراد ${parsed.records.length} سجل لرصيد الشركة من شيت "${parsed.sheetName}"${parsed.skippedRows > 0 ? ` (تم تخطي ${parsed.skippedRows} صف بدون رقم شطب)` : ''}.`;
         setPreviewTab('stock');
       } else if (kind === 'allocation') {
         const parsed = parseAllocationSheetExcel(buffer, {
           defaultCompany: defaultCompanyInput.trim() || undefined,
         });
         res = await onImportAllocations(parsed.records, importMode);
-        msg = `✅ تم استيراد ${parsed.records.length} سجل تخصيص من شيت "${parsed.sheetName}".`;
+        if (parsed.usedZeroBaselineFallback || parsed.diagnosticMessage) {
+          hasDiagnosticWarning = Boolean(parsed.usedZeroBaselineFallback);
+          msg = `${parsed.usedZeroBaselineFallback ? '⚠️' : '✅'} ${parsed.diagnosticMessage}`;
+        } else {
+          msg = `✅ تم استيراد ${parsed.records.length} سجل تخصيص من شيت "${parsed.sheetName}".`;
+        }
         setPreviewTab('allocation');
       } else if (kind === 'issuances') {
         const parsed = parseIssuedMaterialsExcel(buffer, {
           disbursementFilter: fiberizationOnlyFilter ? 'FIBERIZATION_ONLY' : 'ALL',
         });
+        if (parsed.issuances.length === 0) {
+          throw new Error(
+            `لم يتم العثور على حركات مطابقة في "${parsed.sheetName}" (إجمالي المفحوص: ${parsed.totalScanned}، الأنواع المكتشفة: ${parsed.detectedDisbursementTypes.join(' / ') || 'غير محدد'}). جرّب إلغاء خيار "Fiberization فقط" إذا كانت الحركات مسجلة بنوع آخر.`
+          );
+        }
         res = await onImportIssuances(parsed.issuances, importMode);
         msg = `✅ تم استيراد ${parsed.issuances.length} حركة صرف من "${parsed.sheetName}"${parsed.filteredOutCount > 0 ? ` (تم تصفية ${parsed.filteredOutCount} حركة غير Fiberization)` : ''}.`;
         setPreviewTab('issuances');
@@ -150,7 +162,7 @@ export const FiberizationDataSourcesView: React.FC<FiberizationDataSourcesViewPr
       if (res.warning) {
         onShowFeedback('warning', `${msg} (حُفظ محلياً؛ تحذير سحابي: ${res.warning})`);
       } else {
-        onShowFeedback('success', msg);
+        onShowFeedback(hasDiagnosticWarning ? 'warning' : 'success', msg);
       }
     } catch (err: any) {
       onShowFeedback('error', `⛔ تعذر استيراد الملف: ${err?.message || 'خطأ غير معروف'}`);

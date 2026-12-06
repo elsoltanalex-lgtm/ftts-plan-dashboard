@@ -75,6 +75,44 @@ describe('Governance Excel Parsers (Stock, Allocation, Issued Materials, Rates w
     expect(rec.requestedQty).toBe(6000);
   });
 
+  it('imports zero-baseline Allocation Sheet items ("العامريه تحالف الكابلات") with diagnostic notice instead of returning 0 records', () => {
+    const buf = aoaToArrayBuffer('العامريه تحالف الكابلات ', [
+      ['بيان تخصيص المهمات'],
+      [''],
+      [
+        'رقم الشطب', 'أسم _الصنف', 'الوحده', 'Regional Directors', 'Execution Sectors',
+        'Project Code', 'Project Number', 'اسم الشركه', 'اجمالى التخطيط',
+        'اجمالي ما تم صرفه ', 'مناقلات وارد من مشاريع اخري', 'مناقلات صادر الي مشاريع اخري',
+        'منصرف على اعمال تم تنفيذها طبقا Fieldbook ', 'صافي البند',
+        'المتبقي طرف الشركه علي نفس المشروع',
+      ],
+      ['007/002/0148', 'كابينة باسييف U15', '( وحدة )', '', '', '', '', '', '', '', '', '', '', 0, 0],
+      ['007/005/1449', 'كابينة باسييف SMC 22U', '( وحدة )', '', '', '', '', '', '', '', '', '', '', 0, 0],
+      ['الإجمالي', '', '', '', '', '', '', '', 0, 0, 0, 0, 0, 0, 0],
+    ]);
+
+    const res = parseAllocationSheetExcel(buf, { defaultCompany: 'تحالف الكابلات' });
+    expect(res.records).toHaveLength(2);
+    expect(res.usedZeroBaselineFallback).toBe(true);
+    expect(res.records[0].company).toBe('تحالف الكابلات');
+    expect(res.diagnosticMessage).toContain('كسجلات مبدئية');
+  });
+
+  it('prefers populated Allocation rows and reports skipped blank/missing-code rows in diagnosticMessage', () => {
+    const buf = aoaToArrayBuffer('شيت التخصيص', [
+      ['رقم الشطب', 'اسم الصنف', 'الوحدة', 'المشروع', 'اسم الشركة', 'اجمالى التخطيط', 'اجمالي ما تم صرفه', 'Fieldbook'],
+      ['007/005/1451', 'كابل فيبر 4 فرعة', '( متر )', 'العامرية*1', 'تحالف الكابلات', 60000, 30000, 18000],
+      ['007/002/0148', 'كابينة باسييف U15', '( وحدة )', '', '', 0, 0, 0],
+      ['', 'صف بدون رقم شطب', '', '', '', 10, 0, 0],
+    ]);
+
+    const res = parseAllocationSheetExcel(buf);
+    expect(res.records).toHaveLength(1);
+    expect(res.usedZeroBaselineFallback).toBe(false);
+    expect(res.skippedRows).toBe(2);
+    expect(res.diagnosticMessage).toContain('وتخطي 1 صف بدون كميات/مشروع و1 صف بدون رقم شطب');
+  });
+
   it('parses Issued Materials ("يوميات 2026") stripping Tatweel and filtering Fiberization rows', () => {
     const buf = aoaToArrayBuffer('يوميات 2026', [
       ['الـــــــتـــــــــاريــخ', 'رئاسة قطاعات', 'القطاع', 'نوع الصرف', 'رقم الشطب', 'اســــم الصـــنــف', 'الـــكـــــمــــيـــة', 'رقم المشروع او القرية', 'New'],

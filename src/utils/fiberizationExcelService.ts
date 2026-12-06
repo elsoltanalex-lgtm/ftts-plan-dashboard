@@ -239,7 +239,9 @@ function findBestHeaderBlock(
       }
     }
 
+    const row2HasWriteOffCode = r2.some((c) => /^\s*\d{2,}\/\d{2,}/.test(String(c ?? '')));
     if (
+      !row2HasWriteOffCode &&
       combinedMatched.size >= 2 &&
       requiredPredicate(combinedMatched) &&
       r2Matched.size > 0 &&
@@ -1680,6 +1682,11 @@ export interface ParseCompanyStockResult {
   skippedRows: number;
 }
 
+const isSummaryLabelRow = (val: unknown): boolean => {
+  const s = String(val ?? '').trim().toLowerCase();
+  return s === 'total' || s === 'grand total' || s === 'sum' || s === 'الاجمالي' || s === 'الإجمالي' || s === 'المجموع';
+};
+
 /**
  * Parses Company Physical Stock / Inventory Count ("رصيد الشركة").
  */
@@ -1723,7 +1730,8 @@ export function parseCompanyStockExcel(
     const r = chosenAoa[i];
     if (!Array.isArray(r) || r.every((c) => String(c ?? '').trim() === '')) continue;
 
-    const rawCode = getRowCellByAliases(r, headerMap, ['رقم الشطب', 'Write-Off Code', 'write_off_code']);
+    const rawCode = getRowCellByAliases(r, headerMap, ['رقم الشطب', 'كود الشطب', 'Write-Off Code', 'write_off_code']);
+    if (isSummaryLabelRow(rawCode)) continue;
     const writeOffCode = cleanWriteOffCodeDisplay(rawCode);
     const normalizedWriteOffCode = normalizeWriteOffCode(writeOffCode);
     if (!normalizedWriteOffCode) {
@@ -1732,15 +1740,15 @@ export function parseCompanyStockExcel(
     }
 
     const itemName = String(
-      getRowCellByAliases(r, headerMap, ['أسم _الصنف', 'أسم الصنف', 'اسم الصنف', 'Item Name', 'item_name'])
+      getRowCellByAliases(r, headerMap, ['أسم _الصنف', 'أسم الصنف', 'اسم الصنف', 'الصنف', 'Item Name', 'item_name'])
     ).trim();
     const unit = String(getRowCellByAliases(r, headerMap, ['الوحده', 'الوحدة', 'Unit', 'unit'])).trim() || '( وحدة )';
     const rawCompany = String(
-      getRowCellByAliases(r, headerMap, ['اسم الشركه', 'اسم الشركة', 'Company', 'company'])
+      getRowCellByAliases(r, headerMap, ['اسم الشركه', 'اسم الشركة', 'الشركة', 'Company', 'company'])
     ).trim();
     const company = rawCompany || options?.defaultCompany?.trim() || chosenSheet.trim();
     const stockQty = roundQty(
-      toNumberSafe(getRowCellByAliases(r, headerMap, ['رصيد الشركة', 'رصيد الشركه', 'Company Stock', 'stock_qty', 'الرصيد']))
+      toNumberSafe(getRowCellByAliases(r, headerMap, ['رصيد الشركة', 'رصيد الشركه', 'الرصيد الفعلي', 'Company Stock', 'stock_qty', 'الرصيد']))
     );
     const executionSectors = normalizeSectorName(
       String(getRowCellByAliases(r, headerMap, ['القطاع', 'Execution Sectors', 'execution_sectors', 'Sector'])).trim()
@@ -1765,30 +1773,50 @@ export function parseCompanyStockExcel(
     });
   }
 
+  if (records.length === 0) {
+    throw new Error(
+      `لم يتم العثور على صفوف صالحة في شيت "${chosenSheet}" (تم فحص الصفوف بعد صف العناوين، وتخطي ${skippedRows} صف بدون رقم شطب صالح).`
+    );
+  }
+
   return { records, sheetName: chosenSheet, skippedRows };
 }
 
 const ALLOCATION_HEADER_KEYWORDS = new Set([
-  'رقمالشطب', 'writeoffcode', 'اجماليالتخطيط', 'plannedqty',
-  'اجماليماصرفه', 'اجماليماالصرفه', 'اجمالي ماتمصرفه', 'اجماليمااتمصرفه',
-  'مناقلاتواردممشاريعاخري', 'مناقلاتواردمنمشاريعاخري', 'مناقلاتصادريليمشاريعاخري', 'مناقلاتصادراليمشاريعاخري',
-  'صافيالبند', 'المتبقياطرفالشركهعلينفسالمشروع', 'المتبقياطرفالشركه', 'المتبقيطرفالشركهعلينفسالمشروع',
-  'projectcode', 'projectnumber', 'executionsectors',
+  'رقمالشطب', 'كودالشطب', 'writeoffcode',
+  'اسمالصنف', 'الصنف', 'itemname', 'الوحده', 'unit',
+  'اجماليالتخطيط', 'التخطيط', 'plannedqty',
+  'اجماليماتمصرفه', 'اجماليماصرفه', 'المنصرف', 'totalissued', 'issuedqty',
+  'مناقلاتواردمنمشاريعاخري', 'مناقلاتوارد', 'transferin',
+  'مناقلاتصادراليمشاريعاخري', 'مناقلاتصادر', 'transferout',
+  'منصرفعلياعمالتمتنفيذهاطبقاfieldbook', 'منفذطبقاfieldbook', 'المنفذطبقاfieldbook', 'fieldbook',
+  'صافيالبند', 'netbalance',
+  'المتبقيطرفالشركهعلينفسالمشروع', 'المتبقيطرفالشركه', 'remainingwithcompany',
+  'المطلوبصرفه', 'requestedqty',
+  'projectcode', 'كودالمشروع', 'projectnumber', 'رقمالمشروع', 'projectlongcode', 'المشروع',
+  'اسمالشركه', 'الشركه', 'company', 'executionsectors', 'القطاع', 'regionaldirectors', 'رئاسهالقطاع',
 ]);
 
 const allocationPredicate = (keys: Set<string>) =>
-  (keys.has('رقمالشطب') || keys.has('writeoffcode')) &&
+  (keys.has('رقمالشطب') || keys.has('كودالشطب') || keys.has('writeoffcode')) &&
   (
     keys.has('اجماليالتخطيط') ||
+    keys.has('اجماليماتمصرفه') ||
     keys.has('صافيالبند') ||
     keys.has('المتبقيطرفالشركهعلينفسالمشروع') ||
-    keys.has('plannedqty')
+    keys.has('المتبقيطرفالشركه') ||
+    keys.has('منصرفعلياعمالتمتنفيذهاطبقاfieldbook') ||
+    keys.has('plannedqty') ||
+    keys.has('netbalance') ||
+    keys.has('fieldbook')
   );
 
 export interface ParseAllocationResult {
   records: ProjectAllocationRecord[];
   sheetName: string;
   skippedRows: number;
+  usedZeroBaselineFallback?: boolean;
+  diagnosticMessage?: string;
 }
 
 /**
@@ -1804,9 +1832,11 @@ export function parseAllocationSheetExcel(
     throw new Error('ملف شيت التخصيص لا يحتوي على أي أوراق عمل.');
   }
 
-  const allRecords: ProjectAllocationRecord[] = [];
+  const populatedRecords: ProjectAllocationRecord[] = [];
+  const zeroBaselineRecords: ProjectAllocationRecord[] = [];
   let chosenSheet = options?.forcedSheetName || wb.SheetNames[0];
-  let skippedRows = 0;
+  let skippedMissingCode = 0;
+  let skippedBlankUnpopulated = 0;
   const now = new Date().toISOString();
   const candidates = options?.forcedSheetName ? [options.forcedSheetName] : wb.SheetNames;
   let matchedAnySheet = false;
@@ -1826,32 +1856,33 @@ export function parseAllocationSheetExcel(
       const r = aoa[i];
       if (!Array.isArray(r) || r.every((c) => String(c ?? '').trim() === '')) continue;
 
-      const rawCode = getRowCellByAliases(r, headerMap, ['رقم الشطب', 'Write-Off Code', 'write_off_code']);
+      const rawCode = getRowCellByAliases(r, headerMap, ['رقم الشطب', 'كود الشطب', 'Write-Off Code', 'write_off_code']);
+      if (isSummaryLabelRow(rawCode)) continue;
       const writeOffCode = cleanWriteOffCodeDisplay(rawCode);
       const normalizedWriteOffCode = normalizeWriteOffCode(writeOffCode);
       if (!normalizedWriteOffCode) {
-        skippedRows++;
+        skippedMissingCode++;
         continue;
       }
 
       const itemName = String(
-        getRowCellByAliases(r, headerMap, ['أسم _الصنف', 'أسم الصنف', 'اسم الصنف', 'Item Name'])
+        getRowCellByAliases(r, headerMap, ['أسم _الصنف', 'أسم الصنف', 'اسم الصنف', 'الصنف', 'Item Name', 'item_name'])
       ).trim();
-      const unit = String(getRowCellByAliases(r, headerMap, ['الوحده', 'الوحدة', 'Unit'])).trim() || '( وحدة )';
+      const unit = String(getRowCellByAliases(r, headerMap, ['الوحده', 'الوحدة', 'Unit', 'unit'])).trim() || '( وحدة )';
       const regionalDirectors = normalizeSectorName(
         String(getRowCellByAliases(r, headerMap, ['Regional Directors', 'regional_directors', 'رئاسة القطاع'])).trim()
       );
       const executionSectors = normalizeSectorName(
-        String(getRowCellByAliases(r, headerMap, ['Execution Sectors', 'execution_sectors', 'القطاع'])).trim()
+        String(getRowCellByAliases(r, headerMap, ['Execution Sectors', 'execution_sectors', 'القطاع', 'قطاع التنفيذ'])).trim()
       );
       const executionDepartments = String(
         getRowCellByAliases(r, headerMap, ['Execution Departments', 'الإدارة العامة', 'execution_departments'])
       ).trim();
       const projectCode = String(
-        getRowCellByAliases(r, headerMap, ['Project Code', 'project_code', 'كود المشروع'])
+        getRowCellByAliases(r, headerMap, ['Project Code', 'project_code', 'كود المشروع', 'المشروع'])
       ).trim();
       const projectNumber = String(
-        getRowCellByAliases(r, headerMap, ['Project Number', 'project_number', 'رقم المشروع'])
+        getRowCellByAliases(r, headerMap, ['Project Number', 'project_number', 'رقم المشروع', 'رقم المشروع او القرية'])
       ).trim();
       const rawLongCode = String(
         getRowCellByAliases(r, headerMap, ['Project Long Code', 'project_long_code', 'كود المشروع الطويل'])
@@ -1860,45 +1891,57 @@ export function parseAllocationSheetExcel(
         getRowCellByAliases(r, headerMap, ['Project Name', 'اسم المشروع', 'project_name'])
       ).trim();
       const rawCompany = String(
-        getRowCellByAliases(r, headerMap, ['اسم الشركه', 'اسم الشركة', 'Company', 'company'])
+        getRowCellByAliases(r, headerMap, ['اسم الشركه', 'اسم الشركة', 'الشركة', 'Company', 'company'])
       ).trim();
 
-      const plannedQty = roundQty(toNumberSafe(getRowCellByAliases(r, headerMap, ['اجمالى التخطيط', 'اجمالي التخطيط', 'Planned Qty'])));
-      const issuedQty = roundQty(toNumberSafe(getRowCellByAliases(r, headerMap, ['اجمالي ما تم صرفه', 'اجمالي ما تم صرفه ', 'Total Issued', 'المنصرف'])));
-      const transferInQty = roundQty(toNumberSafe(getRowCellByAliases(r, headerMap, ['مناقلات وارد من مشاريع اخري', 'مناقلات وارد', 'Transfer In'])));
-      const transferOutQty = roundQty(toNumberSafe(getRowCellByAliases(r, headerMap, ['مناقلات صادر الي مشاريع اخري', 'مناقلات صادر', 'Transfer Out'])));
-      const fieldbookUsedQty = roundQty(
-        toNumberSafe(getRowCellByAliases(r, headerMap, ['منصرف على اعمال تم تنفيذها طبقا Fieldbook', 'منصرف على اعمال تم تنفيذها طبقا Fieldbook ', 'Fieldbook']))
+      const plannedQty = roundQty(
+        toNumberSafe(getRowCellByAliases(r, headerMap, ['اجمالى التخطيط', 'اجمالي التخطيط', 'التخطيط', 'Planned Qty', 'planned_qty']))
       );
-      const requestedQty = roundQty(toNumberSafe(getRowCellByAliases(r, headerMap, ['المطلوب صرفه', 'Requested Qty'])));
-
-      // Skip unpopulated blank-template item rows that have neither quantities nor project/company assignment
-      const hasAnyValue =
-        plannedQty !== 0 ||
-        issuedQty !== 0 ||
-        transferInQty !== 0 ||
-        transferOutQty !== 0 ||
-        fieldbookUsedQty !== 0 ||
-        requestedQty !== 0 ||
-        Boolean(projectCode || projectNumber || rawLongCode || rawCompany);
-
-      if (!hasAnyValue) {
-        skippedRows++;
-        continue;
-      }
+      const issuedQty = roundQty(
+        toNumberSafe(getRowCellByAliases(r, headerMap, ['اجمالي ما تم صرفه', 'اجمالي ما تم صرفه ', 'إجمالي ما تم صرفه', 'Total Issued', 'issued_qty', 'المنصرف']))
+      );
+      const transferInQty = roundQty(
+        toNumberSafe(getRowCellByAliases(r, headerMap, ['مناقلات وارد من مشاريع اخري', 'مناقلات وارد', 'Incoming Transfers', 'Transfer In', 'transfer_in_qty']))
+      );
+      const transferOutQty = roundQty(
+        toNumberSafe(getRowCellByAliases(r, headerMap, ['مناقلات صادر الي مشاريع اخري', 'مناقلات صادر', 'Outgoing Transfers', 'Transfer Out', 'transfer_out_qty']))
+      );
+      const fieldbookUsedQty = roundQty(
+        toNumberSafe(
+          getRowCellByAliases(r, headerMap, [
+            'منصرف على اعمال تم تنفيذها طبقا Fieldbook',
+            'منصرف على اعمال تم تنفيذها طبقا Fieldbook ',
+            'منصرف على أعمال تم تنفيذها طبقا Fieldbook',
+            'منفذ طبقا Fieldbook',
+            'المنفذ طبقا Fieldbook',
+            'Fieldbook Executed',
+            'fieldbook_used_qty',
+            'Fieldbook',
+          ])
+        )
+      );
+      const requestedQty = roundQty(
+        toNumberSafe(getRowCellByAliases(r, headerMap, ['المطلوب صرفه', 'Requested Qty', 'requested_qty']))
+      );
 
       const computedNet = roundQty(issuedQty + transferInQty - transferOutQty);
-      const rawNet = getRowCellByAliases(r, headerMap, ['صافي البند', 'Net Balance']);
+      const rawNet = getRowCellByAliases(r, headerMap, ['صافي البند', 'Net Balance', 'net_balance', 'net_item_qty']);
       const netBalance = String(rawNet ?? '').trim() !== '' ? roundQty(toNumberSafe(rawNet)) : computedNet;
 
-      const rawRem = getRowCellByAliases(r, headerMap, ['المتبقي طرف الشركه علي نفس المشروع', 'Remaining With Company']);
+      const rawRem = getRowCellByAliases(r, headerMap, [
+        'المتبقي طرف الشركه علي نفس المشروع',
+        'المتبقي طرف الشركة على نفس المشروع',
+        'المتبقي طرف الشركة',
+        'Remaining With Company',
+        'remaining_with_company',
+      ]);
       const remainingWithCompany =
         String(rawRem ?? '').trim() !== '' ? roundQty(toNumberSafe(rawRem)) : roundQty(netBalance - fieldbookUsedQty);
 
       const company = rawCompany || options?.defaultCompany?.trim() || sheetName.trim();
       const projectLongCode = rawLongCode || projectCode || projectNumber || `${company || 'ALLOC'}-${executionSectors || 'ALL'}`;
 
-      allRecords.push({
+      const record: ProjectAllocationRecord = {
         id: generateId('alloc'),
         projectCode,
         projectLongCode,
@@ -1908,7 +1951,7 @@ export function parseAllocationSheetExcel(
         regionalDirectors,
         executionSectors,
         executionDepartments: executionDepartments || undefined,
-        executionYear: String(getRowCellByAliases(r, headerMap, ['خطه تنفيذ عام', 'Planned Year', 'execution_year'])).trim(),
+        executionYear: String(getRowCellByAliases(r, headerMap, ['خطه تنفيذ عام', 'خطة تنفيذ عام', 'Planned Year', 'execution_year'])).trim(),
         contract1: String(getRowCellByAliases(r, headerMap, ['رقم العقد 1', 'Contract 1'])).trim(),
         contract2: String(getRowCellByAliases(r, headerMap, ['رقم العقد 2', 'Contract 2'])).trim(),
         contract3: String(getRowCellByAliases(r, headerMap, ['رقم العقد 3', 'Contract 3'])).trim(),
@@ -1924,18 +1967,64 @@ export function parseAllocationSheetExcel(
         netBalance,
         remainingWithCompany,
         requestedQty,
-        notes: String(getRowCellByAliases(r, headerMap, ['ملاحظات', 'Notes'])).trim() || undefined,
+        notes: String(getRowCellByAliases(r, headerMap, ['ملاحظات', 'Notes', 'notes'])).trim() || undefined,
         createdAt: now,
         updatedAt: now,
-      });
+      };
+
+      const isPopulated =
+        plannedQty !== 0 ||
+        issuedQty !== 0 ||
+        transferInQty !== 0 ||
+        transferOutQty !== 0 ||
+        fieldbookUsedQty !== 0 ||
+        requestedQty !== 0 ||
+        netBalance !== 0 ||
+        remainingWithCompany !== 0 ||
+        Boolean(projectCode || projectNumber || rawLongCode || projectName || rawCompany || executionSectors || regionalDirectors);
+
+      if (isPopulated) {
+        populatedRecords.push(record);
+      } else {
+        zeroBaselineRecords.push(record);
+      }
     }
   }
 
   if (!matchedAnySheet) {
-    throw new Error('لم يتم التعرف على أعمدة شيت التخصيص (رقم الشطب / اجمالى التخطيط / صافي البند).');
+    throw new Error(
+      `لم يتم التعرف على أعمدة شيت التخصيص في الأوراق: [${wb.SheetNames.join(' ، ')}]. تأكد من وجود عمود "رقم الشطب" مع أعمدة التخطيط / المنصرف / Fieldbook / صافي البند.`
+    );
   }
 
-  return { records: allRecords, sheetName: chosenSheet, skippedRows };
+  if (populatedRecords.length > 0) {
+    skippedBlankUnpopulated = zeroBaselineRecords.length;
+    const totalSkipped = skippedMissingCode + skippedBlankUnpopulated;
+    return {
+      records: populatedRecords,
+      sheetName: chosenSheet,
+      skippedRows: totalSkipped,
+      usedZeroBaselineFallback: false,
+      diagnosticMessage:
+        totalSkipped > 0
+          ? `تم استيراد ${populatedRecords.length} سجل مملوء وتخطي ${skippedBlankUnpopulated} صف بدون كميات/مشروع و${skippedMissingCode} صف بدون رقم شطب.`
+          : undefined,
+    };
+  }
+
+  if (zeroBaselineRecords.length > 0) {
+    return {
+      records: zeroBaselineRecords,
+      sheetName: chosenSheet,
+      skippedRows: skippedMissingCode,
+      usedZeroBaselineFallback: true,
+      diagnosticMessage: `الشيت "${chosenSheet}" يحتوي على ${zeroBaselineRecords.length} صنف بأرقام الشطب لكن بدون قيم في أعمدة التخطيط/المنصرف/Fieldbook (جميع الكميات = 0). تم استيرادها كسجلات مبدئية باسم "${options?.defaultCompany?.trim() || chosenSheet.trim()}" — قم بتحديث الكميات في الشيت لإظهار التطابق الفعلي.`,
+    };
+  }
+
+  throw new Error(
+    `تم التعرف على ورقة "${chosenSheet}" ولكن لم يتم العثور على أي صفوف أصناف صالحة (تم تخطي ${skippedMissingCode} صف لعدم وجود رقم شطب).`
+  );
 }
 
 const ISSUANCES_HEADER_KEYWORDS = new Set([
