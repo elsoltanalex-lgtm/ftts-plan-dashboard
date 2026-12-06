@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest';
 import * as XLSX from 'xlsx';
 import {
   aggregateFiberizationProjects,
+  buildProjectCompanyBreakdown,
   buildProjectQuotaReport,
+  checkMaterialIssuanceRequest,
   convertExcelDateToISO,
   evaluateIssuanceAgainstQuota,
   normalizeTechnology,
@@ -238,5 +240,119 @@ describe('fiberizationExcelService', () => {
     expect(smart.materialsResult?.items).toHaveLength(1);
     expect(smart.materialsResult?.items[0].writeOffCode).toBe('007/005/1449');
     expect(smart.materialsResult?.items[0].itemName).toBe('كابينة باسييف SMC 22U');
+  });
+
+  it('groups project activities by Company, computes MSAN/Passive Remaining, and validates per-company issuance requests', () => {
+    const project = aggregateFiberizationProjects([
+      {
+        id: 'r1',
+        projectCode: 'East-485-6',
+        projectLongCode: 'الإسماعيلية*5',
+        regionalDirectors: 'الشرقية',
+        regionalSectors: 'الإسماعيلية',
+        executionSectors: 'الشرقية',
+        executionGMs: 'مدن القناة',
+        executionDepartments: 'الإسماعيلية',
+        regionalGMs: 'الإسماعيلية',
+        projectName: 'مشروع متعدد الشركات',
+        exchange: 'الإسماعيلية',
+        plannedYear: '2027',
+        msan: 6,
+        customers: 1000,
+        homePassed: 5000,
+        passiveNodes: 32,
+        technology: 'Traditional',
+        poDate: '2026-04-08',
+        company: 'المصرية للمقاولات',
+        activity: 'Cabinet Installation',
+        achievedPassiveNodes: 20,
+        achievedMsan: 4,
+      },
+      {
+        id: 'r2',
+        projectCode: 'East-488-6',
+        projectLongCode: 'الإسماعيلية*5',
+        regionalDirectors: 'الشرقية',
+        regionalSectors: 'الإسماعيلية',
+        executionSectors: 'الشرقية',
+        executionGMs: 'مدن القناة',
+        executionDepartments: 'الإسماعيلية',
+        regionalGMs: 'الإسماعيلية',
+        projectName: 'مشروع متعدد الشركات',
+        exchange: 'الإسماعيلية',
+        plannedYear: '2027',
+        msan: 5,
+        customers: 800,
+        homePassed: 4000,
+        passiveNodes: 11,
+        technology: 'Traditional',
+        poDate: '2026-04-08',
+        company: 'الفاروق',
+        activity: 'Cabinet Installation',
+        achievedPassiveNodes: 2,
+        achievedMsan: 1,
+      },
+    ])[0];
+
+    const rates: ConsumptionRateItem[] = [
+      {
+        id: 'rate1',
+        writeOffCode: '008/002/0005',
+        normalizedWriteOffCode: '008/002/0005',
+        itemName: 'كابينة توزيع 800',
+        unit: '( وحدة )',
+        technology: 'Traditional',
+        ratePerMsan: 1,
+        ratePerPassiveNode: 0,
+      },
+    ];
+
+    const issuances: MaterialIssuanceRecord[] = [
+      {
+        id: 'iss1',
+        projectLongCode: 'الإسماعيلية*5',
+        company: 'الفاروق',
+        writeOffCode: '008/002/0005',
+        normalizedWriteOffCode: '008/002/0005',
+        itemName: 'كابينة توزيع 800',
+        unit: '( وحدة )',
+        issuedQty: 3,
+        issueDate: '2026-05-01',
+      },
+    ];
+
+    const breakdown = buildProjectCompanyBreakdown(project, rates, issuances);
+    expect(breakdown).toHaveLength(2);
+
+    const farouk = breakdown.find((b) => b.company === 'الفاروق')!;
+    expect(farouk.msanTarget).toBe(5);
+    expect(farouk.msanAchievedPhysical).toBe(1);
+    expect(farouk.msanRemainingPhysical).toBe(4);
+    expect(farouk.passiveRemainingPhysical).toBe(9);
+    expect(farouk.materialQuotas[0].allowedQuota).toBe(5);
+    expect(farouk.materialQuotas[0].issuedQty).toBe(3);
+    expect(farouk.materialQuotas[0].remainingAllowed).toBe(2);
+
+    const okCheck = checkMaterialIssuanceRequest({
+      project,
+      companyFilter: 'الفاروق',
+      writeOffCode: '008/002/0005',
+      rates,
+      existingIssuances: issuances,
+      requestedQty: 2,
+    });
+    expect(okCheck.verdict).toBe('ALLOWED');
+    expect(okCheck.remainingAfter).toBe(0);
+
+    const exceedCheck = checkMaterialIssuanceRequest({
+      project,
+      companyFilter: 'الفاروق',
+      writeOffCode: '008/002/0005',
+      rates,
+      existingIssuances: issuances,
+      requestedQty: 3,
+    });
+    expect(exceedCheck.verdict).toBe('EXCEEDS_QUOTA');
+    expect(exceedCheck.excessQty).toBe(1);
   });
 });

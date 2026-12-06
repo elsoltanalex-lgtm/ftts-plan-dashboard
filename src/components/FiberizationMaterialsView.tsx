@@ -27,16 +27,20 @@ import {
   Table2,
   LayoutGrid,
   Ban,
+  Building2,
+  ChevronRight,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { isSectorAllowed } from '../utils/sectorPermissions';
 import { useFiberizationAPI } from '../hooks/useFiberizationAPI';
+import { FiberizationProjectDetailView } from './FiberizationProjectDetailView';
 import {
   aggregateFiberizationProjects,
   buildProjectQuotaReport,
   cleanWriteOffCodeDisplay,
   downloadFiberizationTemplate,
   evaluateIssuanceAgainstQuota,
+  formatQtyClean,
   normalizeWriteOffCode,
   parseConsumptionRatesExcel,
   parseFiberizationProjectsExcel,
@@ -179,6 +183,20 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
   const [projCompanyFilter, setProjCompanyFilter] = useState('');
   const [projActivityFilter, setProjActivityFilter] = useState('');
   const [projPage, setProjPage] = useState(1);
+  const [selectedDetailProjectCode, setSelectedDetailProjectCode] = useState<string>('');
+
+  const handleOpenProjectDetail = (projectLongCode: string) => {
+    setSelectedDetailProjectCode(projectLongCode);
+    onChangeSubTab('project-detail');
+  };
+
+  const activeDetailProject = useMemo(() => {
+    if (selectedDetailProjectCode) {
+      const exact = projectSummaries.find((p) => p.projectLongCode === selectedDetailProjectCode);
+      if (exact) return exact;
+    }
+    return projectSummaries[0] || null;
+  }, [projectSummaries, selectedDetailProjectCode]);
 
   const distinctProjSectors = useMemo(
     () => Array.from(new Set(visibleProjectRows.map((r) => r.executionSectors).filter(Boolean))).sort(),
@@ -193,19 +211,35 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
     [visibleProjectRows]
   );
 
+  // Map projectLongCode -> searchable write-off codes & material names (from active quota report & issuances)
+  const searchableMaterialsByProject = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const q of quotaReport) {
+      const prev = map.get(q.projectLongCode) || '';
+      map.set(q.projectLongCode, `${prev} ${q.writeOffCode} ${q.normalizedWriteOffCode} ${q.itemName}`);
+    }
+    for (const rec of visibleIssuances) {
+      const prev = map.get(rec.projectLongCode) || '';
+      map.set(rec.projectLongCode, `${prev} ${rec.writeOffCode} ${rec.normalizedWriteOffCode} ${rec.itemName}`);
+    }
+    return map;
+  }, [quotaReport, visibleIssuances]);
+
   const filteredSummaries = useMemo(() => {
     const q = projSearch.trim().toLowerCase();
     return projectSummaries.filter((p) => {
       if (projTechFilter !== 'ALL' && p.technology !== projTechFilter) return false;
       if (projSectorFilter && p.executionSectors !== projSectorFilter) return false;
-      if (projCompanyFilter && p.company !== projCompanyFilter) return false;
+      const cos = p.companies && p.companies.length > 0 ? p.companies : [p.company];
+      if (projCompanyFilter && !cos.includes(projCompanyFilter)) return false;
       if (q) {
-        const hay = `${p.projectLongCode} ${p.primaryProjectCode} ${p.projectName} ${p.exchange} ${p.company} ${p.executionSectors}`.toLowerCase();
+        const matHay = searchableMaterialsByProject.get(p.projectLongCode) || '';
+        const hay = `${p.projectLongCode} ${p.projectCodes.join(' ')} ${p.projectName} ${p.exchange} ${cos.join(' ')} ${p.executionSectors} ${matHay}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [projectSummaries, projSearch, projTechFilter, projSectorFilter, projCompanyFilter]);
+  }, [projectSummaries, projSearch, projTechFilter, projSectorFilter, projCompanyFilter, searchableMaterialsByProject]);
 
   const filteredActivities = useMemo(() => {
     const q = projSearch.trim().toLowerCase();
@@ -828,9 +862,10 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
         {(
           [
             { id: 'projects', label: '1. Projects & Activities', icon: Layers, count: kpis.uniqueProjects },
-            { id: 'materials', label: '2. Materials & Write-Off Codes', icon: Package, count: kpis.materialsCount },
-            { id: 'rates', label: '3. Consumption Rates', icon: Sliders, count: kpis.ratesCount },
-            { id: 'quota', label: '4. Quota & Issuance Tracking', icon: ShieldAlert, count: quotaReport.length },
+            { id: 'project-detail', label: '2. Project Companies & Quota', icon: Building2, count: activeDetailProject ? (activeDetailProject.companies?.length || 1) : 0 },
+            { id: 'materials', label: '3. Materials & Write-Off Codes', icon: Package, count: kpis.materialsCount },
+            { id: 'rates', label: '4. Consumption Rates', icon: Sliders, count: kpis.ratesCount },
+            { id: 'quota', label: '5. Quota & Issuance Tracking', icon: ShieldAlert, count: quotaReport.length },
           ] as const
         ).map((tab) => {
           const Icon = tab.icon;
@@ -949,7 +984,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                   setProjSearch(e.target.value);
                   setProjPage(1);
                 }}
-                placeholder="Search Project Long Code, Code, Name, Exchange..."
+                placeholder="Search Project Name, Code, Company, Exchange, or رقم الشطب..."
                 className="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-violet-500/30"
               />
             </div>
@@ -1048,13 +1083,21 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                     <th className="p-2.5 font-bold text-right">Passive (Ach)</th>
                     <th className="p-2.5 font-bold text-right">Customers / HP</th>
                     <th className="p-2.5 font-bold text-center">Activities</th>
+                    <th className="p-2.5 font-bold text-center">Details</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredSummaries
                     .slice((safeProjPage - 1) * PAGE_SIZE, safeProjPage * PAGE_SIZE)
-                    .map((p) => (
-                      <tr key={p.projectLongCode} className="hover:bg-violet-50/40 transition-colors">
+                    .map((p) => {
+                      const companiesLabel =
+                        p.companies && p.companies.length > 0 ? p.companies.join(' / ') : p.company;
+                      return (
+                      <tr
+                        key={p.projectLongCode}
+                        onClick={() => handleOpenProjectDetail(p.projectLongCode)}
+                        className="hover:bg-violet-50/60 transition-colors cursor-pointer"
+                      >
                         <td className="p-2.5 font-mono font-bold text-violet-800 whitespace-nowrap">
                           {p.projectLongCode}
                         </td>
@@ -1063,7 +1106,9 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                         </td>
                         <td className="p-2.5 text-slate-600">{p.exchange}</td>
                         <td className="p-2.5 text-slate-600">{p.executionSectors}</td>
-                        <td className="p-2.5 font-semibold text-slate-700">{p.company}</td>
+                        <td className="p-2.5 font-semibold text-slate-700" title={companiesLabel}>
+                          {companiesLabel}
+                        </td>
                         <td className="p-2.5 font-mono text-slate-600">{p.plannedYear}</td>
                         <td className="p-2.5">
                           <span
@@ -1078,11 +1123,14 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                         </td>
                         <td className="p-2.5 font-mono text-slate-600 whitespace-nowrap">{p.poDate || '—'}</td>
                         <td className="p-2.5 text-right font-mono font-bold">
-                          {p.msan} <span className="text-emerald-600 text-[10px]">({p.achievedMsan})</span>
+                          {formatQtyClean(p.msan)}{' '}
+                          <span className="text-emerald-600 text-[10px]">({formatQtyClean(p.achievedMsan)})</span>
                         </td>
                         <td className="p-2.5 text-right font-mono font-bold">
-                          {p.passiveNodes}{' '}
-                          <span className="text-emerald-600 text-[10px]">({p.achievedPassiveNodes})</span>
+                          {formatQtyClean(p.passiveNodes)}{' '}
+                          <span className="text-emerald-600 text-[10px]">
+                            ({formatQtyClean(p.achievedPassiveNodes)})
+                          </span>
                         </td>
                         <td className="p-2.5 text-right font-mono text-slate-600">
                           {p.customers.toLocaleString()} / {p.homePassed.toLocaleString()}
@@ -1092,8 +1140,21 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                             {p.completedActivities}/{p.activityCount}
                           </span>
                         </td>
+                        <td className="p-2.5 text-center">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenProjectDetail(p.projectLongCode);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 cursor-pointer whitespace-nowrap"
+                          >
+                            <span>الشركات والحصص</span>
+                            <ChevronRight className="w-3 h-3" />
+                          </button>
+                        </td>
                       </tr>
-                    ))}
+                    );})}
                 </tbody>
               </table>
             </div>
@@ -1131,7 +1192,16 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                     .map((r) => (
                       <tr key={r.id} className="hover:bg-slate-50">
                         <td className="p-2 font-mono font-bold text-slate-700">{r.projectCode}</td>
-                        <td className="p-2 font-mono font-bold text-violet-800">{r.projectLongCode}</td>
+                        <td className="p-2 font-mono font-bold text-violet-800">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenProjectDetail(r.projectLongCode)}
+                            className="underline hover:text-violet-950 cursor-pointer"
+                            title="Open Project Companies & Quota Breakdown"
+                          >
+                            {r.projectLongCode}
+                          </button>
+                        </td>
                         <td className="p-2">{r.regionalDirectors}</td>
                         <td className="p-2">{r.regionalSectors}</td>
                         <td className="p-2">{r.executionSectors}</td>
@@ -1188,7 +1258,37 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
       )}
 
       {/* ════════════════════════════════════════════════════════════════════ */}
-      {/* SUB-TAB 2: MATERIALS & WRITE-OFF CODES ("بيان المهمات بأرقام الشطب")  */}
+      {/* SUB-TAB 2: PROJECT COMPANIES, ACTIVITIES & MATERIAL QUOTA            */}
+      {/* ════════════════════════════════════════════════════════════════════ */}
+      {activeSubTab === 'project-detail' && (
+        activeDetailProject ? (
+          <FiberizationProjectDetailView
+            project={activeDetailProject}
+            allProjects={projectSummaries}
+            rates={rates}
+            issuances={visibleIssuances}
+            catalog={materials}
+            canMutate={canMutate}
+            onSelectProject={(code) => setSelectedDetailProjectCode(code)}
+            onBackToProjects={() => onChangeSubTab('projects')}
+            onNavigateToRates={() => onChangeSubTab('rates')}
+            onRecordIssuance={async (rec) => {
+              const res = await addIssuance(rec);
+              showFeedback(
+                res.cloudSynced ? 'success' : 'warning',
+                `تم تسجيل صرف (${rec.issuedQty} ${rec.unit}) لمشروع ${rec.projectLongCode}${res.warning ? ` — ${res.warning}` : ''}`
+              );
+            }}
+          />
+        ) : (
+          <div className="pbi-card p-10 bg-white border border-dashed border-slate-200 rounded-2xl text-center text-xs text-slate-500">
+            لا توجد مشروعات محملة لعرض تفاصيلها.
+          </div>
+        )
+      )}
+
+      {/* ════════════════════════════════════════════════════════════════════ */}
+      {/* SUB-TAB 3: MATERIALS & WRITE-OFF CODES ("بيان المهمات بأرقام الشطب")  */}
       {/* ════════════════════════════════════════════════════════════════════ */}
       {activeSubTab === 'materials' && (
         <div className="pbi-card p-4 bg-white border border-slate-200/90 rounded-2xl shadow-xs space-y-4">

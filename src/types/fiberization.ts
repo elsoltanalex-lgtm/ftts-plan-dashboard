@@ -3,7 +3,7 @@
 
 export type FiberizationTechnology = 'Traditional' | 'ODN';
 
-export type FiberizationSubTab = 'projects' | 'materials' | 'rates' | 'quota';
+export type FiberizationSubTab = 'projects' | 'project-detail' | 'materials' | 'rates' | 'quota';
 
 /**
  * Raw/normalized project activity row following the Fiberization2 Excel schema (21 columns)
@@ -53,6 +53,7 @@ export interface FiberizationProjectSummary {
   executionDepartments: string;
   regionalGMs: string;
   company: string;
+  companies?: string[];
   technology: FiberizationTechnology;
   poDate: string;
   msan: number;
@@ -155,4 +156,52 @@ export interface IssuanceQuotaCheckResult {
   wouldExceed: boolean;
   excessQty: number;
   hasConfiguredRate: boolean;
+}
+
+export interface CompanyActivityProgressItem {
+  id: string;
+  projectCode: string;
+  activity: string;
+  executionDepartments: string;
+  executionGMs: string;
+  poDate: string;
+  msanTarget: number;
+  msanAchieved: number;
+  msanRemaining: number;
+  msanCompletionPct: number;
+  passiveTarget: number;
+  passiveAchieved: number;
+  passiveRemaining: number;
+  passiveCompletionPct: number;
+}
+
+export interface ProjectCompanyBreakdown {
+  company: string;
+  msanTarget: number;
+  msanAchievedMax: number;
+  msanAchievedPhysical: number;
+  msanRemainingPhysical: number;
+  passiveTarget: number;
+  passiveAchievedMax: number;
+  passiveAchievedPhysical: number;
+  passiveRemainingPhysical: number;
+  activitiesCount: number;
+  activeActivitiesCount: number;
+  avgCompletionPct: number;
+  activities: CompanyActivityProgressItem[];
+  materialQuotas: ProjectMaterialQuotaStatus[];
+}
+
+export interface MaterialRequestCheckVerdict {
+  allowedQuota: number;
+  alreadyIssuedQty: number;
+  requestedQty: number;
+  projectedTotalIssued: number;
+  remainingBefore: number;
+  remainingAfter: number;
+  wouldExceed: boolean;
+  excessQty: number;
+  hasConfiguredRate: boolean;
+  verdict: 'ALLOWED' | 'EXCEEDS_QUOTA' | 'NO_RATE';
+  verdictLabelAr: string;
 }

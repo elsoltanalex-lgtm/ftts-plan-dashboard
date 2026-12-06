@@ -4,6 +4,7 @@
 
 import * as XLSX from 'xlsx';
 import type {
+  CompanyActivityProgressItem,
   ConsumptionRateItem,
   FiberizationProjectRow,
   FiberizationProjectSummary,
@@ -11,6 +12,8 @@ import type {
   IssuanceQuotaCheckResult,
   MaterialCatalogItem,
   MaterialIssuanceRecord,
+  MaterialRequestCheckVerdict,
+  ProjectCompanyBreakdown,
   ProjectMaterialQuotaStatus,
   QuotaStatus,
 } from '../types/fiberization';
@@ -805,6 +808,7 @@ export function aggregateFiberizationProjects(rows: FiberizationProjectRow[]): F
       executionDepartments: activities.find((a) => a.executionDepartments)?.executionDepartments || '',
       regionalGMs: activities.find((a) => a.regionalGMs)?.regionalGMs || '',
       company: activities.find((a) => a.company)?.company || '',
+      companies: Array.from(new Set(activities.map((a) => a.company).filter(Boolean))),
       technology: techRow.technology,
       poDate: poDateRow.poDate || '',
       msan,
@@ -1009,6 +1013,293 @@ export function buildProjectQuotaReport(
   }
 
   return results;
+}
+
+/**
+ * Formats quantities cleanly (exact integer if whole, up to 2 decimal places if fractional).
+ */
+export function formatQtyClean(val: number): string {
+  const num = Number(val) || 0;
+  if (Math.abs(num - Math.round(num)) < 1e-6) {
+    return Math.round(num).toLocaleString();
+  }
+  return (Math.round(num * 100) / 100).toLocaleString(undefined, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+function roundTwo(val: number): number {
+  return Math.round((Number.isFinite(val) ? val : 0) * 100) / 100;
+}
+
+/**
+ * Builds a complete per-company & per-activity breakdown for a specific project,
+ * including MSAN & Passive Node targets/achieved/remaining and per-company Material Quota vs Issued.
+ */
+export function buildProjectCompanyBreakdown(
+  project: FiberizationProjectSummary,
+  rates: ConsumptionRateItem[],
+  issuances: MaterialIssuanceRecord[],
+  catalog: MaterialCatalogItem[] = []
+): ProjectCompanyBreakdown[] {
+  const byCompany = new Map<string, FiberizationProjectRow[]>();
+  for (const row of project.activities) {
+    const co = String(row.company || '').trim() || 'غير محدد';
+    const list = byCompany.get(co) || [];
+    list.push(row);
+    byCompany.set(co, list);
+  }
+
+  const totalCompaniesCount = byCompany.size;
+  const projectIssuances = issuances.filter(
+    (rec) => rec.projectLongCode.trim() === project.projectLongCode.trim()
+  );
+
+  const catalogByCode = new Map<string, MaterialCatalogItem>();
+  for (const item of catalog) {
+    const code = normalizeWriteOffCode(item.writeOffCode);
+    if (code && !catalogByCode.has(code)) catalogByCode.set(code, item);
+  }
+
+  const breakdowns: ProjectCompanyBreakdown[] = [];
+
+  for (const [company, rows] of byCompany.entries()) {
+    const msanTarget = rows.reduce((m, r) => Math.max(m, r.msan || 0), 0);
+    const passiveTarget = rows.reduce((m, r) => Math.max(m, r.passiveNodes || 0), 0);
+    const msanAchievedMax = roundTwo(rows.reduce((m, r) => Math.max(m, r.achievedMsan || 0), 0));
+    const passiveAchievedMax = roundTwo(rows.reduce((m, r) => Math.max(m, r.achievedPassiveNodes || 0), 0));
+
+    // Physical installation progress: prefer Cabinet Installation / Delivery if present, else average/max across non-PO activities
+    const physicalRow =
+      rows.find((r) => r.activity.toLowerCase().includes('delivery')) ||
+      rows.find((r) => r.activity.toLowerCase().includes('cabinet installation')) ||
+      rows.find((r) => !r.activity.toLowerCase().includes('issue p.o')) ||
+      rows[0];
+
+    const msanAchievedPhysical = roundTwo(physicalRow?.achievedMsan || 0);
+    const passiveAchievedPhysical = roundTwo(physicalRow?.achievedPassiveNodes || 0);
+    const msanRemainingPhysical = roundTwo(Math.max(0, msanTarget - msanAchievedPhysical));
+    const passiveRemainingPhysical = roundTwo(Math.max(0, passiveTarget - passiveAchievedPhysical));
+
+    const activityItems: CompanyActivityProgressItem[] = rows.map((r) => {
+      const mT = r.msan || 0;
+      const mA = roundTwo(r.achievedMsan || 0);
+      const mR = roundTwo(Math.max(0, mT - mA));
+      const mPct = mT > 0 ? Math.min(100, Math.round((mA / mT) * 1000) / 10) : 0;
+
+      const pT = r.passiveNodes || 0;
+      const pA = roundTwo(r.achievedPassiveNodes || 0);
+      const pR = roundTwo(Math.max(0, pT - pA));
+      const pPct = pT > 0 ? Math.min(100, Math.round((pA / pT) * 1000) / 10) : 0;
+
+      return {
+        id: r.id,
+        projectCode: r.projectCode,
+        activity: r.activity || '—',
+        executionDepartments: r.executionDepartments || '—',
+        executionGMs: r.executionGMs || '—',
+        poDate: r.poDate || '—',
+        msanTarget: mT,
+        msanAchieved: mA,
+        msanRemaining: mR,
+        msanCompletionPct: mPct,
+        passiveTarget: pT,
+        passiveAchieved: pA,
+        passiveRemaining: pR,
+        passiveCompletionPct: pPct,
+      };
+    });
+
+    const activeActivitiesCount = activityItems.filter(
+      (a) => a.msanAchieved > 0 || a.passiveAchieved > 0
+    ).length;
+
+    const avgCompletionPct =
+      activityItems.length > 0
+        ? Math.round(
+            (activityItems.reduce((s, a) => {
+              const pct = a.passiveTarget > 0 ? a.passiveCompletionPct : a.msanCompletionPct;
+              return s + pct;
+            }, 0) /
+              activityItems.length) *
+              10
+          ) / 10
+        : 0;
+
+    // Issuances belonging to this company (or untagged issuances if only 1 company works on the project)
+    const companyIssuances = projectIssuances.filter((rec) => {
+      const recCo = String(rec.company || '').trim();
+      if (recCo) return recCo === company;
+      return totalCompaniesCount === 1;
+    });
+
+    const issuedMap = new Map<string, { qty: number; itemName: string; unit: string; rawCode: string }>();
+    for (const rec of companyIssuances) {
+      const norm = normalizeWriteOffCode(rec.writeOffCode);
+      if (!norm) continue;
+      const prev = issuedMap.get(norm);
+      issuedMap.set(norm, {
+        qty: roundQty((prev?.qty || 0) + (Number(rec.issuedQty) || 0)),
+        itemName: prev?.itemName || rec.itemName,
+        unit: prev?.unit || rec.unit,
+        rawCode: prev?.rawCode || rec.writeOffCode,
+      });
+    }
+
+    const codes = new Set<string>();
+    for (const r of rates) {
+      if (r.technology === 'ALL' || r.technology === project.technology) {
+        codes.add(normalizeWriteOffCode(r.writeOffCode));
+      }
+    }
+    for (const k of issuedMap.keys()) {
+      codes.add(k);
+    }
+
+    const materialQuotas: ProjectMaterialQuotaStatus[] = [];
+    for (const normCode of codes) {
+      const rate = resolveConsumptionRate(rates, normCode, project.technology);
+      const issuedEntry = issuedMap.get(normCode);
+      const issuedQty = issuedEntry?.qty || 0;
+      const allowedQuota = calculateAllowedQuota(msanTarget, passiveTarget, rate);
+      if (allowedQuota === 0 && issuedQty === 0) continue;
+
+      const remainingAllowed = roundQty(allowedQuota - issuedQty);
+      const exceedsQuota = rate ? issuedQty > allowedQuota + 1e-9 : issuedQty > 0;
+      const excessQty = exceedsQuota ? roundQty(Math.max(0, issuedQty - allowedQuota)) : 0;
+      const utilizationPct =
+        allowedQuota > 0
+          ? Math.round((issuedQty / allowedQuota) * 1000) / 10
+          : issuedQty > 0
+            ? 100
+            : 0;
+
+      let status: QuotaStatus = 'within_quota';
+      if (!rate) status = 'no_rate';
+      else if (exceedsQuota) status = 'exceeded';
+      else if (allowedQuota > 0 && utilizationPct >= 85) status = 'near_limit';
+
+      const catItem = catalogByCode.get(normCode);
+      materialQuotas.push({
+        projectLongCode: project.projectLongCode,
+        projectName: project.projectName,
+        company,
+        executionSectors: project.executionSectors,
+        technology: project.technology,
+        msan: msanTarget,
+        passiveNodes: passiveTarget,
+        writeOffCode: rate?.writeOffCode || issuedEntry?.rawCode || catItem?.writeOffCode || normCode,
+        normalizedWriteOffCode: normCode,
+        itemName: rate?.itemName || catItem?.itemName || issuedEntry?.itemName || normCode,
+        unit: rate?.unit || catItem?.unit || issuedEntry?.unit || '( وحدة )',
+        ratePerMsan: rate?.ratePerMsan || 0,
+        ratePerPassiveNode: rate?.ratePerPassiveNode || 0,
+        allowedQuota,
+        issuedQty,
+        remainingAllowed,
+        utilizationPct,
+        exceedsQuota,
+        excessQty,
+        status,
+        hasConfiguredRate: Boolean(rate),
+      });
+    }
+
+    breakdowns.push({
+      company,
+      msanTarget,
+      msanAchievedMax,
+      msanAchievedPhysical,
+      msanRemainingPhysical,
+      passiveTarget,
+      passiveAchievedMax,
+      passiveAchievedPhysical,
+      passiveRemainingPhysical,
+      activitiesCount: activityItems.length,
+      activeActivitiesCount,
+      avgCompletionPct,
+      activities: activityItems,
+      materialQuotas,
+    });
+  }
+
+  return breakdowns;
+}
+
+/**
+ * Checks whether a requested issuance quantity for a project (optionally scoped to a Company)
+ * is allowed against the cabinet consumption quota or exceeds the allowed limit.
+ */
+export function checkMaterialIssuanceRequest(params: {
+  project: FiberizationProjectSummary;
+  companyFilter?: string;
+  writeOffCode: string;
+  rates: ConsumptionRateItem[];
+  existingIssuances: MaterialIssuanceRecord[];
+  requestedQty: number;
+}): MaterialRequestCheckVerdict {
+  const { project, companyFilter, writeOffCode, rates, existingIssuances, requestedQty } = params;
+  const trimmedCompany = String(companyFilter || '').trim();
+  const isScopedCompany = Boolean(trimmedCompany && trimmedCompany !== 'ALL');
+
+  const scopedRows = isScopedCompany
+    ? project.activities.filter((a) => (String(a.company || '').trim() || 'غير محدد') === trimmedCompany)
+    : project.activities;
+
+  const msanCount =
+    scopedRows.length > 0 ? scopedRows.reduce((m, r) => Math.max(m, r.msan || 0), 0) : project.msan;
+  const passiveCount =
+    scopedRows.length > 0
+      ? scopedRows.reduce((m, r) => Math.max(m, r.passiveNodes || 0), 0)
+      : project.passiveNodes;
+
+  const totalCompaniesCount = new Set(
+    project.activities.map((a) => String(a.company || '').trim() || 'غير محدد')
+  ).size;
+
+  const scopedIssuances = existingIssuances.filter((rec) => {
+    if (rec.projectLongCode.trim() !== project.projectLongCode.trim()) return false;
+    if (!isScopedCompany) return true;
+    const recCo = String(rec.company || '').trim();
+    if (recCo) return recCo === trimmedCompany;
+    return totalCompaniesCount <= 1;
+  });
+
+  const evalRes = evaluateIssuanceAgainstQuota({
+    project: {
+      msan: msanCount,
+      passiveNodes: passiveCount,
+      technology: project.technology,
+    },
+    writeOffCode,
+    rates,
+    existingIssuances: scopedIssuances,
+    projectLongCode: project.projectLongCode,
+    requestedQty,
+  });
+
+  if (!evalRes.hasConfiguredRate) {
+    return {
+      ...evalRes,
+      verdict: 'NO_RATE',
+      verdictLabelAr: 'لا يوجد معدل استهلاك محدد لهذا الصنف',
+    };
+  }
+
+  if (evalRes.wouldExceed) {
+    return {
+      ...evalRes,
+      verdict: 'EXCEEDS_QUOTA',
+      verdictLabelAr: `تجاوز الحد — لا يُصرف (زيادة ${formatQtyClean(evalRes.excessQty)})`,
+    };
+  }
+
+  return {
+    ...evalRes,
+    verdict: 'ALLOWED',
+    verdictLabelAr: 'مسموح بالصرف',
+  };
 }
 
 /**
