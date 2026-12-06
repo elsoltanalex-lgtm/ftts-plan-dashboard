@@ -10,6 +10,7 @@ import {
   buildReconciliationRollup,
   evaluateIssuanceEligibility,
 } from '../fiberizationReconciliationService';
+import { FIBERIZATION_SUPABASE_SQL } from '../../data/fiberizationSqlSchema';
 import type {
   CompanyStockRecord,
   ConsumptionRateItem,
@@ -350,5 +351,23 @@ describe('Reconciliation Engine, Variance (+ / -), Months Cover, Eligibility & M
       monthsOfCover: 1,
     });
     expect(completed.status).toBe('HOLD');
+  });
+
+  it('provides complete, non-destructive idempotent Supabase SQL for all 6 Fiberization tables', () => {
+    const requiredTables = [
+      'fiberization_projects',
+      'materials_catalog',
+      'material_consumption_rates',
+      'project_material_issuances',
+      'company_stock_snapshots',
+      'project_material_allocations',
+    ];
+    for (const tbl of requiredTables) {
+      expect(FIBERIZATION_SUPABASE_SQL).toContain(`CREATE TABLE IF NOT EXISTS public.${tbl}`);
+      expect(FIBERIZATION_SUPABASE_SQL).toContain(`ALTER TABLE public.${tbl} ENABLE ROW LEVEL SECURITY`);
+    }
+    expect(FIBERIZATION_SUPABASE_SQL).not.toContain('TRUNCATE TABLE');
+    expect(FIBERIZATION_SUPABASE_SQL).not.toContain('DROP TABLE');
+    expect(FIBERIZATION_SUPABASE_SQL).toContain("NOTIFY pgrst, 'reload schema'");
   });
 });

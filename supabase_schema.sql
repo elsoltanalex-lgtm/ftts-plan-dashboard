@@ -334,30 +334,10 @@ CREATE INDEX IF NOT EXISTS idx_we_records_tags_gin ON public.we_records USING GI
 -- ==============================================================================
 -- 9. FIBERIZATION & MATERIALS MODULE TABLES (Material Governance & Reconciliation)
 -- Target Supabase Project: https://fzdmdvgmorzifysygkhp.supabase.co
+-- Idempotent & non-destructive: safe to re-run at any time.
 -- Preserves all FTTS Plan, Availability (we_records, vodafone_records, orange_records,
 -- etaha_records, uploaded_datasets), and RBAC (app_users) tables untouched.
 -- ==============================================================================
-
--- 9.0 OPTIONAL ONE-TIME PURGE OF PRIOR FIBERIZATION DATA ONLY
--- Safe to run repeatedly: only truncates Fiberization tables if they already exist.
-DO $$
-DECLARE
-    tbl TEXT;
-BEGIN
-    FOREACH tbl IN ARRAY ARRAY[
-        'public.project_material_issuances',
-        'public.project_material_allocations',
-        'public.company_stock_snapshots',
-        'public.material_consumption_rates',
-        'public.materials_catalog',
-        'public.fiberization_projects'
-    ]
-    LOOP
-        IF to_regclass(tbl) IS NOT NULL THEN
-            EXECUTE 'TRUNCATE TABLE ' || tbl;
-        END IF;
-    END LOOP;
-END $$;
 
 -- 9A. FIBERIZATION PROJECTS & ACTIVITIES (Fiberization2 schema)
 CREATE TABLE IF NOT EXISTS public.fiberization_projects (
@@ -587,6 +567,8 @@ DROP POLICY IF EXISTS "Allow public update project_material_allocations" ON publ
 CREATE POLICY "Allow public update project_material_allocations" ON public.project_material_allocations FOR UPDATE USING (true);
 DROP POLICY IF EXISTS "Allow public delete project_material_allocations" ON public.project_material_allocations;
 CREATE POLICY "Allow public delete project_material_allocations" ON public.project_material_allocations FOR DELETE USING (true);
+
+NOTIFY pgrst, 'reload schema';
 
 -- ==============================================================================
 -- 10. APP USERS & RBAC TABLE (public.app_users)
