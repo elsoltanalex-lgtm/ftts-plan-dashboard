@@ -69,6 +69,10 @@ export const STORAGE_BUCKETS = {
   DATASETS: 'excel-uploads',
 } as const;
 
+// Short-lived per-client storage availability cache to prevent redundant failing bucket uploads
+const storageProbeCache = new WeakMap<object, { checkedAt: number; restrictedMsg?: string; emptyBuckets?: boolean }>();
+const STORAGE_PROBE_TTL_MS = 60_000;
+
 // Max raw size (bytes) for direct Base64 Data URL persistence in Supabase JSONB when Storage bucket is unavailable
 // Raised to 5 MB so real scanned PDFs (e.g. 450 KB – 4.5 MB) persist cleanly in live Supabase and survive reloads
 const MAX_INLINE_DATA_URL_BYTES = 5 * 1024 * 1024; // 5 MB
@@ -136,6 +140,19 @@ export async function uploadAttachment(
   const candidateBuckets = Array.from(new Set([bucket, 'site-attachments', 'documents', 'attachments', 'public']));
   let lastStorageError = '';
   for (const client of supabaseClients) {
+    const cached = storageProbeCache.get(client);
+    const now = Date.now();
+    if (cached && now - cached.checkedAt < STORAGE_PROBE_TTL_MS) {
+      if (cached.restrictedMsg) {
+        if (!lastStorageError) lastStorageError = cached.restrictedMsg;
+        continue;
+      }
+      if (cached.emptyBuckets) {
+        if (!lastStorageError) lastStorageError = 'Bucket not found';
+        continue;
+      }
+    }
+
     for (const b of candidateBuckets) {
       try {
         const uploadPromise = client.storage
@@ -150,6 +167,7 @@ export async function uploadAttachment(
         const { data, error } = await Promise.race([uploadPromise, timeoutPromise]);
 
         if (!error && data) {
+          storageProbeCache.delete(client);
           const { data: publicData } = client.storage.from(b).getPublicUrl(data.path);
           return {
             success: true,
@@ -161,7 +179,27 @@ export async function uploadAttachment(
           };
         }
         if (error) {
-          lastStorageError = error.message || String(error);
+          const errMsg = error.message || String(error);
+          if (!lastStorageError || errMsg.toLowerCase().includes('exceed_egress_quota')) {
+            lastStorageError = errMsg;
+          }
+          const lowerErr = errMsg.toLowerCase();
+          if (lowerErr.includes('exceed_egress_quota') || lowerErr.includes('restricted') || lowerErr.includes('spend caps')) {
+            storageProbeCache.set(client, { checkedAt: Date.now(), restrictedMsg: errMsg });
+            break;
+          }
+          if (lowerErr.includes('bucket not found')) {
+            // Probe listBuckets once; if empty, avoid trying remaining missing buckets
+            try {
+              const { data: buckets, error: listErr } = await client.storage.listBuckets();
+              if (!listErr && Array.isArray(buckets) && buckets.length === 0) {
+                storageProbeCache.set(client, { checkedAt: Date.now(), emptyBuckets: true });
+                break;
+              }
+            } catch {
+              // continue to next bucket
+            }
+          }
         }
       } catch (err: any) {
         lastStorageError = err?.message || String(err);

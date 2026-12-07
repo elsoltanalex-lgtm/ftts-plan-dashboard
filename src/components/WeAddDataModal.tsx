@@ -26,6 +26,7 @@ import { fetchSiteRecord, fetchDropdownValues, saveRecord } from '../hooks/useWe
 import { useAuth } from '../context/AuthContext';
 import { isRecordInSector, normalizeSectorName } from '../utils/sectorPermissions';
 import { uploadAttachment } from '../lib/supabase';
+import { getSiteProofDocument, openProofDocumentInNewTab } from '../utils/proofDocument';
 import {
   findDuplicateInLocalSites,
   checkDuplicateSiteInSupabase,
@@ -567,6 +568,7 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
     fileSize?: number;
     fileType?: string;
     metadataOnly?: boolean;
+    error?: string;
   }> | null>(null);
   const uploadSeqRef = useRef(0);
   const initKeyRef = useRef<string>('');
@@ -1536,6 +1538,18 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
         if (!initial['التاريخ المتوقع للانتهاء'] && inMemorySite?.expectedDate) {
           initial['التاريخ المتوقع للانتهاء'] = inMemorySite.expectedDate;
         }
+        const resolvedDeliveryDate = String(
+          record['تاريخ التسليم'] ||
+          (record as any)['تاريخ التسليم '] ||
+          record['التاريخ الفعلى للانتهاء'] ||
+          (record as any)['التاريخ الفعلي للانتهاء'] ||
+          (record as any).deliveryDate ||
+          inMemorySite?.deliveryDate ||
+          ''
+        ).slice(0, 10);
+        initial['تاريخ التسليم'] = resolvedDeliveryDate;
+        initial['التاريخ الفعلى للانتهاء'] = resolvedDeliveryDate;
+        (initial as any).deliveryDate = resolvedDeliveryDate;
 
         setFormData(initial);
         setStep('fill-form');
@@ -1861,6 +1875,13 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
       const doc = String(formData['المستند'] || masterRecord?.['المستند'] || '').trim();
       if (!doc) {
         newErrors['المستند'] = 'إرفاق مستند إثبات وتوثيق الموقف الحالي إلزامي لهذه الحالة (* مطلوب)';
+      }
+    }
+
+    if (Object.keys(newErrors).length > 0 && !newErrors._general) {
+      const firstErr = Object.values(newErrors).find(Boolean);
+      if (firstErr) {
+        newErrors._general = firstErr;
       }
     }
 
@@ -3406,18 +3427,28 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {Boolean(formData['documentUrl'] || formData['attachmentUrl'] || masterRecord?.['documentUrl'] || masterRecord?.['attachmentUrl']) && (
-                              <a
-                                href={formData['documentUrl'] || formData['attachmentUrl'] || masterRecord?.['documentUrl'] || masterRecord?.['attachmentUrl']}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 font-bold px-2.5 py-1 rounded text-xs transition"
-                                title="معاينة أو تنزيل المستند المرفق"
-                              >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                                <span>معاينة / تنزيل</span>
-                              </a>
-                            )}
+                            {(() => {
+                              const rawUrl = formData['documentUrl'] || formData['attachmentUrl'] || masterRecord?.['documentUrl'] || masterRecord?.['attachmentUrl'];
+                              if (!rawUrl) return null;
+                              const resolvedDoc = getSiteProofDocument({
+                                ...masterRecord,
+                                ...formData,
+                                documentUrl: rawUrl,
+                                attachmentUrl: rawUrl,
+                              });
+                              if (!resolvedDoc) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => openProofDocumentInNewTab(resolvedDoc)}
+                                  className="inline-flex items-center gap-1 text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 font-bold px-2.5 py-1 rounded text-xs transition cursor-pointer"
+                                  title="معاينة أو تنزيل المستند المرفق"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  <span>معاينة / تنزيل</span>
+                                </button>
+                              );
+                            })()}
                             {formData['المستند'] && (
                               <button
                                 type="button"
@@ -3845,18 +3876,28 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            {Boolean(formData['documentUrl'] || formData['attachmentUrl'] || masterRecord?.['documentUrl'] || masterRecord?.['attachmentUrl']) && (
-                              <a
-                                href={formData['documentUrl'] || formData['attachmentUrl'] || masterRecord?.['documentUrl'] || masterRecord?.['attachmentUrl']}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 font-bold px-2.5 py-1 rounded text-xs transition"
-                                title="معاينة أو تنزيل المستند المرفق"
-                              >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                                <span>معاينة / تنزيل</span>
-                              </a>
-                            )}
+                            {(() => {
+                              const rawUrl = formData['documentUrl'] || formData['attachmentUrl'] || masterRecord?.['documentUrl'] || masterRecord?.['attachmentUrl'];
+                              if (!rawUrl) return null;
+                              const resolvedDoc = getSiteProofDocument({
+                                ...masterRecord,
+                                ...formData,
+                                documentUrl: rawUrl,
+                                attachmentUrl: rawUrl,
+                              });
+                              if (!resolvedDoc) return null;
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => openProofDocumentInNewTab(resolvedDoc)}
+                                  className="inline-flex items-center gap-1 text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 font-bold px-2.5 py-1 rounded text-xs transition cursor-pointer"
+                                  title="معاينة أو تنزيل المستند المرفق"
+                                >
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                  <span>معاينة / تنزيل</span>
+                                </button>
+                              );
+                            })()}
                             {formData['المستند'] && (
                               <button
                                 type="button"

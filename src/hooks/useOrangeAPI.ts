@@ -449,14 +449,20 @@ export function useOrangeAPI() {
       )
       .subscribe();
 
-    // Force real-time refresh whenever mobile/desktop user switches back to the tab or unlocks screen
+    // Throttled refresh when switching back to the tab to avoid egress spikes on focus/file-dialog close
+    let lastBgSync = Date.now();
+    const triggerBgSync = () => {
+      if (Date.now() - lastBgSync < 60_000) return;
+      lastBgSync = Date.now();
+      refetchOrangeRecords();
+    };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        refetchOrangeRecords();
+        triggerBgSync();
       }
     };
     const handleFocus = () => {
-      refetchOrangeRecords();
+      triggerBgSync();
     };
 
     window.addEventListener('visibilitychange', handleVisibilityChange);

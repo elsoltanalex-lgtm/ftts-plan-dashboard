@@ -1,7 +1,7 @@
 // src/hooks/useWeAPI.ts
 // Supabase-powered API hooks for WE Central Dataset (Cloud & Vercel ready)
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { WeRecord } from '../config/fieldConfig';
 import { isClassificationValue, normalizeWeObstacleReason } from '../config/fieldConfig';
 import { supabase, supabaseFallback, supabaseClients } from '../lib/supabase';
@@ -22,7 +22,7 @@ import {
   isSystemSyncRecord,
 } from '../utils/deletedSitesSync';
 import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/auditService';
-import { formatSupabaseSaveError } from '../utils/siteValidation';
+import { formatSupabaseSaveError, isAuthoritativeCloudError } from '../utils/siteValidation';
 
 export const API_BASE = typeof window !== 'undefined' && window.location.hostname !== 'localhost'
   ? '/api'
@@ -83,6 +83,9 @@ export function normalizeRecord(row: Record<string, any>): WeRecord {
 
 // Helper: fetch all rows from Supabase trying candidate tables and active clients in sequence
 async function fetchAllRowsFromCandidateTables(): Promise<{ rows: any[]; tableName: string; error?: any }> {
+  let authoritativeErr: any = null;
+  let lastErr: any = null;
+
   for (const client of supabaseClients) {
     for (const table of WE_TABLE_CANDIDATES) {
       try {
@@ -96,6 +99,7 @@ async function fetchAllRowsFromCandidateTables(): Promise<{ rows: any[]; tableNa
             .from(table)
             .select('*')
             .range(from, from + pageSize - 1)
+            .order('updated_at', { ascending: false })
             .order('created_at', { ascending: false });
 
           if (pageErr) {
@@ -108,9 +112,19 @@ async function fetchAllRowsFromCandidateTables(): Promise<{ rows: any[]; tableNa
           from += pageSize;
         }
 
-        if (!tableErr && allRows.length > 0) {
+        if (tableErr) {
+          lastErr = tableErr;
+          if (!authoritativeErr && isAuthoritativeCloudError(tableErr)) {
+            authoritativeErr = tableErr;
+          }
+          continue;
+        }
+
+        if (allRows.length > 0) {
+          // Deduplicate by normalized site_code keeping the most recently updated row
+          const seenCodes = new Set<string>();
           const validRows = allRows.filter((r) => {
-            const sc = String(r.site_code || r['site code'] || '').trim().toUpperCase();
+            const sc = String(r.site_code || r['site code'] || r.data?.['site code'] || '').trim().toUpperCase();
             const id = String(r.id || '').trim().toUpperCase();
             if (isSystemSyncRecord(sc, id)) return false;
             // Strictly exclude non-WE module records stored in shared `we_records` table
@@ -125,14 +139,25 @@ async function fetchAllRowsFromCandidateTables(): Promise<{ rows: any[]; tableNa
             ) {
               return false;
             }
+            if (sc) {
+              if (seenCodes.has(sc)) return false;
+              seenCodes.add(sc);
+            }
             return true;
           });
-          return { rows: validRows, tableName: table };
+          if (validRows.length > 0) {
+            return { rows: validRows, tableName: table };
+          }
         }
-      } catch { }
+      } catch (err: any) {
+        lastErr = err;
+        if (!authoritativeErr && isAuthoritativeCloudError(err)) {
+          authoritativeErr = err;
+        }
+      }
     }
   }
-  return { rows: [], tableName: 'we' };
+  return { rows: [], tableName: 'we', error: authoritativeErr || lastErr };
 }
 
 const WE_STORAGE_KEY = 'we_records_live_v3';
@@ -201,56 +226,79 @@ export function saveStoredWeRecords(records: WeRecord[]) {
   }
 }
 
+const MIN_BG_REFETCH_COOLDOWN_MS = 60_000;
+
 // ── Fetch all records from Supabase ──
 export function useWeRecords() {
   const [records, setRecords] = useState<WeRecord[]>(() => loadStoredWeRecords());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const fetchInFlightRef = useRef<Promise<void> | null>(null);
+  const lastFetchedAtRef = useRef<number>(0);
 
-  const fetchRecords = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      // 1. Fetch authoritative cloud deleted codes first to guarantee multi-device sync
-      const deletedCodes = await fetchCloudDeletedCodes();
+  const fetchRecords = useCallback(async (isBackgroundRefresh = false) => {
+    const now = Date.now();
+    if (isBackgroundRefresh && now - lastFetchedAtRef.current < MIN_BG_REFETCH_COOLDOWN_MS) {
+      return;
+    }
+    if (fetchInFlightRef.current) {
+      return fetchInFlightRef.current;
+    }
 
-      // 2. Fetch all live rows from Supabase
-      const { rows } = await fetchAllRowsFromCandidateTables();
+    const run = (async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        // 1. Fetch authoritative cloud deleted codes first to guarantee multi-device sync
+        const deletedCodes = await fetchCloudDeletedCodes();
 
-      if (rows.length > 0) {
-        // Filter out deleted codes so deleted sites are never resurrected
-        const cloudRecords = rows
-          .map(normalizeRecord)
-          .filter((r) => {
+        // 2. Fetch all live rows from Supabase
+        const { rows, error: cloudErr } = await fetchAllRowsFromCandidateTables();
+
+        if (rows.length > 0) {
+          // Filter out deleted codes so deleted sites are never resurrected
+          const cloudRecords = rows
+            .map(normalizeRecord)
+            .filter((r) => {
+              const c = normalizeSiteCode(r['site code'] || (r as any).site_code);
+              const id = normalizeSiteCode(r._id || (r as any).id);
+              return !deletedCodes.has(c) && !deletedCodes.has(id);
+            });
+
+          saveStoredWeRecords(cloudRecords);
+          setRecords(cloudRecords);
+          lastFetchedAtRef.current = Date.now();
+          return;
+        }
+
+        if (cloudErr) {
+          setError(formatSupabaseSaveError(cloudErr));
+        }
+
+        // 3. Fallback to localStorage if cloud returned 0 rows (offline / quota / network error)
+        const local = loadStoredWeRecords();
+        if (local.length > 0) {
+          const filteredLocal = local.filter((r) => {
             const c = normalizeSiteCode(r['site code'] || (r as any).site_code);
             const id = normalizeSiteCode(r._id || (r as any).id);
             return !deletedCodes.has(c) && !deletedCodes.has(id);
           });
+          setRecords((prev) => (prev.length > 0 ? prev : filteredLocal));
+          return;
+        }
 
-        saveStoredWeRecords(cloudRecords);
-        setRecords(cloudRecords);
-        return;
+        // If both return 0 rows, initialize with empty (Dashboard handles preloaded fallback)
+        setRecords([]);
+      } catch (err: any) {
+        setError(err?.message || 'خطأ في تحميل البيانات المركزية');
+      } finally {
+        setLoading(false);
+        fetchInFlightRef.current = null;
       }
+    })();
 
-      // 3. Fallback to localStorage if cloud returned 0 rows (offline / network error)
-      const local = loadStoredWeRecords();
-      if (local.length > 0) {
-        const filteredLocal = local.filter((r) => {
-          const c = normalizeSiteCode(r['site code'] || (r as any).site_code);
-          const id = normalizeSiteCode(r._id || (r as any).id);
-          return !deletedCodes.has(c) && !deletedCodes.has(id);
-        });
-        setRecords(filteredLocal);
-        return;
-      }
-
-      // If both return 0 rows, initialize with empty (Dashboard handles preloaded fallback)
-      setRecords([]);
-    } catch (err: any) {
-      setError(err?.message || 'خطأ في تحميل البيانات المركزية');
-    } finally {
-      setLoading(false);
-    }
+    fetchInFlightRef.current = run;
+    return run;
   }, []);
 
   // Instant local optimistic update for immediate dashboard/table reflection
@@ -357,14 +405,14 @@ export function useWeRecords() {
       )
       .subscribe();
 
-    // Force real-time refresh whenever mobile/desktop user switches back to the tab or unlocks screen
+    // Throttled refresh on tab return to avoid egress spikes on focus/file-dialog close
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        fetchRecords();
+        fetchRecords(true);
       }
     };
     const handleFocus = () => {
-      fetchRecords();
+      fetchRecords(true);
     };
 
     window.addEventListener('visibilitychange', handleVisibilityChange);
@@ -407,7 +455,7 @@ export function useWeSiteCodes() {
           while (true) {
             const { data: pageData, error: pageErr } = await client
               .from(table)
-              .select('*')
+              .select('id, site_code, "site code"')
               .range(from, from + pageSize - 1);
 
             if (pageErr) {
@@ -424,7 +472,7 @@ export function useWeSiteCodes() {
             const unique = [
               ...new Set(
                 allCodeRows
-                  .map((r: any) => r.site_code || r['site code'] || r.data?.['site code'])
+                  .map((r: any) => r.site_code || r['site code'])
                   .filter((c: any) => {
                     const norm = normalizeSiteCode(c);
                     return norm && !isSystemSyncRecord(norm, null) && !deletedCodes.has(norm);
@@ -479,7 +527,7 @@ export async function fetchSiteRecord(siteCode: string): Promise<WeRecord | null
   try {
     const cleanCode = String(siteCode ?? '').trim();
 
-    // 1. Try Supabase tables across active clients
+    // 1. Try Supabase tables across active clients (exact then case-insensitive, newest updated first)
     for (const client of supabaseClients) {
       for (const table of WE_TABLE_CANDIDATES) {
         try {
@@ -487,6 +535,7 @@ export async function fetchSiteRecord(siteCode: string): Promise<WeRecord | null
             .from(table)
             .select('*')
             .eq('site_code', cleanCode)
+            .order('updated_at', { ascending: false })
             .limit(1);
 
           if (!error && data && data.length > 0) {
@@ -498,10 +547,23 @@ export async function fetchSiteRecord(siteCode: string): Promise<WeRecord | null
             .from(table)
             .select('*')
             .eq('site code', cleanCode)
+            .order('updated_at', { ascending: false })
             .limit(1);
 
           if (!retry.error && retry.data && retry.data.length > 0) {
             return normalizeRecord(retry.data[0]);
+          }
+
+          // Case-insensitive retry if exact casing differed
+          const ilikeRetry = await client
+            .from(table)
+            .select('*')
+            .ilike('site_code', cleanCode)
+            .order('updated_at', { ascending: false })
+            .limit(1);
+
+          if (!ilikeRetry.error && ilikeRetry.data && ilikeRetry.data.length > 0) {
+            return normalizeRecord(ilikeRetry.data[0]);
           }
         } catch { }
       }
@@ -537,40 +599,70 @@ export async function fetchSiteRecord(siteCode: string): Promise<WeRecord | null
   }
 }
 
-// ── Fetch dropdown distinct values ──
+const dropdownCache = new Map<string, { fetchedAt: number; rows: WeRecord[] }>();
+const DROPDOWN_CACHE_TTL_MS = 5 * 60_000;
+
+// ── Fetch dropdown distinct values (reuses cached local/cloud records instead of repeated select(*) egress scans) ──
 export async function fetchDropdownValues(
   column: string,
   filters?: Record<string, string>
 ): Promise<string[]> {
   try {
-    for (const client of supabaseClients) {
-      for (const table of WE_TABLE_CANDIDATES) {
-        const { data, error } = await client.from(table).select('*').limit(2000);
-        if (!error && data && data.length > 0) {
-          let filtered = data.map(normalizeRecord);
-          if (filters) {
-            for (const [k, v] of Object.entries(filters)) {
-              if (v && k !== column) {
-                filtered = filtered.filter((r: any) => (r as any)[k] === v);
-              }
+    const storedLocal = loadStoredWeRecords();
+    let sourceRecords: WeRecord[] = storedLocal;
+
+    if (sourceRecords.length === 0) {
+      const cacheKey = 'default';
+      const cached = dropdownCache.get(cacheKey);
+      if (cached && Date.now() - cached.fetchedAt < DROPDOWN_CACHE_TTL_MS) {
+        sourceRecords = cached.rows;
+      } else {
+        for (const client of supabaseClients) {
+          for (const table of WE_TABLE_CANDIDATES) {
+            const { data, error } = await client
+              .from(table)
+              .select('"Site Status", data->"التصنيف", data->"اسباب التعذر", data->"الجهة المطلوب الدعم منها", data->"خطة"')
+              .limit(1500);
+            if (!error && data && data.length > 0) {
+              sourceRecords = data.map((r: any) => ({
+                'Site Status': r['Site Status'] || '',
+                'التصنيف': r['التصنيف'] || '',
+                'اسباب التعذر': r['اسباب التعذر'] || '',
+                'الجهة المطلوب الدعم منها': r['الجهة المطلوب الدعم منها'] || '',
+                'خطة': r['خطة'] || '',
+              })) as WeRecord[];
+              dropdownCache.set(cacheKey, { fetchedAt: Date.now(), rows: sourceRecords });
+              break;
             }
           }
-          const rawVals = filtered
-            .map((r: any) => (r as any)[column] || (column === 'Site Status' ? (r as any)['حالة الموقع'] : undefined))
-            .filter(Boolean)
-            .map((v: any) => String(v).replace(/\s+/g, ' ').trim())
-            .filter((v: string) => {
-              if (!v || v === '0' || v.toLowerCase() === column.toLowerCase()) return false;
-              if (column === 'Site Status' || column === 'حالة الموقع') {
-                if (isClassificationValue(v)) return false;
-              }
-              return true;
-            });
-
-          const uniqueVals = [...new Set(rawVals)].sort();
-          if (uniqueVals.length > 0) return uniqueVals;
+          if (sourceRecords.length > 0) break;
         }
       }
+    }
+
+    if (sourceRecords.length > 0) {
+      let filtered = sourceRecords;
+      if (filters) {
+        for (const [k, v] of Object.entries(filters)) {
+          if (v && k !== column) {
+            filtered = filtered.filter((r: any) => (r as any)[k] === v);
+          }
+        }
+      }
+      const rawVals = filtered
+        .map((r: any) => (r as any)[column] || (column === 'Site Status' ? (r as any)['حالة الموقع'] : undefined))
+        .filter(Boolean)
+        .map((v: any) => String(v).replace(/\s+/g, ' ').trim())
+        .filter((v: string) => {
+          if (!v || v === '0' || v.toLowerCase() === column.toLowerCase()) return false;
+          if (column === 'Site Status' || column === 'حالة الموقع') {
+            if (isClassificationValue(v)) return false;
+          }
+          return true;
+        });
+
+      const uniqueVals = [...new Set(rawVals)].sort();
+      if (uniqueVals.length > 0) return uniqueVals;
     }
 
     // Fallback to official WE Excel master records
@@ -731,42 +823,22 @@ export async function saveRecord(
     let cloudSaved = false;
     let savedRow: any = null;
     let actionType: 'updated' | 'created' = isEditMode || Boolean(targetId) ? 'updated' : 'created';
+    let authoritativeCloudError: any = null;
     let lastCloudError: any = null;
+    const recordCloudError = (err: any) => {
+      if (!err) return;
+      lastCloudError = err;
+      if (!authoritativeCloudError && isAuthoritativeCloudError(err)) {
+        authoritativeCloudError = err;
+      }
+    };
 
     // Attempt save in Supabase candidate tables across active clients (Client 1 = supabaseFallback hosting live dataset)
     clientLoop: for (const safePayload of payloadVariants) {
       for (const client of supabaseClients) {
         for (const table of WE_TABLE_CANDIDATES) {
           try {
-            // 1. Direct UPDATE in Supabase by site_code or 'site code'
-            let updateQuery = client.from(table).update(safePayload).eq('site_code', siteCode);
-            let { data: updated, error: updateErr } = await updateQuery.select();
-
-            // Retry by 'site code' if primary site_code column didn't match
-            if (updateErr || !updated || updated.length === 0) {
-              const retryByQuoted = await client.from(table).update(safePayload).eq('site code', siteCode).select();
-              if (!retryByQuoted.error && retryByQuoted.data && retryByQuoted.data.length > 0) {
-                updated = retryByQuoted.data;
-                updateErr = null;
-              } else if (retryByQuoted.error) {
-                lastCloudError = retryByQuoted.error;
-              }
-            }
-
-            if (updateErr) {
-              lastCloudError = updateErr;
-              console.error(`[WE Supabase] Update error on table ${table}:`, updateErr);
-            }
-
-            if (!updateErr && updated && updated.length > 0) {
-              cloudSaved = true;
-              savedRow = updated[0];
-              actionType = 'updated';
-              console.log(`[WE Supabase] Successfully updated site ${siteCode} in ${table}`);
-              break clientLoop;
-            }
-
-            // 1b. Direct UPDATE by UUID when site_code / 'site code' has casing or whitespace variance
+            // 1. Direct UPDATE in Supabase by UUID first (when available), else exact/case-insensitive site_code
             if (targetId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(targetId))) {
               const { data: uuidUpdated, error: uuidErr } = await client
                 .from(table)
@@ -780,47 +852,93 @@ export async function saveRecord(
                 console.log(`[WE Supabase] Successfully updated site ${siteCode} by UUID in ${table}`);
                 break clientLoop;
               }
-              if (uuidErr) lastCloudError = uuidErr;
+              if (uuidErr) {
+                recordCloudError(uuidErr);
+                if (isAuthoritativeCloudError(uuidErr)) break;
+              }
             }
 
-            // 2. Search existing rows by siteCode to verify if row exists
-            const { data: existingRows, error: searchErr } = await client
-              .from(table)
-              .select('*')
-              .eq('site_code', siteCode);
+            // 1b. Direct UPDATE by site_code or 'site code'
+            let updateQuery = client.from(table).update(safePayload).eq('site_code', siteCode);
+            let { data: updated, error: updateErr } = await updateQuery.select();
+
+            // Retry by 'site code' if primary site_code column didn't match
+            if (updateErr || !updated || updated.length === 0) {
+              const retryByQuoted = await client.from(table).update(safePayload).eq('site code', siteCode).select();
+              if (!retryByQuoted.error && retryByQuoted.data && retryByQuoted.data.length > 0) {
+                updated = retryByQuoted.data;
+                updateErr = null;
+              } else if (retryByQuoted.error) {
+                recordCloudError(retryByQuoted.error);
+              }
+            }
+
+            if (updateErr) {
+              recordCloudError(updateErr);
+              console.error(`[WE Supabase] Update error on table ${table}:`, updateErr);
+              if (isAuthoritativeCloudError(updateErr)) break;
+            }
+
+            if (!updateErr && updated && updated.length > 0) {
+              cloudSaved = true;
+              savedRow = updated[0];
+              actionType = 'updated';
+              console.log(`[WE Supabase] Successfully updated site ${siteCode} in ${table}`);
+              break clientLoop;
+            }
+
+            // 2. Case-insensitive lookup by site_code / 'site code' to catch whitespace/case variance or duplicate rows
+            const [{ data: existingRows, error: searchErr }, { data: existingQuotedRows }] = await Promise.all([
+              client.from(table).select('id, site_code, updated_at').ilike('site_code', siteCode).limit(10),
+              client.from(table).select('id, "site code", updated_at').ilike('site code', siteCode).limit(10),
+            ]);
 
             if (searchErr) {
-              lastCloudError = searchErr;
+              recordCloudError(searchErr);
               console.error(`[WE Supabase] Search error on table ${table}:`, searchErr);
+              if (isAuthoritativeCloudError(searchErr)) break;
             }
 
-            if (existingRows && existingRows.length > 0) {
+            const matchedIds = Array.from(
+              new Set(
+                [...(existingRows || []), ...(existingQuotedRows || [])]
+                  .map((r: any) => r?.id)
+                  .filter(Boolean)
+              )
+            );
+
+            if (matchedIds.length > 0) {
               // Duplicate check for adding new entry
               if (!forceUpdate && !isEditMode) {
-                const duplicate = existingRows[0];
+                const { data: fullExisting } = await client
+                  .from(table)
+                  .select('*')
+                  .eq('id', matchedIds[0])
+                  .limit(1);
                 return {
                   success: false,
                   error: 'DUPLICATE_RECORD',
                   message: `سجل مكرر: الموقع ${siteCode} بالتصنيف "${activity}" موجود بالفعل`,
-                  existingRecord: normalizeRecord(duplicate),
+                  existingRecord: fullExisting?.[0] ? normalizeRecord(fullExisting[0]) : undefined,
                 };
               }
 
               const { data: updatedExisting, error: existingErr } = await client
                 .from(table)
                 .update(safePayload)
-                .eq('site_code', siteCode)
+                .in('id', matchedIds)
                 .select();
 
               if (!existingErr && updatedExisting && updatedExisting.length > 0) {
                 cloudSaved = true;
                 savedRow = updatedExisting[0];
                 actionType = 'updated';
-                console.log(`[WE Supabase] Successfully updated existing site ${siteCode} in ${table}`);
+                console.log(`[WE Supabase] Successfully updated ${updatedExisting.length} existing row(s) for ${siteCode} in ${table}`);
                 break clientLoop;
               } else if (existingErr) {
-                lastCloudError = existingErr;
+                recordCloudError(existingErr);
                 console.error(`[WE Supabase] Re-update error on table ${table}:`, existingErr);
+                if (isAuthoritativeCloudError(existingErr)) break;
               }
             }
 
@@ -839,7 +957,7 @@ export async function saveRecord(
               .select();
 
             if (insertErr) {
-              lastCloudError = insertErr;
+              recordCloudError(insertErr);
               console.error(`[WE Supabase] Insert error on table ${table}:`, insertErr);
             }
 
@@ -851,7 +969,7 @@ export async function saveRecord(
               break clientLoop;
             }
           } catch (tableEx: any) {
-            lastCloudError = tableEx;
+            recordCloudError(tableEx);
             console.error(`[WE Supabase] Exception saving site ${siteCode} to table ${table}:`, tableEx);
             // Continue to next candidate table / client / payload variant
           }
@@ -885,17 +1003,18 @@ export async function saveRecord(
         action: actionType,
         record: normalizedRow,
         message: actionType === 'updated'
-          ? 'تم تحديث بيانات الموقع والتصنيف بنجاح في قاعدة بيانات Supabase السحابية ✅'
+          ? 'تم تحديث بيانات الموقع والتصنيف والمرفق بنجاح في قاعدة بيانات Supabase السحابية ✅'
           : 'تم إضافة الموقع الجديد بنجاح في قاعدة بيانات Supabase السحابية ✅',
       };
     }
 
     // Roll back unpersisted optimistic cache on cloud save failure
     saveStoredWeRecords(currentStored);
-    console.error(`[WE Supabase] All clients failed to save site ${siteCode}:`, lastCloudError);
+    const effectiveErr = authoritativeCloudError || lastCloudError;
+    console.error(`[WE Supabase] All clients failed to save site ${siteCode}:`, effectiveErr);
     return {
       success: false,
-      error: formatSupabaseSaveError(lastCloudError, siteCode),
+      error: formatSupabaseSaveError(effectiveErr, siteCode),
     };
   } catch (err: any) {
     return { success: false, error: err?.message || 'خطأ أثناء حفظ السجل' };

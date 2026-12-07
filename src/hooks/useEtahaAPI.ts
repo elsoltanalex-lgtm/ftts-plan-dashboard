@@ -388,20 +388,26 @@ export function useEtahaAPI() {
       )
       .subscribe();
 
-    // Periodic background refresh every 45s + immediate refresh on focus/visibility
+    // Periodic background refresh every 180s + throttled refresh on focus/visibility
+    let lastBgSync = Date.now();
+    const triggerBgSync = () => {
+      if (Date.now() - lastBgSync < 60_000) return;
+      lastBgSync = Date.now();
+      refetchEtahaRecords();
+    };
     const pollInterval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        refetchEtahaRecords();
+        triggerBgSync();
       }
-    }, 45_000);
+    }, 180_000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        refetchEtahaRecords();
+        triggerBgSync();
       }
     };
     const handleFocus = () => {
-      refetchEtahaRecords();
+      triggerBgSync();
     };
 
     window.addEventListener('visibilitychange', handleVisibilityChange);

@@ -21,6 +21,25 @@ export function buildDuplicateSiteMessage(siteCode: string, sector: string, stat
   return `هذا الكود (${siteCode}) موجود بالفعل في النظام — القطاع: ${sec} | الموقف الحالي: ${st}`;
 }
 
+export function isAuthoritativeCloudError(error: any): boolean {
+  if (!error) return false;
+  const code = String(error?.code || error?.status || '').trim();
+  const msg = String(error?.message || error?.details || error || '').toLowerCase();
+  return (
+    msg.includes('exceed_egress_quota') ||
+    msg.includes('spend caps') ||
+    msg.includes('project is restricted') ||
+    code === '42501' ||
+    code === '401' ||
+    code === '403' ||
+    code === '413' ||
+    msg.includes('row-level security') ||
+    msg.includes('permission denied') ||
+    msg.includes('payload too large') ||
+    msg.includes('request entity too large')
+  );
+}
+
 /**
  * Translates raw Supabase/network errors into clear, actionable Arabic failure reasons
  */
@@ -30,6 +49,9 @@ export function formatSupabaseSaveError(error: any, siteCode?: string): string {
   const msg = String(error?.message || error?.details || error || '').trim();
   const lower = msg.toLowerCase();
 
+  if (lower.includes('exceed_egress_quota') || lower.includes('spend caps') || lower.includes('project is restricted')) {
+    return 'تعذر الحفظ في قاعدة البيانات السحابية: مشروع Supabase (fzdmdvgmorzifysygkhp) موقوف حالياً بسبب تجاوز حصة نقل البيانات (exceed_egress_quota). يرجى رفع الحد / إزالة Spend Cap أو ترقية الباقة من لوحة Supabase لاستعادة القراءة والكتابة.';
+  }
   if (code === '23505' || lower.includes('duplicate key') || lower.includes('unique constraint')) {
     return siteCode
       ? `تعذر تسجيل الموقع بسبب تكرار الكود (${siteCode}) في قاعدة البيانات`
