@@ -1,8 +1,28 @@
 // src/utils/fiberizationStorage.ts
 // Resilient IndexedDB + localStorage persistence helper for large Fiberization & Materials Excel datasets
 
-const DB_NAME = 'ftts_fiberization_idb_v1';
+const DB_NAME = 'ftts_fiberization_idb_v2';
+const LEGACY_DB_NAMES = ['ftts_fiberization_idb_v1'] as const;
 const STORE_NAME = 'datasets';
+
+export async function deleteLegacyFiberizationDatabases(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  await Promise.all(
+    LEGACY_DB_NAMES.map(
+      (legacyName) =>
+        new Promise<void>((resolve) => {
+          try {
+            const req = indexedDB.deleteDatabase(legacyName);
+            req.onsuccess = () => resolve();
+            req.onerror = () => resolve();
+            req.onblocked = () => resolve();
+          } catch {
+            resolve();
+          }
+        })
+    )
+  );
+}
 
 function openDatabase(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);

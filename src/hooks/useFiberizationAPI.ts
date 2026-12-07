@@ -26,7 +26,12 @@ import {
   normalizeTechnology,
   normalizeWriteOffCode,
 } from '../utils/fiberizationExcelService';
-import { idbClearAllDatasets, idbGetDataset, idbSetDataset } from '../utils/fiberizationStorage';
+import {
+  deleteLegacyFiberizationDatabases,
+  idbClearAllDatasets,
+  idbGetDataset,
+  idbSetDataset,
+} from '../utils/fiberizationStorage';
 import { getActiveActor, logActivity } from '../utils/auditService';
 
 const LEGACY_KEYS = [
@@ -38,28 +43,42 @@ const LEGACY_KEYS = [
   'ftts_materials_catalog_v2',
   'ftts_consumption_rates_v2',
   'ftts_material_issuances_v2',
+  'ftts_fiberization_projects_v3',
+  'ftts_materials_catalog_v3',
+  'ftts_consumption_rates_v3',
+  'ftts_material_issuances_v3',
+  'ftts_company_stock_v3',
+  'ftts_project_allocations_v3',
 ] as const;
 
-export const FIBERIZATION_CLEAN_LOCAL_FLAG = 'ftts_fiberization_clean_20261207_local_done';
-export const FIBERIZATION_CLEAN_CLOUD_FLAG = 'ftts_fiberization_clean_20261207_cloud_done';
-const LEGACY_PURGE_FLAG = 'ftts_fiberization_clean_v3_done';
+export const FIBERIZATION_CLEAN_LOCAL_FLAG = 'ftts_fiberization_clean_20261207_r2_local_done';
+export const FIBERIZATION_CLEAN_CLOUD_FLAG = 'ftts_fiberization_clean_20261207_r2_cloud_done';
+const LEGACY_PURGE_FLAGS = [
+  'ftts_fiberization_clean_v3_done',
+  'ftts_fiberization_clean_20261207_local_done',
+  'ftts_fiberization_clean_20261207_cloud_done',
+] as const;
 
 export const FIBERIZATION_LS_KEYS = {
-  PROJECTS: 'ftts_fiberization_projects_v3',
-  MATERIALS: 'ftts_materials_catalog_v3',
-  RATES: 'ftts_consumption_rates_v3',
-  ISSUANCES: 'ftts_material_issuances_v3',
-  STOCK: 'ftts_company_stock_v3',
-  ALLOCATIONS: 'ftts_project_allocations_v3',
+  PROJECTS: 'ftts_fiberization_projects_v4',
+  MATERIALS: 'ftts_materials_catalog_v4',
+  RATES: 'ftts_consumption_rates_v4',
+  ISSUANCES: 'ftts_material_issuances_v4',
+  STOCK: 'ftts_company_stock_v4',
+  ALLOCATIONS: 'ftts_project_allocations_v4',
 } as const;
 const LS_KEYS = FIBERIZATION_LS_KEYS;
 
-let pendingIdbClearPromise: Promise<void> | null = null;
+let pendingIdbClearPromise: Promise<boolean> | null = null;
 
 function wipeFiberizationLocalStorageKeys(): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    const keysToDelete = new Set<string>([...Object.values(LS_KEYS), ...LEGACY_KEYS, LEGACY_PURGE_FLAG]);
+    const keysToDelete = new Set<string>([
+      ...Object.values(LS_KEYS),
+      ...LEGACY_KEYS,
+      ...LEGACY_PURGE_FLAGS,
+    ]);
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
       if (
@@ -91,8 +110,15 @@ export function ensureLocalFiberizationPurgeOnce(): void {
   try {
     if (localStorage.getItem(FIBERIZATION_CLEAN_LOCAL_FLAG) === '1') return;
     wipeFiberizationLocalStorageKeys();
-    localStorage.setItem(FIBERIZATION_CLEAN_LOCAL_FLAG, '1');
-    pendingIdbClearPromise = idbClearAllDatasets();
+    if (typeof indexedDB === 'undefined') {
+      localStorage.setItem(FIBERIZATION_CLEAN_LOCAL_FLAG, '1');
+      return;
+    }
+    // Defer setting FIBERIZATION_CLEAN_LOCAL_FLAG until legacy v1 DB & v2 store are actually wiped
+    pendingIdbClearPromise = (async () => {
+      await Promise.all([deleteLegacyFiberizationDatabases(), idbClearAllDatasets()]);
+      return true;
+    })().catch(() => false);
   } catch {
     // ignore storage access issues
   }
@@ -101,7 +127,10 @@ export function ensureLocalFiberizationPurgeOnce(): void {
 async function ensureFiberizationIdbReady(): Promise<void> {
   if (pendingIdbClearPromise) {
     try {
-      await pendingIdbClearPromise;
+      const cleared = await pendingIdbClearPromise;
+      if (cleared && typeof localStorage !== 'undefined') {
+        localStorage.setItem(FIBERIZATION_CLEAN_LOCAL_FLAG, '1');
+      }
     } finally {
       pendingIdbClearPromise = null;
     }
@@ -1367,7 +1396,7 @@ export function useFiberizationAPI() {
     setDataSourceLabel('clean');
 
     wipeFiberizationLocalStorageKeys();
-    await idbClearAllDatasets();
+    await Promise.all([deleteLegacyFiberizationDatabases(), idbClearAllDatasets()]);
     markFiberizationCleanCompleted(true, false);
 
     const cloudPurgeRes = await purgeCloudFiberizationOnly();

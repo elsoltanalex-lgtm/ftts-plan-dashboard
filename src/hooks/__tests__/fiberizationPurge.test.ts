@@ -106,14 +106,17 @@ describe('Fiberization & Materials clean purge isolation', () => {
     mockOps.weQuotaRestricted = false;
   });
 
-  it('clears all yesterday Fiberization localStorage entries while preserving FTTS Plan & Availability caches 100% intact', () => {
-    globalThis.localStorage.setItem(FIBERIZATION_LS_KEYS.PROJECTS, '[{"projectCode":"OLD-1"}]');
-    globalThis.localStorage.setItem(FIBERIZATION_LS_KEYS.MATERIALS, '[{"writeOffCode":"W-1"}]');
-    globalThis.localStorage.setItem(FIBERIZATION_LS_KEYS.RATES, '[{"id":"r-1"}]');
-    globalThis.localStorage.setItem(FIBERIZATION_LS_KEYS.ISSUANCES, '[{"id":"i-1"}]');
-    globalThis.localStorage.setItem(FIBERIZATION_LS_KEYS.STOCK, '[{"id":"s-1"}]');
-    globalThis.localStorage.setItem(FIBERIZATION_LS_KEYS.ALLOCATIONS, '[{"id":"a-1"}]');
+  it('clears all yesterday Fiberization v1/v2/v3 localStorage entries while preserving FTTS Plan & Availability caches 100% intact', () => {
+    globalThis.localStorage.setItem('ftts_fiberization_projects_v3', '[{"projectCode":"OLD-177"}]');
+    globalThis.localStorage.setItem('ftts_materials_catalog_v3', '[{"writeOffCode":"W-1"}]');
+    globalThis.localStorage.setItem('ftts_consumption_rates_v3', '[{"id":"r-1"}]');
+    globalThis.localStorage.setItem('ftts_material_issuances_v3', '[{"id":"i-1"}]');
+    globalThis.localStorage.setItem('ftts_company_stock_v3', '[{"id":"s-1"}]');
+    globalThis.localStorage.setItem('ftts_project_allocations_v3', '[{"id":"a-1"}]');
+    globalThis.localStorage.setItem(FIBERIZATION_LS_KEYS.PROJECTS, '[{"projectCode":"OLD-V4"}]');
     globalThis.localStorage.setItem('ftts_fiberization_clean_v3_done', '1');
+    globalThis.localStorage.setItem('ftts_fiberization_clean_20261207_local_done', '1');
+    globalThis.localStorage.setItem('ftts_fiberization_clean_20261207_cloud_done', '1');
 
     // Non-Fiberization modules that MUST stay untouched
     globalThis.localStorage.setItem('we_records_live_v3', '[{"site code":"LALXN100"}]');
@@ -124,10 +127,20 @@ describe('Fiberization & Materials clean purge isolation', () => {
 
     ensureLocalFiberizationPurgeOnce();
 
-    for (const k of Object.values(FIBERIZATION_LS_KEYS)) {
+    for (const k of [
+      ...Object.values(FIBERIZATION_LS_KEYS),
+      'ftts_fiberization_projects_v3',
+      'ftts_materials_catalog_v3',
+      'ftts_consumption_rates_v3',
+      'ftts_material_issuances_v3',
+      'ftts_company_stock_v3',
+      'ftts_project_allocations_v3',
+      'ftts_fiberization_clean_v3_done',
+      'ftts_fiberization_clean_20261207_local_done',
+      'ftts_fiberization_clean_20261207_cloud_done',
+    ]) {
       expect(globalThis.localStorage.getItem(k)).toBeNull();
     }
-    expect(globalThis.localStorage.getItem('ftts_fiberization_clean_v3_done')).toBeNull();
     expect(globalThis.localStorage.getItem(FIBERIZATION_CLEAN_LOCAL_FLAG)).toBe('1');
 
     // Verify FTTS Plan & Availability remained completely untouched
