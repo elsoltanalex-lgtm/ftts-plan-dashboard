@@ -26,7 +26,7 @@ import {
   normalizeTechnology,
   normalizeWriteOffCode,
 } from '../utils/fiberizationExcelService';
-import { idbDeleteDataset, idbGetDataset, idbSetDataset } from '../utils/fiberizationStorage';
+import { idbClearAllDatasets, idbGetDataset, idbSetDataset } from '../utils/fiberizationStorage';
 import { getActiveActor, logActivity } from '../utils/auditService';
 
 const LEGACY_KEYS = [
@@ -40,9 +40,11 @@ const LEGACY_KEYS = [
   'ftts_material_issuances_v2',
 ] as const;
 
-const PURGE_MIGRATION_FLAG = 'ftts_fiberization_clean_v3_done';
+export const FIBERIZATION_CLEAN_LOCAL_FLAG = 'ftts_fiberization_clean_20261207_local_done';
+export const FIBERIZATION_CLEAN_CLOUD_FLAG = 'ftts_fiberization_clean_20261207_cloud_done';
+const LEGACY_PURGE_FLAG = 'ftts_fiberization_clean_v3_done';
 
-const LS_KEYS = {
+export const FIBERIZATION_LS_KEYS = {
   PROJECTS: 'ftts_fiberization_projects_v3',
   MATERIALS: 'ftts_materials_catalog_v3',
   RATES: 'ftts_consumption_rates_v3',
@@ -50,6 +52,125 @@ const LS_KEYS = {
   STOCK: 'ftts_company_stock_v3',
   ALLOCATIONS: 'ftts_project_allocations_v3',
 } as const;
+const LS_KEYS = FIBERIZATION_LS_KEYS;
+
+let pendingIdbClearPromise: Promise<void> | null = null;
+
+function wipeFiberizationLocalStorageKeys(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const keysToDelete = new Set<string>([...Object.values(LS_KEYS), ...LEGACY_KEYS, LEGACY_PURGE_FLAG]);
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (
+        k &&
+        (k.startsWith('ftts_fiberization_') ||
+          k.startsWith('ftts_material') ||
+          k.startsWith('ftts_company_stock') ||
+          k.startsWith('ftts_project_allocations')) &&
+        k !== FIBERIZATION_CLEAN_LOCAL_FLAG &&
+        k !== FIBERIZATION_CLEAN_CLOUD_FLAG
+      ) {
+        keysToDelete.add(k);
+      }
+    }
+    keysToDelete.forEach((k) => {
+      try {
+        localStorage.removeItem(k);
+      } catch {
+        // ignore storage quota/security errors
+      }
+    });
+  } catch {
+    // ignore storage access issues
+  }
+}
+
+export function ensureLocalFiberizationPurgeOnce(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (localStorage.getItem(FIBERIZATION_CLEAN_LOCAL_FLAG) === '1') return;
+    wipeFiberizationLocalStorageKeys();
+    localStorage.setItem(FIBERIZATION_CLEAN_LOCAL_FLAG, '1');
+    pendingIdbClearPromise = idbClearAllDatasets();
+  } catch {
+    // ignore storage access issues
+  }
+}
+
+async function ensureFiberizationIdbReady(): Promise<void> {
+  if (pendingIdbClearPromise) {
+    try {
+      await pendingIdbClearPromise;
+    } finally {
+      pendingIdbClearPromise = null;
+    }
+  }
+}
+
+function markFiberizationCleanCompleted(localDone: boolean, cloudDone: boolean): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (localDone) localStorage.setItem(FIBERIZATION_CLEAN_LOCAL_FLAG, '1');
+    if (cloudDone) localStorage.setItem(FIBERIZATION_CLEAN_CLOUD_FLAG, '1');
+  } catch {
+    // ignore
+  }
+}
+
+export async function purgeCloudFiberizationOnly(): Promise<{
+  ok: boolean;
+  errors: string[];
+}> {
+  const purgeErrors: string[] = [];
+
+  for (const table of Object.values(TABLES)) {
+    if (getClientQuotaRestriction(supabaseFallback)) {
+      purgeErrors.push(`${table}: ${formatSupabaseSaveError(getClientQuotaRestriction(supabaseFallback))}`);
+      break;
+    }
+    if (isTableKnownMissing(supabaseFallback, table)) continue;
+    const { error } = await supabaseFallback.from(table).delete().neq('id', '__never__');
+    if (error) {
+      const diag = diagnoseSupabaseError(table, error);
+      if (diag.kind === 'missing_table') {
+        markTableMissing(supabaseFallback, table);
+      } else {
+        if (isQuotaError(error)) markClientQuotaRestricted(supabaseFallback, error);
+        purgeErrors.push(`${table}: ${diag.friendlyMessage}`);
+        if (isQuotaError(error)) break;
+      }
+    }
+  }
+
+  if (!getClientQuotaRestriction(supabaseFallback)) {
+    const { error: wePurgeErr } = await supabaseFallback
+      .from('we_records')
+      .delete()
+      .ilike('site_code', '__FTTS_FIBER_%');
+    if (wePurgeErr) {
+      if (isQuotaError(wePurgeErr)) markClientQuotaRestricted(supabaseFallback, wePurgeErr);
+      purgeErrors.push(`we_records sync purge: ${formatSupabaseSaveError(wePurgeErr)}`);
+    }
+
+    // Clear any uploaded Fiberization files inside Storage buckets (never throws on empty/missing buckets)
+    for (const bucket of ['excel-uploads', 'site-attachments']) {
+      try {
+        const { data: files, error: listErr } = await supabaseFallback.storage
+          .from(bucket)
+          .list('fiberization', { limit: 500 });
+        if (!listErr && Array.isArray(files) && files.length > 0) {
+          const paths = files.map((f) => `fiberization/${f.name}`);
+          await supabaseFallback.storage.from(bucket).remove(paths);
+        }
+      } catch {
+        // ignore missing buckets or empty folders
+      }
+    }
+  }
+
+  return { ok: purgeErrors.length === 0, errors: purgeErrors };
+}
 
 const TABLES = {
   PROJECTS: 'fiberization_projects',
@@ -538,9 +659,10 @@ async function replaceOrUpsertInBatches(
 }
 
 export function useFiberizationAPI() {
-  const [projects, setProjects] = useState<FiberizationProjectRow[]>(() =>
-    loadLS<FiberizationProjectRow[]>(LS_KEYS.PROJECTS, [])
-  );
+  const [projects, setProjects] = useState<FiberizationProjectRow[]>(() => {
+    ensureLocalFiberizationPurgeOnce();
+    return loadLS<FiberizationProjectRow[]>(LS_KEYS.PROJECTS, []);
+  });
   const [materials, setMaterials] = useState<MaterialCatalogItem[]>(() =>
     loadLS<MaterialCatalogItem[]>(LS_KEYS.MATERIALS, [])
   );
@@ -563,25 +685,38 @@ export function useFiberizationAPI() {
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [dataSourceLabel, setDataSourceLabel] = useState<'clean' | 'indexeddb' | 'supabase'>('clean');
 
-  // Clear legacy v1/v2 Fiberization caches once so old baseline data never leaks back
-  useEffect(() => {
-    try {
-      if (!localStorage.getItem(PURGE_MIGRATION_FLAG)) {
-        for (const k of LEGACY_KEYS) {
-          localStorage.removeItem(k);
-          void idbDeleteDataset(k);
-        }
-        localStorage.setItem(PURGE_MIGRATION_FLAG, '1');
-      }
-    } catch {
-      // ignore storage access issues
-    }
-  }, []);
-
   // Hydrate larger uploaded Excel datasets from IndexedDB first, then sync with Supabase
   const fetchAll = useCallback(async () => {
     setIsLoading(true);
     try {
+      ensureLocalFiberizationPurgeOnce();
+      await ensureFiberizationIdbReady();
+
+      const cloudResetAlreadyDone =
+        typeof localStorage !== 'undefined' &&
+        localStorage.getItem(FIBERIZATION_CLEAN_CLOUD_FLAG) === '1';
+
+      if (!cloudResetAlreadyDone) {
+        const cloudPurgeRes = await purgeCloudFiberizationOnly();
+        if (cloudPurgeRes.ok) {
+          markFiberizationCleanCompleted(true, true);
+        } else {
+          // Keep clean empty UI state so yesterday's cloud rows cannot resurrect before cloud purge completes
+          setProjects([]);
+          setMaterials([]);
+          setRates([]);
+          setIssuances([]);
+          setCompanyStock([]);
+          setAllocations([]);
+          setDataSourceLabel('clean');
+          setCloudSynced(false);
+          if (cloudPurgeRes.errors.length > 0) {
+            setCloudError(cloudPurgeRes.errors[0]);
+          }
+          return;
+        }
+      }
+
       const [idbProj, idbMat, idbRates, idbIss, idbStock, idbAlloc] = await Promise.all([
         idbGetDataset<FiberizationProjectRow[]>(LS_KEYS.PROJECTS),
         idbGetDataset<MaterialCatalogItem[]>(LS_KEYS.MATERIALS),
@@ -707,6 +842,7 @@ export function useFiberizationAPI() {
       syncMeta: { tag: string; idPrefix: string };
       fullItems: T[];
     }): Promise<{ ok: boolean; warning?: string }> => {
+      markFiberizationCleanCompleted(true, true);
       const res = await replaceOrUpsertInBatches(
         params.table,
         params.dbPayload,
@@ -1230,34 +1366,16 @@ export function useFiberizationAPI() {
     setAllocations([]);
     setDataSourceLabel('clean');
 
-    const keysToWipe = [...Object.values(LS_KEYS), ...LEGACY_KEYS];
-    for (const k of keysToWipe) {
-      try {
-        localStorage.removeItem(k);
-      } catch {
-        // ignore
-      }
-      await idbDeleteDataset(k);
-    }
+    wipeFiberizationLocalStorageKeys();
+    await idbClearAllDatasets();
+    markFiberizationCleanCompleted(true, false);
 
-    const purgeErrors: string[] = [];
-    for (const table of Object.values(TABLES)) {
-      const { error } = await supabaseFallback.from(table).delete().neq('id', '__never__');
-      if (error) {
-        const diag = diagnoseSupabaseError(table, error);
-        if (diag.kind !== 'missing_table') {
-          purgeErrors.push(`${table}: ${diag.friendlyMessage}`);
-        }
-      }
-    }
-
-    // Also clear any __FTTS_FIBER_*__ cloud sync rows stored in we_records
-    const { error: wePurgeErr } = await supabaseFallback
-      .from('we_records')
-      .delete()
-      .ilike('site_code', '__FTTS_FIBER_%');
-    if (wePurgeErr) {
-      purgeErrors.push(`we_records sync purge: ${wePurgeErr.message}`);
+    const cloudPurgeRes = await purgeCloudFiberizationOnly();
+    if (cloudPurgeRes.ok) {
+      markFiberizationCleanCompleted(true, true);
+      setCloudError(null);
+    } else if (cloudPurgeRes.errors.length > 0) {
+      setCloudError(cloudPurgeRes.errors[0]);
     }
 
     void logActivity({
@@ -1269,8 +1387,8 @@ export function useFiberizationAPI() {
 
     return {
       success: true,
-      cloudSynced: purgeErrors.length === 0,
-      warning: purgeErrors.length > 0 ? purgeErrors.join(' | ') : undefined,
+      cloudSynced: cloudPurgeRes.ok,
+      warning: cloudPurgeRes.errors.length > 0 ? cloudPurgeRes.errors.join(' | ') : undefined,
     };
   }, []);
 

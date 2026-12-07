@@ -250,3 +250,31 @@ CREATE POLICY "Allow public delete project_material_allocations" ON public.proje
 -- Notify PostgREST schema cache reload so tables are immediately available via API
 NOTIFY pgrst, 'reload schema';
 `;
+
+export const FIBERIZATION_PURGE_SQL = `-- ==============================================================================
+-- FIBERIZATION & MATERIALS MODULE — CLEAN RESET / PURGE SCRIPT ONLY
+-- Strictly purges ONLY Fiberization & Materials tables, sync metadata, and storage.
+-- 100% SAFE: Does NOT touch FTTS Plan (WE / Vodafone / Orange), Availability,
+-- Digital Transformation, App Users, User Sessions, or Activity Logs.
+-- ==============================================================================
+
+DO $$
+BEGIN
+  IF to_regclass('public.fiberization_projects') IS NOT NULL THEN DELETE FROM public.fiberization_projects; END IF;
+  IF to_regclass('public.materials_catalog') IS NOT NULL THEN DELETE FROM public.materials_catalog; END IF;
+  IF to_regclass('public.material_consumption_rates') IS NOT NULL THEN DELETE FROM public.material_consumption_rates; END IF;
+  IF to_regclass('public.project_material_issuances') IS NOT NULL THEN DELETE FROM public.project_material_issuances; END IF;
+  IF to_regclass('public.company_stock_snapshots') IS NOT NULL THEN DELETE FROM public.company_stock_snapshots; END IF;
+  IF to_regclass('public.project_material_allocations') IS NOT NULL THEN DELETE FROM public.project_material_allocations; END IF;
+END $$;
+
+-- Clear ONLY Fiberization chunked sync rows in we_records (leaves all FTTS / Availability rows intact)
+DELETE FROM public.we_records
+WHERE site_code LIKE '__FTTS_FIBER_%'
+   OR (data->>'module') = 'FiberizationSync';
+
+-- Clear any uploaded Fiberization Excel files in Supabase Storage buckets
+DELETE FROM storage.objects
+WHERE bucket_id IN ('excel-uploads', 'site-attachments')
+  AND (name ILIKE 'fiberization/%' OR name ILIKE '%fiberization%');
+`;

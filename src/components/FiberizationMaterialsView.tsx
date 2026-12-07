@@ -35,7 +35,7 @@ import {
   Check,
   Code2,
 } from 'lucide-react';
-import { FIBERIZATION_SUPABASE_SQL } from '../data/fiberizationSqlSchema';
+import { FIBERIZATION_SUPABASE_SQL, FIBERIZATION_PURGE_SQL } from '../data/fiberizationSqlSchema';
 import { useAuth } from '../context/AuthContext';
 import {
   getUserAllowedSectors,
@@ -197,17 +197,25 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
   const [statusAlert, setStatusAlert] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
   const [showSqlModal, setShowSqlModal] = useState<boolean>(false);
   const [sqlCopied, setSqlCopied] = useState<boolean>(false);
+  const [sqlTab, setSqlTab] = useState<'schema' | 'purge'>('schema');
 
   const showFeedback = (type: 'success' | 'error' | 'warning', text: string) => {
     setStatusAlert({ type, text });
     if (onShowToast) onShowToast('Fiberization & Materials', text);
   };
 
+  const activeSqlScript = sqlTab === 'purge' ? FIBERIZATION_PURGE_SQL : FIBERIZATION_SUPABASE_SQL;
+
   const handleCopySql = async () => {
     try {
-      await navigator.clipboard.writeText(FIBERIZATION_SUPABASE_SQL);
+      await navigator.clipboard.writeText(activeSqlScript);
       setSqlCopied(true);
-      showFeedback('success', '✅ تم نسخ سكربت Supabase SQL الكامل إلى الحافظة بنجاح — الصقه وشغّله في Supabase SQL Editor.');
+      showFeedback(
+        'success',
+        sqlTab === 'purge'
+          ? '✅ تم نسخ سكربت تصفير بيانات Fiberization فقط — الصقه في Supabase SQL Editor لتنظيف الجداول والملفات دون المساس بـ FTTS أو Availability.'
+          : '✅ تم نسخ سكربت Supabase SQL الكامل إلى الحافظة بنجاح — الصقه وشغّله في Supabase SQL Editor.'
+      );
       window.setTimeout(() => setSqlCopied(false), 2500);
     } catch {
       setShowSqlModal(true);
@@ -215,11 +223,11 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
   };
 
   const handleDownloadSql = () => {
-    const blob = new Blob([FIBERIZATION_SUPABASE_SQL], { type: 'text/sql;charset=utf-8' });
+    const blob = new Blob([activeSqlScript], { type: 'text/sql;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'fiberization_supabase_schema.sql';
+    a.download = sqlTab === 'purge' ? 'fiberization_purge_only.sql' : 'fiberization_supabase_schema.sql';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -947,7 +955,33 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                     );
                   })}
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <div className="inline-flex rounded-xl bg-slate-200 p-0.5 border border-slate-300">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSqlTab('schema');
+                        setSqlCopied(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                        sqlTab === 'schema' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      إنشاء الجداول (Schema)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSqlTab('purge');
+                        setSqlCopied(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                        sqlTab === 'purge' ? 'bg-rose-600 text-white shadow-2xs' : 'text-slate-600'
+                      }`}
+                    >
+                      تصفير Fiberization فقط
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={handleDownloadSql}
@@ -969,7 +1003,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
 
               <div className="p-4 overflow-y-auto bg-slate-950 text-emerald-100 flex-1" dir="ltr">
                 <pre className="text-[11px] leading-relaxed font-mono whitespace-pre-wrap select-all">
-                  {FIBERIZATION_SUPABASE_SQL}
+                  {activeSqlScript}
                 </pre>
               </div>
 
