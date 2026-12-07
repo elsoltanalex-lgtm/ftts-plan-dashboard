@@ -5,7 +5,17 @@ import { useState, useCallback, useEffect } from 'react';
 import type { SiteRecord } from '../types/dashboard';
 import type { VodafoneRecord } from '../types/vodafone';
 import { VODAFONE_RAW_RECORDS } from '../data/vodafoneSites';
-import { supabase, supabaseFallback, supabaseClients, isUUID } from '../lib/supabase';
+import {
+  supabase,
+  supabaseFallback,
+  supabaseClients,
+  isUUID,
+  isTableKnownMissing,
+  markTableMissing,
+  isQuotaError,
+  markClientQuotaRestricted,
+  getClientQuotaRestriction,
+} from '../lib/supabase';
 import { normalizeSectorName } from '../utils/sectorPermissions';
 import {
   fetchCloudDeletedCodes,
@@ -224,22 +234,44 @@ export function useVodafoneAPI() {
 
       // 1. Fetch live from Supabase across both `vodafone_records` (if created) and `we_records` (Vodafone rows)
       const fetchedRows: { row: any; source: string }[] = [];
+      let quotaErr: any = null;
       for (const client of supabaseClients) {
+        if (getClientQuotaRestriction(client)) {
+          quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
+          break;
+        }
         let clientFoundAny = false;
         for (const table of VODAFONE_TABLE_CANDIDATES) {
+          if (isTableKnownMissing(client, table)) continue;
           try {
             let query = client.from(table).select('*').limit(5000);
             if (table === 'we_records') {
               query = query.eq('data->>company', 'Vodafone');
             }
             const { data, error: sbError } = await query;
-            if (!sbError && Array.isArray(data) && data.length > 0) {
+            if (sbError) {
+              const code = String(sbError?.code || '').trim();
+              const msg = String(sbError?.message || '').toLowerCase();
+              if (code === 'PGRST205' || code === '42P01' || msg.includes('could not find the table')) {
+                markTableMissing(client, table);
+              }
+              if (isQuotaError(sbError)) {
+                markClientQuotaRestricted(client, sbError);
+                quotaErr = sbError;
+                break;
+              }
+            } else if (Array.isArray(data) && data.length > 0) {
               data.forEach((row: any) => fetchedRows.push({ row, source: table }));
               clientFoundAny = true;
             }
           } catch { }
         }
-        if (clientFoundAny) break;
+        if (clientFoundAny || quotaErr) break;
+      }
+      if (quotaErr) {
+        setError(formatSupabaseSaveError(quotaErr));
+      } else {
+        setError(null);
       }
 
       if (fetchedRows.length > 0) {

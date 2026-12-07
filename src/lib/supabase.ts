@@ -73,6 +73,56 @@ export const STORAGE_BUCKETS = {
 const storageProbeCache = new WeakMap<object, { checkedAt: number; restrictedMsg?: string; emptyBuckets?: boolean }>();
 const STORAGE_PROBE_TTL_MS = 60_000;
 
+// Short-lived missing-table & quota caches to avoid hammering non-existent tables or restricted projects
+const missingTableCache = new WeakMap<object, Map<string, number>>();
+const MISSING_TABLE_TTL_MS = 10 * 60_000;
+const clientQuotaCache = new WeakMap<object, { restrictedAt: number; message: string }>();
+const QUOTA_CACHE_TTL_MS = 20_000;
+
+export function markTableMissing(client: object, table: string): void {
+  let map = missingTableCache.get(client);
+  if (!map) {
+    map = new Map();
+    missingTableCache.set(client, map);
+  }
+  map.set(table, Date.now());
+}
+
+export function isTableKnownMissing(client: object, table: string): boolean {
+  const map = missingTableCache.get(client);
+  if (!map) return false;
+  const ts = map.get(table);
+  if (!ts) return false;
+  if (Date.now() - ts > MISSING_TABLE_TTL_MS) {
+    map.delete(table);
+    return false;
+  }
+  return true;
+}
+
+export function isQuotaError(error: any): boolean {
+  const msg = String(error?.message || error?.details || error || '').toLowerCase();
+  return msg.includes('exceed_egress_quota') || msg.includes('spend caps') || msg.includes('project is restricted');
+}
+
+export function markClientQuotaRestricted(client: object, error: any): void {
+  if (!isQuotaError(error)) return;
+  clientQuotaCache.set(client, {
+    restrictedAt: Date.now(),
+    message: String(error?.message || error || 'exceed_egress_quota'),
+  });
+}
+
+export function getClientQuotaRestriction(client: object): string | null {
+  const entry = clientQuotaCache.get(client);
+  if (!entry) return null;
+  if (Date.now() - entry.restrictedAt > QUOTA_CACHE_TTL_MS) {
+    clientQuotaCache.delete(client);
+    return null;
+  }
+  return entry.message;
+}
+
 // Max raw size (bytes) for direct Base64 Data URL persistence in Supabase JSONB when Storage bucket is unavailable
 // Raised to 5 MB so real scanned PDFs (e.g. 450 KB – 4.5 MB) persist cleanly in live Supabase and survive reloads
 const MAX_INLINE_DATA_URL_BYTES = 5 * 1024 * 1024; // 5 MB

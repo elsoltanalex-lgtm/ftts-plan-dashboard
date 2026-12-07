@@ -751,21 +751,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [managedUsers, user]);
 
-  // Continuous session heartbeat (every 20s) + close-only flush on pagehide/beforeunload.
+  // Egress-safe session heartbeat (every 180s) + close-only flush on pagehide/beforeunload.
   // Never ends or splits the session when switching windows/tabs (visibilitychange).
   useEffect(() => {
     if (!user) return;
     heartbeatUserSession(false);
     const interval = window.setInterval(() => {
-      heartbeatUserSession(false);
-    }, 20_000);
+      if (document.visibilityState === 'visible') {
+        heartbeatUserSession(false);
+      }
+    }, 180_000);
 
     const handleCloseFlush = () => {
       endUserSession(true);
     };
+    let lastVisSync = Date.now();
     const handleVisibilityChange = () => {
-      // Keep the same continuous session alive across tab/window switches:
-      // only update last_active_at without ever closing or creating a new session.
+      // Keep the same continuous session alive across tab/window switches (throttled to avoid egress spikes)
+      if (Date.now() - lastVisSync < 60_000) return;
+      lastVisSync = Date.now();
       if (document.visibilityState === 'hidden') {
         heartbeatUserSession(true);
       } else if (document.visibilityState === 'visible') {

@@ -4,7 +4,17 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import type { SiteRecord } from '../types/dashboard';
 import { ETAHA_RAW_RECORDS, type EtahaRecord } from '../data/etahaSites';
-import { supabase, supabaseFallback, supabaseClients, isUUID } from '../lib/supabase';
+import {
+  supabase,
+  supabaseFallback,
+  supabaseClients,
+  isUUID,
+  isTableKnownMissing,
+  markTableMissing,
+  isQuotaError,
+  markClientQuotaRestricted,
+  getClientQuotaRestriction,
+} from '../lib/supabase';
 import { parseToDateInputValue } from '../utils/filterUtils';
 import { isSpecialTargetRecord } from '../utils/specialTarget';
 import {
@@ -266,22 +276,44 @@ export function useEtahaAPI() {
 
       // Fetch live from Supabase across dedicated `etaha_records` (if created) AND live `we_records` (company='Availability')
       const fetchedRows: { row: any; source: string }[] = [];
+      let quotaErr: any = null;
       for (const client of supabaseClients) {
+        if (getClientQuotaRestriction(client)) {
+          quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
+          break;
+        }
         let clientFoundAny = false;
         for (const table of ETAHA_TABLE_CANDIDATES) {
+          if (isTableKnownMissing(client, table)) continue;
           try {
             let query = client.from(table).select('*').limit(5000);
             if (table === 'we_records') {
               query = query.eq('data->>company', 'Availability');
             }
             const { data, error: sbError } = await query;
-            if (!sbError && Array.isArray(data) && data.length > 0) {
+            if (sbError) {
+              const code = String(sbError?.code || '').trim();
+              const msg = String(sbError?.message || '').toLowerCase();
+              if (code === 'PGRST205' || code === '42P01' || msg.includes('could not find the table')) {
+                markTableMissing(client, table);
+              }
+              if (isQuotaError(sbError)) {
+                markClientQuotaRestricted(client, sbError);
+                quotaErr = sbError;
+                break;
+              }
+            } else if (Array.isArray(data) && data.length > 0) {
               data.forEach((row: any) => fetchedRows.push({ row, source: table }));
               clientFoundAny = true;
             }
           } catch { }
         }
-        if (clientFoundAny) break;
+        if (clientFoundAny || quotaErr) break;
+      }
+      if (quotaErr) {
+        setError(formatSupabaseSaveError(quotaErr));
+      } else {
+        setError(null);
       }
 
       if (fetchedRows.length > 0) {
@@ -388,18 +420,13 @@ export function useEtahaAPI() {
       )
       .subscribe();
 
-    // Periodic background refresh every 180s + throttled refresh on focus/visibility
+    // Throttled refresh on tab return (Realtime postgres_changes handles live updates without polling)
     let lastBgSync = Date.now();
     const triggerBgSync = () => {
       if (Date.now() - lastBgSync < 60_000) return;
       lastBgSync = Date.now();
       refetchEtahaRecords();
     };
-    const pollInterval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        triggerBgSync();
-      }
-    }, 180_000);
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
@@ -413,7 +440,6 @@ export function useEtahaAPI() {
     window.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('focus', handleFocus);
     return () => {
-      window.clearInterval(pollInterval);
       supabaseFallback.removeChannel(channel);
       window.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleFocus);

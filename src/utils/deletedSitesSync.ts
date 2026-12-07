@@ -1,7 +1,7 @@
 // src/utils/deletedSitesSync.ts
 // Authoritative Cloud & Cross-Device Deleted Site Codes Synchronization Service
 
-import { supabaseClients } from '../lib/supabase';
+import { supabaseClients, getClientQuotaRestriction, isQuotaError, markClientQuotaRestricted } from '../lib/supabase';
 
 export const SYNC_DELETED_CODES_ID = '00000000-0000-0000-0000-000000000001';
 export const SYNC_DELETED_CODES_SITE_CODE = '__FTTS_DELETED_CODES__';
@@ -202,40 +202,72 @@ export function purgeDeletedCodesFromAllCaches(deletedSet: Set<string>): void {
   }
 }
 
+let deletedCodesCache: { fetchedAt: number; codes: Set<string> } | null = null;
+let deletedCodesInFlight: Promise<Set<string>> | null = null;
+const DELETED_CODES_CACHE_TTL_MS = 30_000;
+
+export function invalidateDeletedCodesCache(): void {
+  deletedCodesCache = null;
+}
+
 /**
- * Fetches the authoritative deleted site codes from Supabase cloud database
+ * Fetches the authoritative deleted site codes from Supabase cloud database (deduplicated & short-cached)
  */
 export async function fetchCloudDeletedCodes(): Promise<Set<string>> {
   const localSet = getLocalDeletedCodes();
-
-  for (const client of supabaseClients) {
-    try {
-      const { data, error } = await client
-        .from('we_records')
-        .select('*')
-        .eq('id', SYNC_DELETED_CODES_ID)
-        .limit(1);
-
-      if (!error && data && data.length > 0) {
-        const row = data[0];
-        const cloudCodes: string[] = row.data?.codes || [];
-        if (Array.isArray(cloudCodes)) {
-          // Authoritative cloud list replaces stale local deleted cache so restored sites are never re-hidden
-          const authoritativeSet = new Set<string>();
-          cloudCodes.forEach((c) => {
-            getCodeVariants(c).forEach((v) => authoritativeSet.add(v));
-          });
-          persistLocalDeletedCodes(authoritativeSet);
-          purgeDeletedCodesFromAllCaches(authoritativeSet);
-          return authoritativeSet;
-        }
-      }
-    } catch (err) {
-      console.warn('[DeletedSitesSync] Failed fetching cloud deleted codes from client:', err);
-    }
+  if (deletedCodesCache && Date.now() - deletedCodesCache.fetchedAt < DELETED_CODES_CACHE_TTL_MS) {
+    return deletedCodesCache.codes;
+  }
+  if (deletedCodesInFlight) {
+    return deletedCodesInFlight;
   }
 
-  return localSet;
+  deletedCodesInFlight = (async () => {
+    for (const client of supabaseClients) {
+      if (getClientQuotaRestriction(client)) {
+        return localSet;
+      }
+      try {
+        const { data, error } = await client
+          .from('we_records')
+          .select('id, data')
+          .eq('id', SYNC_DELETED_CODES_ID)
+          .limit(1);
+
+        if (error) {
+          if (isQuotaError(error)) {
+            markClientQuotaRestricted(client, error);
+            return localSet;
+          }
+          continue;
+        }
+
+        if (data && data.length > 0) {
+          const row = data[0];
+          const cloudCodes: string[] = row.data?.codes || [];
+          if (Array.isArray(cloudCodes)) {
+            const authoritativeSet = new Set<string>();
+            cloudCodes.forEach((c) => {
+              getCodeVariants(c).forEach((v) => authoritativeSet.add(v));
+            });
+            persistLocalDeletedCodes(authoritativeSet);
+            purgeDeletedCodesFromAllCaches(authoritativeSet);
+            deletedCodesCache = { fetchedAt: Date.now(), codes: authoritativeSet };
+            return authoritativeSet;
+          }
+        }
+      } catch (err) {
+        console.warn('[DeletedSitesSync] Failed fetching cloud deleted codes from client:', err);
+      }
+    }
+
+    deletedCodesCache = { fetchedAt: Date.now(), codes: localSet };
+    return localSet;
+  })().finally(() => {
+    deletedCodesInFlight = null;
+  });
+
+  return deletedCodesInFlight;
 }
 
 /**
@@ -259,6 +291,7 @@ export async function addCloudDeletedCodes(codesToAdd: string[]): Promise<Set<st
   // Persist locally & purge from local operator caches immediately
   persistLocalDeletedCodes(currentSet);
   purgeDeletedCodesFromAllCaches(currentSet);
+  invalidateDeletedCodesCache();
 
   // Sync to Supabase cloud database so all other devices and users receive the deletion
   const now = new Date().toISOString();

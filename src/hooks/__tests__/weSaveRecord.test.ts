@@ -39,6 +39,9 @@ function makeMockClient(getHandler: () => ((table: string, op: string, args: any
           filters[`in:${col}`] = val;
           return chain;
         },
+        or() {
+          return chain;
+        },
         order() {
           return chain;
         },
@@ -73,6 +76,11 @@ vi.mock('../../lib/supabase', () => {
     supabaseFallback: primary,
     supabaseClients: [primary, secondary],
     STORAGE_BUCKETS: { ATTACHMENTS: 'site-attachments', DATASETS: 'excel-uploads' },
+    isTableKnownMissing: () => false,
+    markTableMissing: () => {},
+    isQuotaError: (e: any) => String(e?.message || e || '').toLowerCase().includes('exceed_egress_quota'),
+    markClientQuotaRestricted: () => {},
+    getClientQuotaRestriction: () => null,
   };
 });
 

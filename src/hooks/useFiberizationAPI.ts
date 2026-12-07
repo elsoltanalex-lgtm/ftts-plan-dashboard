@@ -2,7 +2,16 @@
 // Supabase-backed + IndexedDB/localStorage + Preloaded Baseline persistence hook for Fiberization & Materials
 
 import { useState, useEffect, useCallback, type Dispatch, type SetStateAction } from 'react';
-import { supabaseClients, supabaseFallback } from '../lib/supabase';
+import {
+  supabaseClients,
+  supabaseFallback,
+  isTableKnownMissing,
+  markTableMissing,
+  isQuotaError,
+  markClientQuotaRestricted,
+  getClientQuotaRestriction,
+} from '../lib/supabase';
+import { formatSupabaseSaveError } from '../utils/siteValidation';
 import type {
   CompanyStockRecord,
   ConsumptionRateItem,
@@ -65,28 +74,40 @@ function makeFiberSyncUuid(idPrefix: string, chunkIdx: number): string {
   return `00000000-0000-0000-0000-${tail}`;
 }
 
-async function loadDatasetFromWeRecords<T>(datasetTag: string): Promise<T[] | null> {
+async function loadAllFiberDatasetsFromWeRecords(): Promise<Record<string, any[]> | null> {
+  if (getClientQuotaRestriction(supabaseFallback)) return null;
   try {
-    const prefix = `__FTTS_FIBER_${datasetTag}_`;
     const { data, error } = await supabaseFallback
       .from('we_records')
       .select('id, site_code, data')
-      .ilike('site_code', `${prefix}%`)
-      .limit(500);
+      .ilike('site_code', '__FTTS_FIBER_%')
+      .limit(1000);
 
-    if (error) return null;
-    if (!Array.isArray(data) || data.length === 0) return [];
-
-    const sorted = [...data].sort(
-      (a, b) => Number(a.data?.chunkIndex ?? 0) - Number(b.data?.chunkIndex ?? 0)
-    );
-    const items: T[] = [];
-    for (const row of sorted) {
-      if (Array.isArray(row.data?.items)) {
-        items.push(...(row.data.items as T[]));
-      }
+    if (error) {
+      if (isQuotaError(error)) markClientQuotaRestricted(supabaseFallback, error);
+      return null;
     }
-    return items;
+    if (!Array.isArray(data)) return {};
+
+    const grouped = new Map<string, any[]>();
+    for (const row of data) {
+      const tag = String(row.data?.datasetTag || '').trim();
+      if (!tag) continue;
+      const list = grouped.get(tag) || [];
+      list.push(row);
+      grouped.set(tag, list);
+    }
+
+    const result: Record<string, any[]> = {};
+    for (const [tag, rows] of grouped.entries()) {
+      rows.sort((a, b) => Number(a.data?.chunkIndex ?? 0) - Number(b.data?.chunkIndex ?? 0));
+      const merged: any[] = [];
+      for (const r of rows) {
+        if (Array.isArray(r.data?.items)) merged.push(...r.data.items);
+      }
+      result[tag] = merged;
+    }
+    return result;
   } catch {
     return null;
   }
@@ -119,6 +140,7 @@ async function saveDatasetToWeRecords<T>(
         'Site Status': '__SYSTEM_FIBERIZATION__',
         data: {
           __system: true,
+          company: 'System',
           module: 'FiberizationSync',
           datasetTag,
           chunkIndex: i,
@@ -130,7 +152,8 @@ async function saveDatasetToWeRecords<T>(
       };
       const { error } = await supabaseFallback.from('we_records').upsert(payload, { onConflict: 'id' });
       if (error) {
-        return { ok: false, error: error.message || 'فشل الحفظ السحابي في we_records' };
+        if (isQuotaError(error)) markClientQuotaRestricted(supabaseFallback, error);
+        return { ok: false, error: formatSupabaseSaveError(error) };
       }
     }
 
@@ -148,7 +171,7 @@ async function saveDatasetToWeRecords<T>(
 
     return { ok: true };
   } catch (err: any) {
-    return { ok: false, error: err?.message || 'خطأ أثناء المزامنة السحابية' };
+    return { ok: false, error: formatSupabaseSaveError(err) || 'خطأ أثناء المزامنة السحابية' };
   }
 }
 
@@ -237,6 +260,16 @@ export function diagnoseSupabaseError(table: string, error: any): SupabaseErrorD
       code,
       rawMessage,
       friendlyMessage: `سياسات الأمان (RLS) تمنع القراءة أو الكتابة في جدول (${table}): ${rawMessage}. تأكد من تفعيل سياسات SELECT/INSERT/UPDATE/DELETE في Supabase.`,
+    };
+  }
+
+  if (isQuotaError(error)) {
+    return {
+      kind: 'other',
+      table,
+      code,
+      rawMessage,
+      friendlyMessage: formatSupabaseSaveError(error),
     };
   }
 
@@ -428,6 +461,14 @@ async function fetchAllPaginated(table: string): Promise<{
 }> {
   let lastDiagnosis: SupabaseErrorDiagnosis | undefined;
   for (const client of [supabaseFallback, ...supabaseClients.filter((c) => c !== supabaseFallback)]) {
+    if (getClientQuotaRestriction(client)) {
+      lastDiagnosis = diagnoseSupabaseError(table, new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota'));
+      break;
+    }
+    if (isTableKnownMissing(client, table)) {
+      lastDiagnosis = diagnoseSupabaseError(table, { code: 'PGRST205', message: `Could not find the table 'public.${table}'` });
+      continue;
+    }
     try {
       const pageSize = 1000;
       let allRows: any[] = [];
@@ -441,7 +482,15 @@ async function fetchAllPaginated(table: string): Promise<{
 
         if (error) {
           lastDiagnosis = diagnoseSupabaseError(table, error);
-          if (lastDiagnosis.kind === 'missing_table' || lastDiagnosis.kind === 'missing_column' || lastDiagnosis.kind === 'rls_blocked') {
+          if (lastDiagnosis.kind === 'missing_table') {
+            markTableMissing(client, table);
+            return { rows: null, diagnosis: lastDiagnosis };
+          }
+          if (isQuotaError(error)) {
+            markClientQuotaRestricted(client, error);
+            return { rows: null, diagnosis: lastDiagnosis };
+          }
+          if (lastDiagnosis.kind === 'missing_column' || lastDiagnosis.kind === 'rls_blocked') {
             return { rows: null, diagnosis: lastDiagnosis };
           }
           break;
@@ -580,6 +629,9 @@ export function useFiberizationAPI() {
       setCloudError(nonMissingErr ? nonMissingErr.friendlyMessage : null);
 
       let anyCloudSynced = false;
+      const anyMissingTable = diagnoses.some((d) => d.kind === 'missing_table');
+      const weFiberDatasets =
+        anyMissingTable && !nonMissingErr ? await loadAllFiberDatasetsFromWeRecords() : null;
 
       const resolveTableOrWeFallback = async <T>(
         tableRes: { rows: any[] | null; diagnosis?: SupabaseErrorDiagnosis },
@@ -597,15 +649,13 @@ export function useFiberizationAPI() {
           if (isPrimaryDataset && mapped.length > 0) setDataSourceLabel('supabase');
           return;
         }
-        if (tableRes.diagnosis?.kind === 'missing_table') {
-          const fallbackItems = await loadDatasetFromWeRecords<T>(syncMeta.tag);
-          if (fallbackItems !== null) {
-            anyCloudSynced = true;
-            if (fallbackItems.length > 0) {
-              setter(fallbackItems);
-              void persistLocalDataset(lsKey, fallbackItems);
-              if (isPrimaryDataset) setDataSourceLabel('supabase');
-            }
+        if (tableRes.diagnosis?.kind === 'missing_table' && weFiberDatasets !== null) {
+          const fallbackItems = (weFiberDatasets[syncMeta.tag] || []) as T[];
+          anyCloudSynced = true;
+          if (fallbackItems.length > 0) {
+            setter(fallbackItems);
+            void persistLocalDataset(lsKey, fallbackItems);
+            if (isPrimaryDataset) setDataSourceLabel('supabase');
           }
         }
       };

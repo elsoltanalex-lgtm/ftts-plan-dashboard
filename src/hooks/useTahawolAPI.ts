@@ -4,7 +4,15 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import type { SiteRecord } from '../types/dashboard';
 import { TAHAWOL_RAW_RECORDS, type TahawolRecord } from '../data/tahawolSites';
-import { supabaseFallback, supabaseClients } from '../lib/supabase';
+import {
+  supabaseFallback,
+  supabaseClients,
+  isTableKnownMissing,
+  markTableMissing,
+  isQuotaError,
+  markClientQuotaRestricted,
+  getClientQuotaRestriction,
+} from '../lib/supabase';
 import {
   fetchCloudDeletedCodes,
   addCloudDeletedCodes,
@@ -403,11 +411,30 @@ export function useTahawolAPI() {
     try {
       const deletedCodes = await fetchCloudDeletedCodes();
 
+      let quotaErr: any = null;
       for (const client of supabaseClients) {
+        if (getClientQuotaRestriction(client)) {
+          quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
+          break;
+        }
         for (const table of TAHAWOL_TABLE_CANDIDATES) {
+          if (isTableKnownMissing(client, table)) continue;
           try {
             const { data, error: sbError } = await client.from(table).select('*').limit(5000);
-            if (!sbError && data && data.length > 0) {
+            if (sbError) {
+              const code = String(sbError?.code || '').trim();
+              const msg = String(sbError?.message || '').toLowerCase();
+              if (code === 'PGRST205' || code === '42P01' || msg.includes('could not find the table')) {
+                markTableMissing(client, table);
+              }
+              if (isQuotaError(sbError)) {
+                markClientQuotaRestricted(client, sbError);
+                quotaErr = sbError;
+                break;
+              }
+              continue;
+            }
+            if (data && data.length > 0) {
               const baseMap = new Map<string, TahawolRecord>();
               loadStoredTahawolRecords().forEach((r) => {
                 const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
@@ -445,10 +472,25 @@ export function useTahawolAPI() {
             // try next candidate table
           }
         }
+        if (quotaErr) break;
+      }
+
+      if (quotaErr) {
+        setError(formatSupabaseSaveError(quotaErr));
+        const local = loadStoredTahawolRecords().filter((r) => {
+          const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
+          return !deletedCodes.has(c);
+        });
+        setTahawolRecords(local);
+        return;
       }
 
       // Also merge live Digital Transformation rows persisted in Supabase `we_records` (`DT-*`)
       for (const client of supabaseClients) {
+        if (getClientQuotaRestriction(client)) {
+          quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
+          break;
+        }
         try {
           // Try selecting physical `tags` column first, safely falling back if not yet migrated
           let dtRows: any[] | null = null;
@@ -460,6 +502,10 @@ export function useTahawolAPI() {
             .limit(5000);
           if (!withTagsRes.error) {
             dtRows = withTagsRes.data;
+          } else if (isQuotaError(withTagsRes.error)) {
+            markClientQuotaRestricted(client, withTagsRes.error);
+            quotaErr = withTagsRes.error;
+            break;
           } else {
             const fallbackRes = await client
               .from('we_records')
@@ -468,6 +514,11 @@ export function useTahawolAPI() {
               .limit(5000);
             dtRows = fallbackRes.data;
             dtErr = fallbackRes.error;
+            if (dtErr && isQuotaError(dtErr)) {
+              markClientQuotaRestricted(client, dtErr);
+              quotaErr = dtErr;
+              break;
+            }
           }
           if (!dtErr && dtRows && dtRows.length > 0) {
             const baseMap = new Map<string, TahawolRecord>();
@@ -509,6 +560,12 @@ export function useTahawolAPI() {
         } catch {
           // continue to next client
         }
+      }
+
+      if (quotaErr) {
+        setError(formatSupabaseSaveError(quotaErr));
+      } else {
+        setError(null);
       }
 
       const local = loadStoredTahawolRecords().filter((r) => {

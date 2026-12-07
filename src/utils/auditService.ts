@@ -3,7 +3,17 @@
 // Supports 15s heartbeats, keepalive flush on tab/mobile close, automatic stale-session closure,
 // dedicated Supabase tables + instant live cloud sentinel fallback + localStorage cache
 
-import { supabaseClients, supabaseFallback, FALLBACK_SUPABASE_URL, FALLBACK_SUPABASE_KEY } from '../lib/supabase';
+import {
+  supabaseClients,
+  supabaseFallback,
+  FALLBACK_SUPABASE_URL,
+  FALLBACK_SUPABASE_KEY,
+  isTableKnownMissing,
+  markTableMissing,
+  isQuotaError,
+  markClientQuotaRestricted,
+  getClientQuotaRestriction,
+} from '../lib/supabase';
 import type { AuthUser } from '../types/auth';
 import {
   SYNC_SESSIONS_ID,
@@ -176,14 +186,24 @@ function saveLocalSessions(list: UserSessionRecord[]): void {
   }
 }
 
+let lastSessionsSentinelMirrorAt = 0;
+const MIN_SENTINEL_MIRROR_INTERVAL_MS = 180_000;
+
 async function mirrorSessionsToSentinel(sessions: UserSessionRecord[], keepalive = false): Promise<void> {
+  if (getClientQuotaRestriction(supabaseFallback)) return;
+  const nowMs = Date.now();
+  if (!keepalive && nowMs - lastSessionsSentinelMirrorAt < MIN_SENTINEL_MIRROR_INTERVAL_MS) {
+    return;
+  }
+  lastSessionsSentinelMirrorAt = nowMs;
+
   const payload = {
     id: SYNC_SESSIONS_ID,
     site_code: SYNC_SESSIONS_SITE_CODE,
     'site code': SYNC_SESSIONS_SITE_CODE,
     data: {
       __system: true,
-      sessions: sessions.slice(0, 200),
+      sessions: sessions.slice(0, 50),
       updatedAt: new Date().toISOString(),
     },
     updated_at: new Date().toISOString(),
@@ -209,13 +229,17 @@ async function mirrorSessionsToSentinel(sessions: UserSessionRecord[], keepalive
   }
 
   try {
-    await supabaseFallback.from('we_records').upsert(payload, { onConflict: 'id' });
+    const { error } = await supabaseFallback.from('we_records').upsert(payload, { onConflict: 'id' });
+    if (error && isQuotaError(error)) {
+      markClientQuotaRestricted(supabaseFallback, error);
+    }
   } catch {
     // non-blocking
   }
 }
 
 async function upsertSessionToSupabase(session: UserSessionRecord, keepalive = false): Promise<void> {
+  if (getClientQuotaRestriction(supabaseFallback)) return;
   const row = {
     id: session.id,
     user_id: session.user_id,
@@ -230,20 +254,22 @@ async function upsertSessionToSupabase(session: UserSessionRecord, keepalive = f
   };
 
   if (keepalive && typeof fetch === 'function') {
-    try {
-      void fetch(`${FALLBACK_SUPABASE_URL}/rest/v1/user_sessions?on_conflict=id`, {
-        method: 'POST',
-        keepalive: true,
-        headers: {
-          apikey: FALLBACK_SUPABASE_KEY,
-          Authorization: `Bearer ${FALLBACK_SUPABASE_KEY}`,
-          'Content-Type': 'application/json',
-          Prefer: 'resolution=merge-duplicates,return=minimal',
-        },
-        body: JSON.stringify(row),
-      });
-    } catch {
-      // ignore
+    if (!isTableKnownMissing(supabaseFallback, 'user_sessions')) {
+      try {
+        void fetch(`${FALLBACK_SUPABASE_URL}/rest/v1/user_sessions?on_conflict=id`, {
+          method: 'POST',
+          keepalive: true,
+          headers: {
+            apikey: FALLBACK_SUPABASE_KEY,
+            Authorization: `Bearer ${FALLBACK_SUPABASE_KEY}`,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates,return=minimal',
+          },
+          body: JSON.stringify(row),
+        });
+      } catch {
+        // ignore
+      }
     }
     void mirrorSessionsToSentinel(loadLocalSessions(), true);
     return;
@@ -251,11 +277,21 @@ async function upsertSessionToSupabase(session: UserSessionRecord, keepalive = f
 
   let tableOk = false;
   for (const client of supabaseClients) {
+    if (isTableKnownMissing(client, 'user_sessions') || getClientQuotaRestriction(client)) continue;
     try {
       const { error } = await client.from('user_sessions').upsert(row, { onConflict: 'id' });
       if (!error) {
         tableOk = true;
         break;
+      }
+      if (isQuotaError(error)) {
+        markClientQuotaRestricted(client, error);
+        break;
+      }
+      const code = String(error?.code || '').trim();
+      const msg = String(error?.message || '').toLowerCase();
+      if (code === 'PGRST205' || code === '42P01' || msg.includes('could not find the table')) {
+        markTableMissing(client, 'user_sessions');
       }
     } catch {
       // try next client
@@ -496,7 +532,7 @@ export async function fetchUserSessions(): Promise<{ records: UserSessionRecord[
             if (
               !existing ||
               new Date(s.last_active_at || s.login_at).getTime() >=
-                new Date(existing.last_active_at || existing.login_at).getTime()
+              new Date(existing.last_active_at || existing.login_at).getTime()
             ) {
               map.set(s.id, s);
             }

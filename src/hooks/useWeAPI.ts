@@ -4,7 +4,16 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import type { WeRecord } from '../config/fieldConfig';
 import { isClassificationValue, normalizeWeObstacleReason } from '../config/fieldConfig';
-import { supabase, supabaseFallback, supabaseClients } from '../lib/supabase';
+import {
+  supabase,
+  supabaseFallback,
+  supabaseClients,
+  isTableKnownMissing,
+  markTableMissing,
+  isQuotaError,
+  markClientQuotaRestricted,
+  getClientQuotaRestriction,
+} from '../lib/supabase';
 import { normalizeSectorName } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { WE_EXCEL_SITES } from '../data/preloadedProjects';
@@ -87,7 +96,12 @@ async function fetchAllRowsFromCandidateTables(): Promise<{ rows: any[]; tableNa
   let lastErr: any = null;
 
   for (const client of supabaseClients) {
+    if (getClientQuotaRestriction(client)) {
+      authoritativeErr = authoritativeErr || new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
+      break;
+    }
     for (const table of WE_TABLE_CANDIDATES) {
+      if (isTableKnownMissing(client, table)) continue;
       try {
         const pageSize = 1000;
         let allRows: any[] = [];
@@ -95,12 +109,19 @@ async function fetchAllRowsFromCandidateTables(): Promise<{ rows: any[]; tableNa
         let tableErr: any = null;
 
         while (true) {
-          const { data: pageData, error: pageErr } = await client
+          let query = client
             .from(table)
             .select('*')
             .range(from, from + pageSize - 1)
             .order('updated_at', { ascending: false })
             .order('created_at', { ascending: false });
+
+          // Filter out non-WE modules (Availability, DT, Vodafone, Orange, System chunks) at DB layer
+          if (table === 'we_records') {
+            query = query.or('data->>company.is.null,data->>company.eq.WE,data->>company.eq.Telecom Egypt');
+          }
+
+          const { data: pageData, error: pageErr } = await query;
 
           if (pageErr) {
             tableErr = pageErr;
@@ -114,6 +135,16 @@ async function fetchAllRowsFromCandidateTables(): Promise<{ rows: any[]; tableNa
 
         if (tableErr) {
           lastErr = tableErr;
+          const code = String(tableErr?.code || '').trim();
+          const msg = String(tableErr?.message || '').toLowerCase();
+          if (code === 'PGRST205' || code === '42P01' || msg.includes('could not find the table')) {
+            markTableMissing(client, table);
+          }
+          if (isQuotaError(tableErr)) {
+            markClientQuotaRestricted(client, tableErr);
+            authoritativeErr = tableErr;
+            break;
+          }
           if (!authoritativeErr && isAuthoritativeCloudError(tableErr)) {
             authoritativeErr = tableErr;
           }
@@ -446,17 +477,23 @@ export function useWeSiteCodes() {
       const deletedCodes = await fetchCloudDeletedCodes();
       // Try candidate tables in Supabase across active clients
       for (const client of supabaseClients) {
+        if (getClientQuotaRestriction(client)) break;
         for (const table of WE_TABLE_CANDIDATES) {
+          if (isTableKnownMissing(client, table)) continue;
           const pageSize = 1000;
           let allCodeRows: any[] = [];
           let from = 0;
           let sbErr: any = null;
 
           while (true) {
-            const { data: pageData, error: pageErr } = await client
+            let query = client
               .from(table)
               .select('id, site_code, "site code"')
               .range(from, from + pageSize - 1);
+            if (table === 'we_records') {
+              query = query.or('data->>company.is.null,data->>company.eq.WE,data->>company.eq.Telecom Egypt');
+            }
+            const { data: pageData, error: pageErr } = await query;
 
             if (pageErr) {
               sbErr = pageErr;
@@ -466,6 +503,18 @@ export function useWeSiteCodes() {
             allCodeRows.push(...pageData);
             if (pageData.length < pageSize) break;
             from += pageSize;
+          }
+
+          if (sbErr) {
+            const code = String(sbErr?.code || '').trim();
+            const msg = String(sbErr?.message || '').toLowerCase();
+            if (code === 'PGRST205' || code === '42P01' || msg.includes('could not find the table')) {
+              markTableMissing(client, table);
+            }
+            if (isQuotaError(sbErr)) {
+              markClientQuotaRestricted(client, sbErr);
+              break;
+            }
           }
 
           if (!sbErr && allCodeRows.length > 0) {
