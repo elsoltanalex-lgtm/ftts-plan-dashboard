@@ -54,7 +54,6 @@ export async function handleDriveUploadRequest(req, res) {
 
   try {
     const contentType = String(req.headers['content-type'] || '').toLowerCase();
-    const rawBody = await readRawRequestBody(req);
 
     let fileBuffer;
     let fileName = decodeHeaderFileName(req.headers['x-file-name']);
@@ -62,7 +61,13 @@ export async function handleDriveUploadRequest(req, res) {
     let folderId = String(req.headers['x-drive-folder-id'] || '').trim();
 
     if (contentType.includes('application/json')) {
-      const parsed = JSON.parse(rawBody.toString('utf8') || '{}');
+      let parsed = {};
+      if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
+        parsed = req.body;
+      } else {
+        const rawBody = await readRawRequestBody(req);
+        parsed = JSON.parse(rawBody.toString('utf8') || '{}');
+      }
       fileName = fileName || String(parsed.fileName || parsed.name || '').trim();
       mimeType = String(parsed.mimeType || mimeType || 'application/pdf').trim();
       folderId = folderId || String(parsed.folderId || '').trim();
@@ -74,7 +79,7 @@ export async function handleDriveUploadRequest(req, res) {
       }
       fileBuffer = Buffer.from(base64, 'base64');
     } else {
-      fileBuffer = rawBody;
+      fileBuffer = await readRawRequestBody(req);
     }
 
     if (!fileBuffer || fileBuffer.length === 0) {

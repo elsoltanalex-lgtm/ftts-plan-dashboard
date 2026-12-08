@@ -221,23 +221,62 @@ export async function awaitUploadWithGrace(
   }
 }
 
+async function fileToBase64(file: File): Promise<string> {
+  if (typeof file.arrayBuffer === 'function') {
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    return btoa(binary);
+  }
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      resolve(dataUrl.replace(/^data:[^;]*;base64,/, ''));
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+const MAX_JSON_UPLOAD_BYTES = 3.2 * 1024 * 1024;
+
 export async function uploadPdfToGoogleDrive(
   file: File,
   folder = 'documents',
   endpoint = '/api/drive/upload'
 ): Promise<UploadAttachmentResult> {
   try {
+    const useJsonEnvelope = file.size <= MAX_JSON_UPLOAD_BYTES;
+    const headers: Record<string, string> = {
+      'X-File-Name': encodeURIComponent(file.name),
+      'X-Mime-Type': file.type || 'application/pdf',
+      'X-Drive-Folder-Label': folder,
+    };
+    let body: BodyInit;
+    if (useJsonEnvelope) {
+      headers['Content-Type'] = 'application/json';
+      const base64 = await fileToBase64(file);
+      body = JSON.stringify({
+        fileName: file.name,
+        mimeType: file.type || 'application/pdf',
+        base64,
+      });
+    } else {
+      headers['Content-Type'] = file.type || 'application/pdf';
+      body = file;
+    }
+
     const response = await fetchWithTimeout(
       endpoint,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': file.type || 'application/pdf',
-          'X-File-Name': encodeURIComponent(file.name),
-          'X-Mime-Type': file.type || 'application/pdf',
-          'X-Drive-Folder-Label': folder,
-        },
-        body: file,
+        headers,
+        body,
       },
       30_000
     );

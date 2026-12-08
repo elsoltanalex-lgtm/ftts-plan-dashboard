@@ -141,6 +141,9 @@ describe('Google Drive PDF upload & viewer integration', () => {
     expect(failRes.error).toContain('403 storageQuotaExceeded');
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(String(fetchSpy.mock.calls[0][0])).toBe('/api/drive/upload');
+    const firstBody = JSON.parse(String((fetchSpy.mock.calls[0][1] as RequestInit).body));
+    expect(firstBody.fileName).toBe('proof.pdf');
+    expect(Buffer.from(firstBody.base64, 'base64').toString('utf8')).toBe('%PDF-1.4');
   });
 
   it('supports OAuth2 Refresh Token and Apps Script Web App bridge modes for personal My Drive folders', async () => {
