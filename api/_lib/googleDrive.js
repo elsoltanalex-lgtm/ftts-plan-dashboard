@@ -67,8 +67,34 @@ function stripOuterQuotes(raw) {
   return val;
 }
 
+function pickFirstEnv(env, ...keys) {
+  for (const key of keys) {
+    const val = stripOuterQuotes(env?.[key]);
+    if (val) return val;
+  }
+  return '';
+}
+
+function tryParseServiceAccountJson(raw) {
+  const candidate = stripOuterQuotes(raw);
+  if (!candidate || !candidate.startsWith('{')) return null;
+  try {
+    const parsed = JSON.parse(candidate);
+    if (parsed && typeof parsed === 'object') {
+      return parsed;
+    }
+  } catch {
+    // Ignore invalid JSON
+  }
+  return null;
+}
+
 export function normalizePrivateKey(rawKey) {
   if (!rawKey) return '';
+  const maybeJson = tryParseServiceAccountJson(rawKey);
+  if (maybeJson?.private_key) {
+    return normalizePrivateKey(maybeJson.private_key);
+  }
   return stripOuterQuotes(rawKey)
     .replace(/\\\\n/g, '\n')
     .replace(/\\n/g, '\n')
@@ -76,11 +102,23 @@ export function normalizePrivateKey(rawKey) {
 }
 
 export function resolveDriveConfig(env = process.env) {
-  const folderId = stripOuterQuotes(env.GOOGLE_DRIVE_FOLDER_ID || DEFAULT_GOOGLE_DRIVE_FOLDER_ID);
+  const folderId =
+    pickFirstEnv(
+      env,
+      'GOOGLE_DRIVE_FOLDER_ID',
+      'DRIVE_FOLDER_ID',
+      'GDRIVE_FOLDER_ID',
+      'VITE_GOOGLE_DRIVE_FOLDER_ID'
+    ) || DEFAULT_GOOGLE_DRIVE_FOLDER_ID;
 
   // Option A1 (Free Personal Gmail, zero 7-day OAuth expiry): Apps Script Web App Bridge
-  const appsScriptUrl = stripOuterQuotes(env.GOOGLE_DRIVE_APPS_SCRIPT_URL);
-  const bridgeSecret = stripOuterQuotes(env.GOOGLE_DRIVE_BRIDGE_SECRET);
+  const appsScriptUrl = pickFirstEnv(
+    env,
+    'GOOGLE_DRIVE_APPS_SCRIPT_URL',
+    'APPS_SCRIPT_URL',
+    'GOOGLE_APPS_SCRIPT_URL'
+  );
+  const bridgeSecret = pickFirstEnv(env, 'GOOGLE_DRIVE_BRIDGE_SECRET', 'DRIVE_BRIDGE_SECRET');
   if (appsScriptUrl) {
     return {
       mode: 'apps_script',
@@ -91,9 +129,17 @@ export function resolveDriveConfig(env = process.env) {
   }
 
   // Option B: OAuth2 Refresh Token (owner personal Google Drive)
-  const oauthClientId = stripOuterQuotes(env.GOOGLE_OAUTH_CLIENT_ID);
-  const oauthClientSecret = stripOuterQuotes(env.GOOGLE_OAUTH_CLIENT_SECRET);
-  const oauthRefreshToken = stripOuterQuotes(env.GOOGLE_OAUTH_REFRESH_TOKEN);
+  const oauthClientId = pickFirstEnv(env, 'GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_CLIENT_ID');
+  const oauthClientSecret = pickFirstEnv(
+    env,
+    'GOOGLE_OAUTH_CLIENT_SECRET',
+    'GOOGLE_CLIENT_SECRET'
+  );
+  const oauthRefreshToken = pickFirstEnv(
+    env,
+    'GOOGLE_OAUTH_REFRESH_TOKEN',
+    'GOOGLE_REFRESH_TOKEN'
+  );
   if (oauthClientId && oauthClientSecret && oauthRefreshToken) {
     return {
       mode: 'oauth_refresh',
@@ -104,20 +150,59 @@ export function resolveDriveConfig(env = process.env) {
     };
   }
 
-  // Option A: Service Account JSON string / file / split variables
-  let saEmail = stripOuterQuotes(env.GOOGLE_SERVICE_ACCOUNT_EMAIL);
-  let saPrivateKey = normalizePrivateKey(env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY);
-  let tokenUri = stripOuterQuotes(env.GOOGLE_SERVICE_ACCOUNT_TOKEN_URI || GOOGLE_TOKEN_URI);
-  const subject = stripOuterQuotes(env.GOOGLE_SERVICE_ACCOUNT_SUBJECT);
+  // Option A: Service Account JSON string / file / split variables (supporting aliases & full JSON paste)
+  let saEmail = pickFirstEnv(
+    env,
+    'GOOGLE_SERVICE_ACCOUNT_EMAIL',
+    'GOOGLE_CLIENT_EMAIL',
+    'GCP_SERVICE_ACCOUNT_EMAIL',
+    'SERVICE_ACCOUNT_EMAIL'
+  );
+  const rawPrivateKeyInput = pickFirstEnv(
+    env,
+    'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY',
+    'GOOGLE_PRIVATE_KEY',
+    'GCP_PRIVATE_KEY',
+    'SERVICE_ACCOUNT_PRIVATE_KEY'
+  );
+  let saPrivateKey = normalizePrivateKey(rawPrivateKeyInput);
+  if (!saEmail && rawPrivateKeyInput) {
+    const parsedFromKeyField = tryParseServiceAccountJson(rawPrivateKeyInput);
+    if (parsedFromKeyField?.client_email) {
+      saEmail = String(parsedFromKeyField.client_email).trim();
+    }
+  }
+  if (!saPrivateKey) {
+    const base64Key = pickFirstEnv(
+      env,
+      'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY_BASE64',
+      'GOOGLE_PRIVATE_KEY_BASE64'
+    );
+    if (base64Key) {
+      try {
+        saPrivateKey = normalizePrivateKey(Buffer.from(base64Key, 'base64').toString('utf8'));
+      } catch {
+        // Ignore invalid base64
+      }
+    }
+  }
+  let tokenUri =
+    pickFirstEnv(env, 'GOOGLE_SERVICE_ACCOUNT_TOKEN_URI') || GOOGLE_TOKEN_URI;
+  const subject = pickFirstEnv(env, 'GOOGLE_SERVICE_ACCOUNT_SUBJECT');
 
-  if ((!saEmail || !saPrivateKey) && env.GOOGLE_SERVICE_ACCOUNT_JSON) {
-    try {
-      const parsed = JSON.parse(String(env.GOOGLE_SERVICE_ACCOUNT_JSON));
+  const jsonEnvCandidate = pickFirstEnv(
+    env,
+    'GOOGLE_SERVICE_ACCOUNT_JSON',
+    'GOOGLE_SERVICE_ACCOUNT_KEY',
+    'GOOGLE_CREDENTIALS_JSON',
+    'GOOGLE_DRIVE_CREDENTIALS'
+  );
+  if ((!saEmail || !saPrivateKey) && jsonEnvCandidate) {
+    const parsed = tryParseServiceAccountJson(jsonEnvCandidate);
+    if (parsed) {
       saEmail = saEmail || String(parsed.client_email || '').trim();
       saPrivateKey = saPrivateKey || normalizePrivateKey(parsed.private_key);
       tokenUri = String(parsed.token_uri || tokenUri).trim();
-    } catch {
-      // Ignore malformed JSON string
     }
   }
 
@@ -145,6 +230,29 @@ export function resolveDriveConfig(env = process.env) {
   }
 
   return null;
+}
+
+export function inspectDriveEnvDiagnostics(env = process.env) {
+  if (env === process.env) {
+    loadLocalDotEnv();
+  }
+  const config = resolveDriveConfig(env);
+  const detectedKeys = Object.keys(env || {})
+    .filter((k) => /^(GOOGLE|GCP|GDRIVE|DRIVE|APPS_SCRIPT)_/i.test(k) && String(env[k] || '').trim() !== '')
+    .sort();
+  return {
+    configured: Boolean(config),
+    mode: config?.mode || null,
+    folderId: config?.folderId || pickFirstEnv(env, 'GOOGLE_DRIVE_FOLDER_ID', 'DRIVE_FOLDER_ID') || DEFAULT_GOOGLE_DRIVE_FOLDER_ID,
+    vercelEnv: String(env?.VERCEL_ENV || 'local'),
+    hasAppsScriptUrl: Boolean(pickFirstEnv(env, 'GOOGLE_DRIVE_APPS_SCRIPT_URL', 'APPS_SCRIPT_URL', 'GOOGLE_APPS_SCRIPT_URL')),
+    hasOAuthRefreshToken: Boolean(pickFirstEnv(env, 'GOOGLE_OAUTH_REFRESH_TOKEN', 'GOOGLE_REFRESH_TOKEN')),
+    hasServiceAccountEmail: Boolean(pickFirstEnv(env, 'GOOGLE_SERVICE_ACCOUNT_EMAIL', 'GOOGLE_CLIENT_EMAIL', 'GCP_SERVICE_ACCOUNT_EMAIL', 'SERVICE_ACCOUNT_EMAIL')),
+    hasServiceAccountPrivateKey: Boolean(
+      pickFirstEnv(env, 'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY', 'GOOGLE_PRIVATE_KEY', 'GCP_PRIVATE_KEY', 'SERVICE_ACCOUNT_PRIVATE_KEY', 'GOOGLE_SERVICE_ACCOUNT_JSON')
+    ),
+    detectedKeys,
+  };
 }
 
 export async function getGoogleAccessToken(config, fetchImpl = fetch) {
@@ -252,12 +360,17 @@ export async function uploadBufferToGoogleDrive(
 
   const config = resolveDriveConfig(env);
   if (!config) {
+    const diag = inspectDriveEnvDiagnostics(env);
+    const missingHints = [];
+    if (!diag.hasServiceAccountEmail) missingHints.push('GOOGLE_SERVICE_ACCOUNT_EMAIL');
+    if (!diag.hasServiceAccountPrivateKey) missingHints.push('GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY');
+    const seenKeys = diag.detectedKeys.length > 0 ? diag.detectedKeys.join(', ') : 'لا يوجد أي متغير GOOGLE_*';
     return {
       success: false,
       status: 503,
       code: 'drive_not_configured',
-      error:
-        'إعدادات Google Drive غير مهيأة في متغيرات البيئة (أضف GOOGLE_DRIVE_APPS_SCRIPT_URL أو GOOGLE_OAUTH_REFRESH_TOKEN أو GOOGLE_SERVICE_ACCOUNT_EMAIL/PRIVATE_KEY في Vercel ثم نفّذ Redeploy).',
+      diagnostics: diag,
+      error: `إعدادات Google Drive غير مكتملة في الخادم (البيئة: ${diag.vercelEnv} | المتغيرات المقروءة: [${seenKeys}] | الناقص: [${missingHints.join(', ')}] أو أضف GOOGLE_DRIVE_APPS_SCRIPT_URL / GOOGLE_OAUTH_REFRESH_TOKEN لبيئة Production ثم نفّذ Redeploy).`,
     };
   }
 

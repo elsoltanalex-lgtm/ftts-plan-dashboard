@@ -1,7 +1,7 @@
 // api/drive/upload.js
 // Vercel Serverless Function: Upload PDF/document binaries to Google Drive securely using server env credentials.
 
-import { uploadBufferToGoogleDrive } from '../_lib/googleDrive.js';
+import { inspectDriveEnvDiagnostics, uploadBufferToGoogleDrive } from '../_lib/googleDrive.js';
 
 export const config = {
   api: {
@@ -34,7 +34,7 @@ function decodeHeaderFileName(rawHeader) {
 
 export async function handleDriveUploadRequest(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader(
     'Access-Control-Allow-Headers',
     'Content-Type, Authorization, X-File-Name, X-Drive-Folder-Id, X-Mime-Type'
@@ -44,6 +44,12 @@ export async function handleDriveUploadRequest(req, res) {
   if (req.method === 'OPTIONS') {
     res.statusCode = 200;
     return res.end();
+  }
+
+  if (req.method === 'GET') {
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    return res.end(JSON.stringify(inspectDriveEnvDiagnostics()));
   }
 
   if (req.method !== 'POST') {

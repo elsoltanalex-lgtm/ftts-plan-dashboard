@@ -16,7 +16,20 @@ export interface DriveUploadResult {
   permissionWarning?: string;
   error?: string;
   details?: string;
+  diagnostics?: Record<string, unknown>;
 }
+
+export function inspectDriveEnvDiagnostics(env?: Record<string, string | undefined>): {
+  configured: boolean;
+  mode: string | null;
+  folderId: string;
+  vercelEnv: string;
+  hasAppsScriptUrl: boolean;
+  hasOAuthRefreshToken: boolean;
+  hasServiceAccountEmail: boolean;
+  hasServiceAccountPrivateKey: boolean;
+  detectedKeys: string[];
+};
 
 export function loadLocalDotEnv(cwd?: string, targetEnv?: Record<string, string | undefined>): void;
 export function normalizePrivateKey(rawKey?: string): string;

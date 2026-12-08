@@ -7,7 +7,7 @@ function driveUploadDevPlugin(): Plugin {
     name: 'ftts-google-drive-dev-api',
     configureServer(server) {
       server.middlewares.use('/api/drive/upload', async (req, res, next) => {
-        if (!req || (req.method !== 'POST' && req.method !== 'OPTIONS')) {
+        if (!req || (req.method !== 'GET' && req.method !== 'POST' && req.method !== 'OPTIONS')) {
           return next();
         }
         try {

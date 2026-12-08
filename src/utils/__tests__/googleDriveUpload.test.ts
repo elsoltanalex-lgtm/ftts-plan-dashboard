@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import crypto from 'crypto';
 import {
   DEFAULT_GOOGLE_DRIVE_FOLDER_ID,
+  inspectDriveEnvDiagnostics,
   resolveDriveConfig,
   uploadBufferToGoogleDrive,
 } from '../../../api/_lib/googleDrive.js';
@@ -225,5 +226,50 @@ describe('Google Drive PDF upload & viewer integration', () => {
     const rejected = Promise.reject(new Error('network timeout'));
     const caught = await awaitUploadWithGrace(rejected, 100);
     expect(caught).toEqual({ success: false, error: 'network timeout' });
+  });
+
+  it('resolves alias env names, full JSON inside private key field, and reports safe env diagnostics', async () => {
+    const aliasCfg = resolveDriveConfig({
+      GOOGLE_DRIVE_FOLDER_ID: `"${DEFAULT_GOOGLE_DRIVE_FOLDER_ID}"`,
+      GOOGLE_CLIENT_EMAIL: 'fiber-uploader@fiber-tracking-drive.iam.gserviceaccount.com',
+      GOOGLE_PRIVATE_KEY: '"-----BEGIN PRIVATE KEY-----\\nabc\\n-----END PRIVATE KEY-----"',
+    });
+    expect(aliasCfg?.mode).toBe('service_account');
+    expect(aliasCfg?.clientEmail).toBe('fiber-uploader@fiber-tracking-drive.iam.gserviceaccount.com');
+    expect(aliasCfg?.privateKey).toContain('\nabc\n');
+
+    const jsonInKeyCfg = resolveDriveConfig({
+      GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY: JSON.stringify({
+        client_email: 'json-sa@test.iam.gserviceaccount.com',
+        private_key: '-----BEGIN PRIVATE KEY-----\nxyz\n-----END PRIVATE KEY-----\n',
+      }),
+    });
+    expect(jsonInKeyCfg?.mode).toBe('service_account');
+    expect(jsonInKeyCfg?.clientEmail).toBe('json-sa@test.iam.gserviceaccount.com');
+    expect(jsonInKeyCfg?.privateKey).toContain('\nxyz\n');
+
+    const diag = inspectDriveEnvDiagnostics({
+      VERCEL_ENV: 'production',
+      GOOGLE_DRIVE_FOLDER_ID: DEFAULT_GOOGLE_DRIVE_FOLDER_ID,
+      GOOGLE_SERVICE_ACCOUNT_EMAIL: 'fiber-uploader@fiber-tracking-drive.iam.gserviceaccount.com',
+    });
+    expect(diag.configured).toBe(false);
+    expect(diag.hasServiceAccountEmail).toBe(true);
+    expect(diag.hasServiceAccountPrivateKey).toBe(false);
+    expect(diag.detectedKeys).toEqual(['GOOGLE_DRIVE_FOLDER_ID', 'GOOGLE_SERVICE_ACCOUNT_EMAIL']);
+
+    const failRes = await uploadBufferToGoogleDrive(
+      { buffer: Buffer.from('%PDF-1.4'), fileName: 'test.pdf' },
+      {
+        env: {
+          VERCEL_ENV: 'production',
+          GOOGLE_DRIVE_FOLDER_ID: DEFAULT_GOOGLE_DRIVE_FOLDER_ID,
+          GOOGLE_SERVICE_ACCOUNT_EMAIL: 'fiber-uploader@fiber-tracking-drive.iam.gserviceaccount.com',
+        },
+      }
+    );
+    expect(failRes.success).toBe(false);
+    expect(failRes.error).toContain('GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY');
+    expect(failRes.error).toContain('production');
   });
 });
