@@ -204,7 +204,7 @@ export function purgeDeletedCodesFromAllCaches(deletedSet: Set<string>): void {
 
 let deletedCodesCache: { fetchedAt: number; codes: Set<string> } | null = null;
 let deletedCodesInFlight: Promise<Set<string>> | null = null;
-const DELETED_CODES_CACHE_TTL_MS = 30_000;
+const DELETED_CODES_CACHE_TTL_MS = 5 * 60_000;
 
 export function invalidateDeletedCodesCache(): void {
   deletedCodesCache = null;

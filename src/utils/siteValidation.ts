@@ -158,8 +158,25 @@ export function findDuplicateInLocalSites(
   return null;
 }
 
+const dupCheckCache = new Map<string, { checkedAt: number; match: DuplicateSiteMatch | null }>();
+const DUP_CHECK_CACHE_TTL_MS = 30_000;
+
+export function invalidateDuplicateCheckCache(module?: SiteModuleType, siteCode?: string): void {
+  if (!module && !siteCode) {
+    dupCheckCache.clear();
+    return;
+  }
+  const norm = siteCode ? normalizeComparableCode(siteCode) : '';
+  for (const key of dupCheckCache.keys()) {
+    if ((!module || key.startsWith(`${module}::`)) && (!norm || key.endsWith(`::${norm}`))) {
+      dupCheckCache.delete(key);
+    }
+  }
+}
+
 /**
- * Live check against active Supabase (`https://srqkxzgaijcagseesvej.supabase.co`) before inserting a new site
+ * Live check against active Supabase (`https://srqkxzgaijcagseesvej.supabase.co`) before inserting a new site.
+ * Uses minimal column/JSON-path projection and a short 30s cache to minimize Supabase egress.
  */
 export async function checkDuplicateSiteInSupabase(
   module: SiteModuleType,
@@ -171,28 +188,35 @@ export async function checkDuplicateSiteInSupabase(
   const deleted = getLocalDeletedCodes();
   if (deleted.has(norm) || deleted.has(`VDF-${norm}`)) return null;
 
+  const cacheKey = `${module}::${norm}`;
+  const cached = dupCheckCache.get(cacheKey);
+  if (cached && Date.now() - cached.checkedAt < DUP_CHECK_CACHE_TTL_MS) {
+    return cached.match;
+  }
+
+  let matchResult: DuplicateSiteMatch | null = null;
   try {
     if (module === 'Vodafone') {
-      // Check dedicated `vodafone_records` first if present in Supabase
       try {
         const { data: vfData, error: vfErr } = await supabaseFallback
           .from('vodafone_records')
-          .select('id, site_code, sector, status, central, data')
+          .select('id, site_code, sector, status, central, "التصنيف"')
           .or(`site_code.eq.${norm},site_code.eq.VDF-${norm}`)
           .limit(1);
         if (!vfErr && Array.isArray(vfData) && vfData.length > 0) {
           const row: any = vfData[0];
-          const d = row.data && typeof row.data === 'object' ? row.data : {};
-          const sector = String(d['رئاسة قطاعات التنفيذ'] || d['قطاع التنفيذ'] || row.sector || 'غير محدد').trim();
-          const central = String(d['سنترال الربط'] || row.central || 'غير محدد').trim();
-          const status = String(d['التصنيف'] || d.classification || row.status || 'غير محدد').trim();
-          return {
+          const sector = String(row.sector || 'غير محدد').trim();
+          const central = String(row.central || 'غير محدد').trim();
+          const status = String(row['التصنيف'] || row.status || 'غير محدد').trim();
+          matchResult = {
             siteCode: norm,
             sector,
             central,
             status,
             message: buildDuplicateSiteMessage(norm, sector, status),
           };
+          dupCheckCache.set(cacheKey, { checkedAt: Date.now(), match: matchResult });
+          return matchResult;
         }
       } catch {
         // Table may not exist yet — fall through to we_records
@@ -200,26 +224,26 @@ export async function checkDuplicateSiteInSupabase(
     }
 
     if (module === 'Orange') {
-      // Check dedicated `orange_records` first if present in Supabase
       try {
         const { data: orgData, error: orgErr } = await supabaseFallback
           .from('orange_records')
-          .select('id, site_code, sector, status, central, data')
+          .select('id, site_code, sector, status, central, "التصنيف"')
           .or(`site_code.eq.${norm},site_code.eq.ORG-${norm}`)
           .limit(1);
         if (!orgErr && Array.isArray(orgData) && orgData.length > 0) {
           const row: any = orgData[0];
-          const d = row.data && typeof row.data === 'object' ? row.data : {};
-          const sector = String(d['رئاسة قطاعات التنفيذ'] || d['قطاع التنفيذ'] || row.sector || 'غير محدد').trim();
-          const central = String(d['سنترال الربط'] || row.central || 'غير محدد').trim();
-          const status = String(d['التصنيف'] || d['التصنيف (مدني)'] || row.status || 'غير محدد').trim();
-          return {
+          const sector = String(row.sector || 'غير محدد').trim();
+          const central = String(row.central || 'غير محدد').trim();
+          const status = String(row['التصنيف'] || row.status || 'غير محدد').trim();
+          matchResult = {
             siteCode: norm,
             sector,
             central,
             status,
             message: buildDuplicateSiteMessage(norm, sector, status),
           };
+          dupCheckCache.set(cacheKey, { checkedAt: Date.now(), match: matchResult });
+          return matchResult;
         }
       } catch {
         // Table may not exist yet — fall through to we_records
@@ -230,98 +254,99 @@ export async function checkDuplicateSiteInSupabase(
       const prefix = module === 'Vodafone' ? `VDF-${norm}` : module === 'Orange' ? `ORG-${norm}` : norm;
       const { data, error } = await supabaseFallback
         .from('we_records')
-        .select('id, site_code, data, "Site Status", "Sectores", "Exc Sectores"')
+        .select('id, site_code, "Site Status", "Sectores", "Exc Sectores", "السنترال", company:data->>company, cls:data->>"التصنيف", alt_cls:data->>classification')
         .or(`site_code.eq.${norm},site_code.eq.${prefix}`)
         .limit(5);
 
       if (!error && Array.isArray(data) && data.length > 0) {
-        const match = data.find((row: any) => {
-          const rowComp = String(row?.data?.company || 'WE').toLowerCase();
-          if (module === 'WE') return rowComp === 'we' || !row?.data?.company;
+        const match: any = data.find((row: any) => {
+          const rowComp = String(row?.company || 'WE').toLowerCase();
+          if (module === 'WE') return rowComp === 'we' || !row?.company;
           return rowComp === module.toLowerCase();
         });
         if (match) {
-          const d = match.data && typeof match.data === 'object' ? match.data : {};
-          const sector = String(
-            d['رئاسة قطاعات التنفيذ'] || d['قطاع التنفيذ'] || match['Sectores'] || match['Exc Sectores'] || 'غير محدد'
-          ).trim();
-          const central = String(d['سنترال الربط'] || d['السنترال'] || 'غير محدد').trim();
-          const status = String(d['التصنيف'] || d.classification || match['Site Status'] || 'غير محدد').trim();
-          return {
+          const sector = String(match['Sectores'] || match['Exc Sectores'] || 'غير محدد').trim();
+          const central = String(match['السنترال'] || 'غير محدد').trim();
+          const status = String(match.cls || match.alt_cls || match['Site Status'] || 'غير محدد').trim();
+          matchResult = {
             siteCode: norm,
             sector,
             central,
             status,
             message: buildDuplicateSiteMessage(norm, sector, status),
           };
+          dupCheckCache.set(cacheKey, { checkedAt: Date.now(), match: matchResult });
+          return matchResult;
         }
       }
     } else if (module === 'الإتاحة') {
-      // 1. Check dedicated `etaha_records` if created
       const { data, error } = await supabaseFallback
         .from('etaha_records')
-        .select('id, code, sector, central, status, classification, data')
+        .select('id, code, sector, central, status, classification, "التصنيف"')
         .or(`code.eq.${norm},id.eq.${norm}`)
         .limit(1);
       if (!error && Array.isArray(data) && data.length > 0) {
         const row: any = data[0];
-        const d = row.data && typeof row.data === 'object' ? row.data : row;
-        const sector = String(d['قطاع التنفيذ'] || d['القطاع'] || row.sector || 'غير محدد').trim();
-        const central = String(d['سنترال الربط'] || d['السنترال'] || row.central || 'غير محدد').trim();
-        const status = String(d['التصنيف'] || d['موقف التسليم'] || row.status || 'غير محدد').trim();
-        return {
+        const sector = String(row.sector || 'غير محدد').trim();
+        const central = String(row.central || 'غير محدد').trim();
+        const status = String(row['التصنيف'] || row.classification || row.status || 'غير محدد').trim();
+        matchResult = {
           siteCode: norm,
           sector,
           central,
           status,
           message: buildDuplicateSiteMessage(norm, sector, status),
         };
+        dupCheckCache.set(cacheKey, { checkedAt: Date.now(), match: matchResult });
+        return matchResult;
       }
-      // 2. Check live `we_records` (Availability rows stored with ETAH- prefix)
       const { data: weEtaha, error: weEtahaErr } = await supabaseFallback
         .from('we_records')
-        .select('id, site_code, data, "Site Status", "Sectores"')
+        .select('id, site_code, "Site Status", "Sectores", "السنترال", cls:data->>"التصنيف"')
         .eq('site_code', `ETAH-${norm}`)
         .eq('data->>company', 'Availability')
         .limit(1);
       if (!weEtahaErr && Array.isArray(weEtaha) && weEtaha.length > 0) {
         const row: any = weEtaha[0];
-        const d = row.data && typeof row.data === 'object' ? row.data : row;
-        const sector = String(d['قطاع التنفيذ'] || d['القطاع'] || row['Sectores'] || 'غير محدد').trim();
-        const central = String(d['سنترال الربط'] || d['السنترال'] || 'غير محدد').trim();
-        const status = String(d['التصنيف'] || d['موقف التسليم'] || row['Site Status'] || 'غير محدد').trim();
-        return {
+        const sector = String(row['Sectores'] || 'غير محدد').trim();
+        const central = String(row['السنترال'] || 'غير محدد').trim();
+        const status = String(row.cls || row['Site Status'] || 'غير محدد').trim();
+        matchResult = {
           siteCode: norm,
           sector,
           central,
           status,
           message: buildDuplicateSiteMessage(norm, sector, status),
         };
+        dupCheckCache.set(cacheKey, { checkedAt: Date.now(), match: matchResult });
+        return matchResult;
       }
     } else if (module === 'التحول الرقمي') {
       const { data, error } = await supabaseFallback
         .from('tahawol_records')
-        .select('id, code, data')
+        .select('id, code, sector:data->>"قطاع التنفيذ", central:data->>"سنترال الربط", final_cls:data->>"التصنيف النهائي", delivery:data->>"موقف التسليم"')
         .or(`code.eq.${norm},id.eq.${norm}`)
         .limit(1);
       if (!error && Array.isArray(data) && data.length > 0) {
         const row: any = data[0];
-        const d = row.data && typeof row.data === 'object' ? row.data : row;
-        const sector = String(d['قطاع التنفيذ'] || d['رئاسة القطاعات'] || 'غير محدد').trim();
-        const central = String(d['سنترال الربط'] || 'غير محدد').trim();
-        const status = String(d['التصنيف النهائي'] || d['موقف التسليم'] || 'غير محدد').trim();
-        return {
+        const sector = String(row.sector || 'غير محدد').trim();
+        const central = String(row.central || 'غير محدد').trim();
+        const status = String(row.final_cls || row.delivery || 'غير محدد').trim();
+        matchResult = {
           siteCode: norm,
           sector,
           central,
           status,
           message: buildDuplicateSiteMessage(norm, sector, status),
         };
+        dupCheckCache.set(cacheKey, { checkedAt: Date.now(), match: matchResult });
+        return matchResult;
       }
     }
   } catch {
     // non-blocking if offline
   }
 
+  dupCheckCache.set(cacheKey, { checkedAt: Date.now(), match: null });
   return null;
 }

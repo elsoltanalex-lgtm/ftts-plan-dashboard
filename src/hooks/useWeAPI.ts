@@ -31,7 +31,8 @@ import {
   isSystemSyncRecord,
 } from '../utils/deletedSitesSync';
 import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/auditService';
-import { formatSupabaseSaveError, isAuthoritativeCloudError } from '../utils/siteValidation';
+import { formatSupabaseSaveError, isAuthoritativeCloudError, invalidateDuplicateCheckCache } from '../utils/siteValidation';
+import { BG_SYNC_COOLDOWN_MS, hasFreshSessionSync, markSessionSynced } from '../utils/egressCache';
 
 export const API_BASE = typeof window !== 'undefined' && window.location.hostname !== 'localhost'
   ? '/api'
@@ -260,7 +261,17 @@ export function saveStoredWeRecords(records: WeRecord[]) {
   }
 }
 
-const MIN_BG_REFETCH_COOLDOWN_MS = 60_000;
+const MIN_BG_REFETCH_COOLDOWN_MS = BG_SYNC_COOLDOWN_MS;
+const SITE_RECORD_CACHE_TTL_MS = 2 * 60_000;
+const siteRecordCache = new Map<string, { fetchedAt: number; record: WeRecord }>();
+
+export function invalidateWeSiteRecordCache(siteCode?: string): void {
+  if (!siteCode) {
+    siteRecordCache.clear();
+    return;
+  }
+  siteRecordCache.delete(String(siteCode).trim().toUpperCase());
+}
 
 // ── Fetch all records from Supabase ──
 export function useWeRecords() {
@@ -272,13 +283,21 @@ export function useWeRecords() {
   const mutationEpochRef = useRef<number>(0);
   const pendingForcedRefetchRef = useRef<boolean>(false);
 
-  const fetchRecords = useCallback(async (isBackgroundRefresh = false) => {
+  const fetchRecords = useCallback(async (isBackgroundRefresh = false, forceRefresh = false) => {
     const now = Date.now();
-    if (isBackgroundRefresh && now - lastFetchedAtRef.current < MIN_BG_REFETCH_COOLDOWN_MS) {
+    if (isBackgroundRefresh && !forceRefresh && now - lastFetchedAtRef.current < MIN_BG_REFETCH_COOLDOWN_MS) {
       return;
     }
+    if (!forceRefresh && hasFreshSessionSync('we_records', 2 * 60_000)) {
+      const cachedLocal = loadStoredWeRecords();
+      if (cachedLocal.length > 0) {
+        setRecords((prev) => (prev.length > 0 ? prev : cachedLocal));
+        setLoading(false);
+        return;
+      }
+    }
     if (fetchInFlightRef.current) {
-      if (!isBackgroundRefresh) {
+      if (!isBackgroundRefresh || forceRefresh) {
         pendingForcedRefetchRef.current = true;
       }
       return fetchInFlightRef.current;
@@ -315,6 +334,7 @@ export function useWeRecords() {
           saveStoredWeRecords(cloudRecords);
           setRecords(cloudRecords);
           lastFetchedAtRef.current = Date.now();
+          markSessionSynced('we_records');
           return;
         }
 
@@ -337,6 +357,7 @@ export function useWeRecords() {
         saveStoredWeRecords([]);
         setRecords([]);
         lastFetchedAtRef.current = Date.now();
+        markSessionSynced('we_records');
       } catch (err: any) {
         setError(err?.message || 'خطأ في تحميل البيانات المركزية');
       } finally {
@@ -344,7 +365,7 @@ export function useWeRecords() {
         fetchInFlightRef.current = null;
         if (pendingForcedRefetchRef.current) {
           pendingForcedRefetchRef.current = false;
-          void fetchRecords(false);
+          void fetchRecords(false, true);
         }
       }
     })();
@@ -460,22 +481,17 @@ export function useWeRecords() {
       )
       .subscribe();
 
-    // Throttled refresh on tab return to avoid egress spikes on focus/file-dialog close
+    // Throttled refresh on tab return (10m cooldown); Realtime postgres_changes handles live cross-user edits
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         fetchRecords(true);
       }
     };
-    const handleFocus = () => {
-      fetchRecords(true);
-    };
 
     window.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleFocus);
     return () => {
       supabaseFallback.removeChannel(channel);
       window.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
     };
   }, [fetchRecords, removeRecordLocally, updateOrAddRecordLocally]);
 
@@ -491,14 +507,36 @@ export function useWeRecords() {
   };
 }
 
-// ── Fetch all unique site codes ──
+// ── Fetch all unique site codes (reuses cached WE records to avoid duplicate full-table scan) ──
 export function useWeSiteCodes() {
   const [codes, setCodes] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const refreshCodes = useCallback(async () => {
+  const refreshCodes = useCallback(async (forceCloud = false) => {
     try {
       const deletedCodes = await fetchCloudDeletedCodes();
+
+      if (!forceCloud) {
+        const storedLocal = loadStoredWeRecords();
+        if (storedLocal.length > 0) {
+          const uniqueLocal = [
+            ...new Set(
+              storedLocal
+                .map((r) => r['site code'] || (r as any).site_code)
+                .filter((c) => {
+                  const norm = normalizeSiteCode(c);
+                  return norm && !isSystemSyncRecord(norm, null) && !deletedCodes.has(norm);
+                })
+            ),
+          ].sort();
+          if (uniqueLocal.length > 0) {
+            setCodes(uniqueLocal as string[]);
+            setLoading(false);
+            return;
+          }
+        }
+      }
+
       // Try candidate tables in Supabase across active clients
       for (const client of supabaseClients) {
         if (getClientQuotaRestriction(client)) break;
@@ -595,10 +633,17 @@ export function useWeSiteCodes() {
   return { codes, setCodes, loading, refetch: refreshCodes, addCodeLocally };
 }
 
-// ── Fetch single record by site code ──
-export async function fetchSiteRecord(siteCode: string): Promise<WeRecord | null> {
+// ── Fetch single record by site code (short in-memory cached) ──
+export async function fetchSiteRecord(siteCode: string, forceRefresh = false): Promise<WeRecord | null> {
   try {
     const cleanCode = String(siteCode ?? '').trim();
+    const cacheKey = cleanCode.toUpperCase();
+    if (!forceRefresh && cacheKey) {
+      const cached = siteRecordCache.get(cacheKey);
+      if (cached && Date.now() - cached.fetchedAt < SITE_RECORD_CACHE_TTL_MS) {
+        return cached.record;
+      }
+    }
 
     // 1. Try Supabase tables across active clients (exact then case-insensitive, newest updated first)
     for (const client of supabaseClients) {
@@ -612,7 +657,9 @@ export async function fetchSiteRecord(siteCode: string): Promise<WeRecord | null
             .limit(1);
 
           if (!error && data && data.length > 0) {
-            return normalizeRecord(data[0]);
+            const norm = normalizeRecord(data[0]);
+            if (cacheKey) siteRecordCache.set(cacheKey, { fetchedAt: Date.now(), record: norm });
+            return norm;
           }
 
           // Retry by 'site code' column
@@ -624,7 +671,9 @@ export async function fetchSiteRecord(siteCode: string): Promise<WeRecord | null
             .limit(1);
 
           if (!retry.error && retry.data && retry.data.length > 0) {
-            return normalizeRecord(retry.data[0]);
+            const norm = normalizeRecord(retry.data[0]);
+            if (cacheKey) siteRecordCache.set(cacheKey, { fetchedAt: Date.now(), record: norm });
+            return norm;
           }
 
           // Case-insensitive retry if exact casing differed
@@ -636,7 +685,9 @@ export async function fetchSiteRecord(siteCode: string): Promise<WeRecord | null
             .limit(1);
 
           if (!ilikeRetry.error && ilikeRetry.data && ilikeRetry.data.length > 0) {
-            return normalizeRecord(ilikeRetry.data[0]);
+            const norm = normalizeRecord(ilikeRetry.data[0]);
+            if (cacheKey) siteRecordCache.set(cacheKey, { fetchedAt: Date.now(), record: norm });
+            return norm;
           }
         } catch { }
       }
@@ -1063,6 +1114,8 @@ export async function saveRecord(
       });
       let nextStored: WeRecord[];
       const normalizedRow = normalizeRecord(savedRow);
+      invalidateWeSiteRecordCache(siteCode);
+      invalidateDuplicateCheckCache('WE', siteCode);
       if (sIdx >= 0) {
         nextStored = [...currentStored];
         nextStored[sIdx] = { ...nextStored[sIdx], ...normalizedRow };
@@ -1190,6 +1243,8 @@ export async function deleteRecord(idOrCode: string): Promise<{ success: boolean
     if (!clean) return { success: false, error: 'معرف أو كود الموقع مطلوب' };
 
     const cleanNorm = clean.toUpperCase();
+    invalidateWeSiteRecordCache(cleanNorm);
+    invalidateDuplicateCheckCache('WE', cleanNorm);
 
     // 1. Delete from local persistent storage immediately
     const stored = loadStoredWeRecords();

@@ -1,7 +1,7 @@
 // src/hooks/useVodafoneAPI.ts
 // Live state & persistence API hook for Vodafone FTTS dataset (with Supabase sync & localStorage fallback)
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import type { SiteRecord } from '../types/dashboard';
 import type { VodafoneRecord } from '../types/vodafone';
 import { VODAFONE_RAW_RECORDS } from '../data/vodafoneSites';
@@ -28,6 +28,7 @@ import {
 } from '../utils/deletedSitesSync';
 import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/auditService';
 import { formatSupabaseSaveError } from '../utils/siteValidation';
+import { BG_SYNC_COOLDOWN_MS, createDebouncedSync, hasFreshSessionSync, markSessionSynced } from '../utils/egressCache';
 import {
   normalizeVodafoneRecord,
   normalizeVodafoneStalledLabel,
@@ -226,10 +227,23 @@ export function useVodafoneAPI() {
   const [vodafoneRecords, setVodafoneRecords] = useState<VodafoneRecord[]>(() => loadStoredVodafoneRecords());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fetchInFlightRef = useRef<Promise<void> | null>(null);
 
-  const refetchVodafoneRecords = useCallback(async () => {
-    setLoading(true);
-    try {
+  const refetchVodafoneRecords = useCallback(async (force = false) => {
+    if (!force && hasFreshSessionSync('vodafone_records', 2 * 60_000)) {
+      const local = loadStoredVodafoneRecords();
+      if (local.length > 0) {
+        setVodafoneRecords((prev) => (prev.length > 0 ? prev : local));
+        return;
+      }
+    }
+    if (fetchInFlightRef.current) {
+      return fetchInFlightRef.current;
+    }
+
+    const run = (async () => {
+      setLoading(true);
+      try {
       const deletedCodes = await fetchCloudDeletedCodes();
 
       // 1. Fetch live from Supabase across both `vodafone_records` (if created) and `we_records` (Vodafone rows)
@@ -325,6 +339,7 @@ export function useVodafoneAPI() {
         });
         saveStoredVodafoneRecords(merged);
         setVodafoneRecords(merged);
+        markSessionSynced('vodafone_records');
         return;
       }
 
@@ -334,15 +349,25 @@ export function useVodafoneAPI() {
         return !deletedCodes.has(code.toUpperCase()) && !deletedCodes.has(key) && !deletedCodes.has(`VDF-${key}`);
       });
       setVodafoneRecords(records);
+      if (!quotaErr) markSessionSynced('vodafone_records');
     } catch (err: any) {
       setError(err?.message || 'Error fetching Vodafone records');
     } finally {
       setLoading(false);
+      fetchInFlightRef.current = null;
     }
+    })();
+
+    fetchInFlightRef.current = run;
+    return run;
   }, []);
 
   useEffect(() => {
-    refetchVodafoneRecords();
+    void refetchVodafoneRecords(true);
+
+    const debouncedRealtimeSync = createDebouncedSync(() => {
+      void refetchVodafoneRecords(true);
+    }, 1500);
 
     // Supabase Realtime channel for instant cross-device updates on both vodafone_records & we_records
     const channel = supabaseFallback
@@ -351,7 +376,7 @@ export function useVodafoneAPI() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'vodafone_records' },
         () => {
-          refetchVodafoneRecords();
+          debouncedRealtimeSync.trigger();
         }
       )
       .on(
@@ -364,34 +389,26 @@ export function useVodafoneAPI() {
             (newRow && (newRow.data?.company === 'Vodafone' || newRow.id === SYNC_DELETED_CODES_ID || newRow.site_code === SYNC_DELETED_CODES_SITE_CODE)) ||
             (oldRow && (oldRow.data?.company === 'Vodafone' || oldRow.id === SYNC_DELETED_CODES_ID || oldRow.site_code === SYNC_DELETED_CODES_SITE_CODE))
           ) {
-            refetchVodafoneRecords();
+            debouncedRealtimeSync.trigger();
           }
         }
       )
       .subscribe();
 
-    // Throttled refresh when switching back to the tab to avoid egress spikes on focus/file-dialog close
+    // Throttled refresh when switching back to the tab (10m cooldown; Realtime covers live changes)
     let lastBgSync = Date.now();
-    const triggerBgSync = () => {
-      if (Date.now() - lastBgSync < 60_000) return;
-      lastBgSync = Date.now();
-      refetchVodafoneRecords();
-    };
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        triggerBgSync();
-      }
-    };
-    const handleFocus = () => {
-      triggerBgSync();
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastBgSync < BG_SYNC_COOLDOWN_MS) return;
+      lastBgSync = Date.now();
+      void refetchVodafoneRecords(true);
     };
 
     window.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleFocus);
     return () => {
+      debouncedRealtimeSync.cancel();
       supabaseFallback.removeChannel(channel);
       window.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
     };
   }, [refetchVodafoneRecords]);
 

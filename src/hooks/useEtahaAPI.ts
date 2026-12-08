@@ -1,7 +1,8 @@
 // src/hooks/useEtahaAPI.ts
 // Live state & persistence API hook for Availability / Etaha project dataset
 
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { BG_SYNC_COOLDOWN_MS, createDebouncedSync, hasFreshSessionSync, markSessionSynced } from '../utils/egressCache';
 import type { SiteRecord } from '../types/dashboard';
 import { ETAHA_RAW_RECORDS, type EtahaRecord } from '../data/etahaSites';
 import {
@@ -268,10 +269,23 @@ export function useEtahaAPI() {
   const [etahaRecords, setEtahaRecords] = useState<EtahaRecord[]>(() => loadStoredEtahaRecords());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fetchInFlightRef = useRef<Promise<void> | null>(null);
 
-  const refetchEtahaRecords = useCallback(async () => {
-    setLoading(true);
-    try {
+  const refetchEtahaRecords = useCallback(async (force = false) => {
+    if (!force && hasFreshSessionSync('etaha_records', 2 * 60_000)) {
+      const local = loadStoredEtahaRecords();
+      if (local.length > 0) {
+        setEtahaRecords((prev) => (prev.length > 0 ? prev : local));
+        return;
+      }
+    }
+    if (fetchInFlightRef.current) {
+      return fetchInFlightRef.current;
+    }
+
+    const run = (async () => {
+      setLoading(true);
+      try {
       const deletedCodes = await fetchCloudDeletedCodes();
 
       // Fetch live from Supabase across dedicated `etaha_records` (if created) AND live `we_records` (company='Availability')
@@ -370,6 +384,7 @@ export function useEtahaAPI() {
         });
         saveStoredEtahaRecords(merged);
         setEtahaRecords(merged);
+        markSessionSynced('etaha_records');
         return;
       }
 
@@ -378,15 +393,25 @@ export function useEtahaAPI() {
         return !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`);
       });
       setEtahaRecords(localOnlyRecords);
+      if (!quotaErr) markSessionSynced('etaha_records');
     } catch (err: any) {
       setError(err?.message || 'Error fetching Etaha records');
     } finally {
       setLoading(false);
+      fetchInFlightRef.current = null;
     }
+    })();
+
+    fetchInFlightRef.current = run;
+    return run;
   }, []);
 
   useEffect(() => {
-    refetchEtahaRecords();
+    void refetchEtahaRecords(true);
+
+    const debouncedRealtimeSync = createDebouncedSync(() => {
+      void refetchEtahaRecords(true);
+    }, 1500);
 
     // Supabase Realtime channel for instant cross-user updates on both `etaha_records` and `we_records`
     const channel = supabaseFallback
@@ -395,7 +420,7 @@ export function useEtahaAPI() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'etaha_records' },
         () => {
-          refetchEtahaRecords();
+          debouncedRealtimeSync.trigger();
         }
       )
       .on(
@@ -418,35 +443,26 @@ export function useEtahaAPI() {
               oldRow.site_code === SYNC_DELETED_CODES_SITE_CODE
             ))
           ) {
-            refetchEtahaRecords();
+            debouncedRealtimeSync.trigger();
           }
         }
       )
       .subscribe();
 
-    // Throttled refresh on tab return (Realtime postgres_changes handles live updates without polling)
+    // Throttled refresh on tab return (10m cooldown; Realtime postgres_changes handles live updates)
     let lastBgSync = Date.now();
-    const triggerBgSync = () => {
-      if (Date.now() - lastBgSync < 60_000) return;
-      lastBgSync = Date.now();
-      refetchEtahaRecords();
-    };
-
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        triggerBgSync();
-      }
-    };
-    const handleFocus = () => {
-      triggerBgSync();
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastBgSync < BG_SYNC_COOLDOWN_MS) return;
+      lastBgSync = Date.now();
+      void refetchEtahaRecords(true);
     };
 
     window.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleFocus);
     return () => {
+      debouncedRealtimeSync.cancel();
       supabaseFallback.removeChannel(channel);
       window.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
     };
   }, [refetchEtahaRecords]);
 

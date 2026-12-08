@@ -1,7 +1,8 @@
 // src/hooks/useTahawolAPI.ts
 // Authoritative live state, legacy cache purge, & Supabase persistence hook for Digital Transformation (التحول الرقمي)
 
-import { useState, useCallback, useEffect, useMemo } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { createDebouncedSync, hasFreshSessionSync, markSessionSynced } from '../utils/egressCache';
 import type { SiteRecord } from '../types/dashboard';
 import { TAHAWOL_RAW_RECORDS, type TahawolRecord } from '../data/tahawolSites';
 import {
@@ -405,10 +406,23 @@ export function useTahawolAPI() {
   const [tahawolRecords, setTahawolRecords] = useState<TahawolRecord[]>(() => loadStoredTahawolRecords());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fetchInFlightRef = useRef<Promise<void> | null>(null);
 
-  const refetchTahawolRecords = useCallback(async () => {
-    setLoading(true);
-    try {
+  const refetchTahawolRecords = useCallback(async (force = false) => {
+    if (!force && hasFreshSessionSync('tahawol_records', 2 * 60_000)) {
+      const local = loadStoredTahawolRecords();
+      if (local.length > 0) {
+        setTahawolRecords((prev) => (prev.length > 0 ? prev : local));
+        return;
+      }
+    }
+    if (fetchInFlightRef.current) {
+      return fetchInFlightRef.current;
+    }
+
+    const run = (async () => {
+      setLoading(true);
+      try {
       const deletedCodes = await fetchCloudDeletedCodes();
 
       let quotaErr: any = null;
@@ -559,6 +573,7 @@ export function useTahawolAPI() {
             });
             saveStoredTahawolRecords(merged);
             setTahawolRecords(merged);
+            markSessionSynced('tahawol_records');
             return;
           }
         } catch {
@@ -570,6 +585,7 @@ export function useTahawolAPI() {
         setError(formatSupabaseSaveError(quotaErr));
       } else {
         setError(null);
+        markSessionSynced('tahawol_records');
       }
 
       const local = loadStoredTahawolRecords().filter((r) => {
@@ -581,11 +597,20 @@ export function useTahawolAPI() {
       setError(err?.message || 'خطأ في تحميل بيانات التحول الرقمي');
     } finally {
       setLoading(false);
+      fetchInFlightRef.current = null;
     }
+    })();
+
+    fetchInFlightRef.current = run;
+    return run;
   }, []);
 
   useEffect(() => {
-    refetchTahawolRecords();
+    void refetchTahawolRecords(true);
+
+    const debouncedRealtimeSync = createDebouncedSync(() => {
+      void refetchTahawolRecords(true);
+    }, 1500);
 
     const channel = supabaseFallback
       .channel('tahawol_realtime_sync')
@@ -599,13 +624,14 @@ export function useTahawolAPI() {
             (newRow && (newRow.id === SYNC_DELETED_CODES_ID || newRow.site_code === SYNC_DELETED_CODES_SITE_CODE)) ||
             (oldRow && (oldRow.id === SYNC_DELETED_CODES_ID || oldRow.site_code === SYNC_DELETED_CODES_SITE_CODE))
           ) {
-            refetchTahawolRecords();
+            debouncedRealtimeSync.trigger();
           }
         }
       )
       .subscribe();
 
     return () => {
+      debouncedRealtimeSync.cancel();
       supabaseFallback.removeChannel(channel);
     };
   }, [refetchTahawolRecords]);

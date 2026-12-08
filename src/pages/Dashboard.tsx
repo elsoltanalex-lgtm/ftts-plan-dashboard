@@ -302,7 +302,7 @@ export const Dashboard: React.FC = () => {
   const [activeScope, setActiveScope] = useState<ActiveProjectScope>('FTTS');
   const [fiberizationSubTab, setFiberizationSubTab] = useState<FiberizationSubTab>('reconciliation');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const fiberizationApi = useFiberizationAPI();
+  const fiberizationApi = useFiberizationAPI(activeScope === 'FIBERIZATION');
 
   // Active filters for all scopes and operators (declared upfront to prevent TDZ)
   const [filters, setFilters] = useState<FilterState>(initialFilters);
@@ -481,9 +481,7 @@ export const Dashboard: React.FC = () => {
       await removeCloudDeletedCode(code);
     }
     setToastMessage(`تم حفظ بيانات الموقع (${code || ''}) بنجاح في قاعدة البيانات وتحديث الموقف العام ✅`);
-    // Background cloud sync after deleted-code cleanup finishes so refetch cannot race
-    await Promise.all([refetchWeRecords(), refetchWeCodes()]);
-  }, [user, hasGlobalAccess, checkMutationPermission, updateOrAddRecordLocally, addCodeLocally, refetchWeRecords, refetchWeCodes]);
+  }, [user, hasGlobalAccess, checkMutationPermission, updateOrAddRecordLocally, addCodeLocally]);
 
   // Robust deletion handler with immediate optimistic removal & Supabase delete
   const handleDeleteSite = useCallback(
@@ -525,8 +523,6 @@ export const Dashboard: React.FC = () => {
         const res = await deleteRecord(siteId || siteCode);
         if (res.success) {
           setToastMessage(`تم حذف وإلغاء الموقع (${siteCode} - ${siteName}) بنجاح من قاعدة البيانات ✅`);
-          refetchWeRecords();
-          refetchWeCodes();
           return true;
         } else {
           setToastMessage(`فشل حذف الموقع من السحابة: ${res.error || 'خطأ غير معروف'}`);
@@ -537,7 +533,7 @@ export const Dashboard: React.FC = () => {
         return false;
       }
     },
-    [_removeRecordLocally, refetchWeRecords, refetchWeCodes]
+    [_removeRecordLocally]
   );
 
   // Submenu handlers for Add / Edit / Delete by Operator when 'All Operators' is selected
@@ -693,28 +689,28 @@ export const Dashboard: React.FC = () => {
       if (tahawolCodes.length > 0) {
         tasks.push(
           deleteTahawolRecordsBulk(tahawolCodes)
-            .then(() => refetchTahawolRecords())
+            .then(() => refetchTahawolRecords(true))
             .catch((e) => console.error('Tahawol bulk delete error:', e))
         );
       }
       if (etahaCodes.length > 0) {
         tasks.push(
           deleteEtahaRecordsBulk(etahaCodes)
-            .then(() => refetchEtahaRecords())
+            .then(() => refetchEtahaRecords(true))
             .catch((e) => console.error('Etaha bulk delete error:', e))
         );
       }
       if (vdfCodes.length > 0) {
         tasks.push(
           deleteVodafoneRecordsBulk(vdfCodes)
-            .then(() => refetchVodafoneRecords())
+            .then(() => refetchVodafoneRecords(true))
             .catch((e) => console.error('Vodafone bulk delete error:', e))
         );
       }
       if (orgCodes.length > 0) {
         tasks.push(
           deleteOrangeRecordsBulk(orgCodes)
-            .then(() => refetchOrangeRecords())
+            .then(() => refetchOrangeRecords(true))
             .catch((e) => console.error('Orange bulk delete error:', e))
         );
       }
@@ -722,7 +718,7 @@ export const Dashboard: React.FC = () => {
         removeRecordsLocally(weCodes);
         tasks.push(
           deleteRecordsBulk(weCodes)
-            .then(() => Promise.all([refetchWeRecords(), refetchWeCodes()]))
+            .then(() => Promise.all([refetchWeRecords(false, true), refetchWeCodes(true)]))
             .catch((e) => console.error('WE bulk delete error:', e))
         );
       }
@@ -3203,7 +3199,6 @@ export const Dashboard: React.FC = () => {
               }
               if (activeScope === 'ETAHA' || activeScope === 'AVAILABILITY' || matched?.company === 'Availability' || matched?.company === 'الإتاحة') {
                 await deleteEtahaRecord(code);
-                await refetchEtahaRecords();
                 setDeletedSiteCodes((prev) => {
                   const next = new Set(prev);
                   next.add(targetCode);
@@ -3213,7 +3208,6 @@ export const Dashboard: React.FC = () => {
                 setToastMessage(`تم حذف وإلغاء مشروع الإتاحة (${code}) بنجاح ✅`);
               } else if (matched?.company === 'Orange') {
                 await deleteOrangeRecord(code);
-                await refetchOrangeRecords();
                 setDeletedSiteCodes((prev) => {
                   const next = new Set(prev);
                   next.add(targetCode);
@@ -3223,7 +3217,6 @@ export const Dashboard: React.FC = () => {
                 setToastMessage(`تم حذف وإلغاء موقع Orange (${code}) بنجاح ✅`);
               } else if (matched?.company === 'Vodafone') {
                 await deleteVodafoneRecord(code);
-                await refetchVodafoneRecords();
                 setDeletedSiteCodes((prev) => {
                   const next = new Set(prev);
                   next.add(targetCode);
@@ -3255,7 +3248,7 @@ export const Dashboard: React.FC = () => {
         onClose={() => setIsWeManagerOpen(false)}
         records={authorizedWeCentralRecords}
         onRefresh={async () => {
-          await Promise.all([refetchWeRecords(), refetchWeCodes()]);
+          await Promise.all([refetchWeRecords(false, true), refetchWeCodes(true)]);
         }}
         onAddNew={() => {
           if (!hasGlobalAccess) return;
@@ -3324,8 +3317,8 @@ export const Dashboard: React.FC = () => {
         }}
         onSuccess={(savedRecords, stats) => {
           savedRecords.forEach((r) => updateOrAddRecordLocally(r));
-          refetchWeRecords();
-          refetchWeCodes();
+          refetchWeRecords(false, true);
+          refetchWeCodes(true);
           const detail = stats
             ? ` (${stats.insertedCount} إضافة جديدة، ${stats.updatedCount} تحديث)`
             : '';
@@ -3369,7 +3362,6 @@ export const Dashboard: React.FC = () => {
             }
             const res = await saveOrangeRecord(record);
             if (res.success) {
-              await refetchOrangeRecords();
               const code = record['Site code'] || record['site code'] || (record as any).site_code || '';
               if (code) {
                 setDeletedSiteCodes((prev) => {
@@ -3406,7 +3398,7 @@ export const Dashboard: React.FC = () => {
           }
           const res = await bulkImportOrangeRecords(savedRecords);
           if (res.success) {
-            await refetchOrangeRecords();
+            await refetchOrangeRecords(true);
             const detail = ` (${res.insertedCount} إضافة جديدة، ${res.updatedCount} تحديث)`;
             setToastMessage(`تم استيراد وحفظ ${res.savedCount} موقع لـ Orange بنجاح في قاعدة البيانات${detail} ✅`);
           } else {
@@ -3437,7 +3429,7 @@ export const Dashboard: React.FC = () => {
           }
           const res = await bulkImportVodafoneRecords(savedRecords);
           if (res.success) {
-            await refetchVodafoneRecords();
+            await refetchVodafoneRecords(true);
             const detail = ` (${res.insertedCount} إضافة جديدة، ${res.updatedCount} تحديث)`;
             setToastMessage(`تم استيراد وحفظ ${res.savedCount} موقع لـ Vodafone بنجاح في قاعدة البيانات${detail} ✅`);
           } else {
@@ -3516,7 +3508,6 @@ export const Dashboard: React.FC = () => {
             }
             const res = await saveVodafoneRecord(record);
             if (res.success && (res as any).cloudSaved === true) {
-              await refetchVodafoneRecords();
               setToastMessage(res.message || `تم حفظ وتحديث بيانات موقع Vodafone (${code}) بنجاح في قاعدة البيانات ✅`);
             } else {
               setToastMessage(`❌ تعذر حفظ الموقع (${code}): ${res.error || 'لم تؤكد قاعدة البيانات تحديث السجل'}`);
@@ -3545,7 +3536,7 @@ export const Dashboard: React.FC = () => {
           }
           const res = await bulkImportEtahaRecords(savedRecords);
           if (res.success) {
-            await refetchEtahaRecords();
+            await refetchEtahaRecords(true);
             const detail = ` (${res.insertedCount} إضافة جديدة، ${res.updatedCount} تحديث)`;
             setToastMessage(`تم استيراد وحفظ ${res.savedCount} مشروع بنجاح في قاعدة بيانات الإتاحة${detail} ✅`);
           } else {
@@ -3592,7 +3583,6 @@ export const Dashboard: React.FC = () => {
             }
             const res = await saveEtahaRecord(record);
             if (res.success) {
-              await refetchEtahaRecords();
               const code = record['Code'] || record['siteCode'] || record['code'] || '';
               if (code) {
                 setDeletedSiteCodes((prev) => {
@@ -3618,7 +3608,7 @@ export const Dashboard: React.FC = () => {
             }
             const res = await bulkImportEtahaRecords(savedRecords);
             if (res.success) {
-              await refetchEtahaRecords();
+              await refetchEtahaRecords(true);
               const detail = ` (${res.insertedCount} إضافة جديدة، ${res.updatedCount} تحديث)`;
               setToastMessage(`تم استيراد وحفظ ${res.savedCount} مشروع بنجاح في قاعدة بيانات الإتاحة${detail} ✅`);
             } else {
@@ -3668,7 +3658,6 @@ export const Dashboard: React.FC = () => {
             }
             const res = await saveTahawolRecord(record);
             if (res.success) {
-              await refetchTahawolRecords();
               const code = String(record['الكود'] || '').trim();
               if (code) {
                 setDeletedSiteCodes((prev) => {
@@ -3714,7 +3703,7 @@ export const Dashboard: React.FC = () => {
             }
             const res = await saveTahawolRecordsBulk(records);
             if (res.success) {
-              await refetchTahawolRecords();
+              await refetchTahawolRecords(true);
               setDeletedSiteCodes((prev) => {
                 const next = new Set(prev);
                 records.forEach((r) => {

@@ -1,7 +1,7 @@
 // src/hooks/useOrangeAPI.ts
 // Live state & persistence API hook for Orange FTTS dataset (with Supabase sync & localStorage fallback)
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import type { SiteRecord } from '../types/dashboard';
 import type { OrangeRecord } from '../types/orange';
 import { normalizeOrangeClassification } from '../types/orange';
@@ -28,6 +28,7 @@ import {
   SYNC_DELETED_CODES_SITE_CODE,
 } from '../utils/deletedSitesSync';
 import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/auditService';
+import { BG_SYNC_COOLDOWN_MS, createDebouncedSync, hasFreshSessionSync, markSessionSynced } from '../utils/egressCache';
 import { formatSupabaseSaveError } from '../utils/siteValidation';
 import { normalizeCodeKey } from '../utils/vodafoneNormalizer';
 
@@ -349,115 +350,139 @@ export function useOrangeAPI() {
   const [orangeRecords, setOrangeRecords] = useState<OrangeRecord[]>(() => loadStoredOrangeRecords());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const fetchInFlightRef = useRef<Promise<void> | null>(null);
 
-  const refetchOrangeRecords = useCallback(async () => {
-    setLoading(true);
-    try {
-      const deletedCodes = await fetchCloudDeletedCodes();
-
-      // 1. Fetch live from Supabase across both `orange_records` (if created) and `we_records` (Orange rows)
-      const fetchedRows: { row: any; source: string }[] = [];
-      let quotaErr: any = null;
-      for (const client of supabaseClients) {
-        if (getClientQuotaRestriction(client)) {
-          quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
-          break;
-        }
-        let clientFoundAny = false;
-        for (const table of ORANGE_TABLE_CANDIDATES) {
-          if (isTableKnownMissing(client, table)) continue;
-          try {
-            const cols =
-              table === 'we_records'
-                ? 'id, site_code, "site code", "Site Status", data, created_at, updated_at'
-                : 'id, site_code, "site code", "Site code", " Site code", central, sector, general_admin, competent_admin, status, classification, "التصنيف", "الملاحظات", "مسئولية التنفيذ", "مستند الموقف", special_target, data, created_at, updated_at';
-            let query = client.from(table).select(cols).limit(5000);
-            if (table === 'we_records') {
-              query = query.eq('data->>company', 'Orange');
-            }
-            const { data, error: sbError } = await query;
-            if (sbError) {
-              const code = String(sbError?.code || '').trim();
-              const msg = String(sbError?.message || '').toLowerCase();
-              if (code === 'PGRST205' || code === '42P01' || msg.includes('could not find the table')) {
-                markTableMissing(client, table);
-              }
-              if (isQuotaError(sbError)) {
-                markClientQuotaRestricted(client, sbError);
-                quotaErr = sbError;
-                break;
-              }
-            } else if (Array.isArray(data) && data.length > 0) {
-              data.forEach((row: any) => fetchedRows.push({ row, source: table }));
-              clientFoundAny = true;
-            }
-          } catch { }
-        }
-        if (clientFoundAny || quotaErr) break;
+  const refetchOrangeRecords = useCallback(async (force = false) => {
+    if (!force && hasFreshSessionSync('orange_records', 2 * 60_000)) {
+      const local = loadStoredOrangeRecords();
+      if (local.length > 0) {
+        setOrangeRecords((prev) => (prev.length > 0 ? prev : local));
+        return;
       }
-      if (quotaErr) {
-        setError(formatSupabaseSaveError(quotaErr));
-      } else {
-        setError(null);
-      }
+    }
+    if (fetchInFlightRef.current) {
+      return fetchInFlightRef.current;
+    }
 
-      if (fetchedRows.length > 0) {
-        const baseMap = new Map<string, OrangeRecord>();
-        loadStoredOrangeRecords().forEach((r) => {
-          const normRec = normalizeOrangeRecord(r);
-          const code = extractOrangeSiteCode(normRec);
-          const key = normalizeOrangeCodeKey(code);
-          if (key && !deletedCodes.has(code) && !deletedCodes.has(key) && !deletedCodes.has(`ORG-${key}`)) {
-            baseMap.set(key, normRec);
+    const run = (async () => {
+      setLoading(true);
+      try {
+        const deletedCodes = await fetchCloudDeletedCodes();
+
+        // 1. Fetch live from Supabase across both `orange_records` (if created) and `we_records` (Orange rows)
+        const fetchedRows: { row: any; source: string }[] = [];
+        let quotaErr: any = null;
+        for (const client of supabaseClients) {
+          if (getClientQuotaRestriction(client)) {
+            quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
+            break;
           }
-        });
-        fetchedRows.forEach(({ row }) => {
-          const normCloud = normalizeOrangeRecord(row);
-          const code = extractOrangeSiteCode(normCloud);
-          const key = normalizeOrangeCodeKey(code);
-          if (
-            key &&
-            code !== SYNC_DELETED_CODES_SITE_CODE &&
-            !deletedCodes.has(code) &&
-            !deletedCodes.has(key) &&
-            !deletedCodes.has(`ORG-${key}`)
-          ) {
-            const prev = baseMap.get(key) || {};
-            const mergedRow = normalizeOrangeRecord({
-              ...prev,
-              ...normCloud,
-              _id: isUUID(row.id) ? row.id : (normCloud._id || prev._id),
-              ...(row.created_at ? { _createdAt: row.created_at } : {}),
-              ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
-            });
-            baseMap.set(key, mergedRow);
+          let clientFoundAny = false;
+          for (const table of ORANGE_TABLE_CANDIDATES) {
+            if (isTableKnownMissing(client, table)) continue;
+            try {
+              const cols =
+                table === 'we_records'
+                  ? 'id, site_code, "site code", "Site Status", data, created_at, updated_at'
+                  : 'id, site_code, "site code", "Site code", " Site code", central, sector, general_admin, competent_admin, status, classification, "التصنيف", "الملاحظات", "مسئولية التنفيذ", "مستند الموقف", special_target, data, created_at, updated_at';
+              let query = client.from(table).select(cols).limit(5000);
+              if (table === 'we_records') {
+                query = query.eq('data->>company', 'Orange');
+              }
+              const { data, error: sbError } = await query;
+              if (sbError) {
+                const code = String(sbError?.code || '').trim();
+                const msg = String(sbError?.message || '').toLowerCase();
+                if (code === 'PGRST205' || code === '42P01' || msg.includes('could not find the table')) {
+                  markTableMissing(client, table);
+                }
+                if (isQuotaError(sbError)) {
+                  markClientQuotaRestricted(client, sbError);
+                  quotaErr = sbError;
+                  break;
+                }
+              } else if (Array.isArray(data) && data.length > 0) {
+                data.forEach((row: any) => fetchedRows.push({ row, source: table }));
+                clientFoundAny = true;
+              }
+            } catch { }
           }
-        });
-        const merged = Array.from(baseMap.values()).filter((r) => {
+          if (clientFoundAny || quotaErr) break;
+        }
+        if (quotaErr) {
+          setError(formatSupabaseSaveError(quotaErr));
+        } else {
+          setError(null);
+        }
+
+        if (fetchedRows.length > 0) {
+          const baseMap = new Map<string, OrangeRecord>();
+          loadStoredOrangeRecords().forEach((r) => {
+            const normRec = normalizeOrangeRecord(r);
+            const code = extractOrangeSiteCode(normRec);
+            const key = normalizeOrangeCodeKey(code);
+            if (key && !deletedCodes.has(code) && !deletedCodes.has(key) && !deletedCodes.has(`ORG-${key}`)) {
+              baseMap.set(key, normRec);
+            }
+          });
+          fetchedRows.forEach(({ row }) => {
+            const normCloud = normalizeOrangeRecord(row);
+            const code = extractOrangeSiteCode(normCloud);
+            const key = normalizeOrangeCodeKey(code);
+            if (
+              key &&
+              code !== SYNC_DELETED_CODES_SITE_CODE &&
+              !deletedCodes.has(code) &&
+              !deletedCodes.has(key) &&
+              !deletedCodes.has(`ORG-${key}`)
+            ) {
+              const prev = baseMap.get(key) || {};
+              const mergedRow = normalizeOrangeRecord({
+                ...prev,
+                ...normCloud,
+                _id: isUUID(row.id) ? row.id : (normCloud._id || prev._id),
+                ...(row.created_at ? { _createdAt: row.created_at } : {}),
+                ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
+              });
+              baseMap.set(key, mergedRow);
+            }
+          });
+          const merged = Array.from(baseMap.values()).filter((r) => {
+            const code = extractOrangeSiteCode(r);
+            const key = normalizeOrangeCodeKey(code);
+            return !deletedCodes.has(code) && !deletedCodes.has(key) && !deletedCodes.has(`ORG-${key}`);
+          });
+          saveStoredOrangeRecords(merged);
+          setOrangeRecords(merged);
+          markSessionSynced('orange_records');
+          return;
+        }
+
+        const records = loadStoredOrangeRecords().filter((r) => {
           const code = extractOrangeSiteCode(r);
           const key = normalizeOrangeCodeKey(code);
           return !deletedCodes.has(code) && !deletedCodes.has(key) && !deletedCodes.has(`ORG-${key}`);
         });
-        saveStoredOrangeRecords(merged);
-        setOrangeRecords(merged);
-        return;
+        setOrangeRecords(records);
+        if (!quotaErr) markSessionSynced('orange_records');
+      } catch (err: any) {
+        setError(err?.message || 'Error fetching Orange records');
+      } finally {
+        setLoading(false);
+        fetchInFlightRef.current = null;
       }
+    })();
 
-      const records = loadStoredOrangeRecords().filter((r) => {
-        const code = extractOrangeSiteCode(r);
-        const key = normalizeOrangeCodeKey(code);
-        return !deletedCodes.has(code) && !deletedCodes.has(key) && !deletedCodes.has(`ORG-${key}`);
-      });
-      setOrangeRecords(records);
-    } catch (err: any) {
-      setError(err?.message || 'Error fetching Orange records');
-    } finally {
-      setLoading(false);
-    }
+    fetchInFlightRef.current = run;
+    return run;
   }, []);
 
   useEffect(() => {
-    refetchOrangeRecords();
+    void refetchOrangeRecords(true);
+
+    const debouncedRealtimeSync = createDebouncedSync(() => {
+      void refetchOrangeRecords(true);
+    }, 1500);
 
     // Supabase Realtime channel for instant cross-device updates on both orange_records & we_records
     const channel = supabaseFallback
@@ -466,7 +491,7 @@ export function useOrangeAPI() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'orange_records' },
         () => {
-          refetchOrangeRecords();
+          debouncedRealtimeSync.trigger();
         }
       )
       .on(
@@ -479,34 +504,26 @@ export function useOrangeAPI() {
             (newRow && (newRow.data?.company === 'Orange' || newRow.id === SYNC_DELETED_CODES_ID || newRow.site_code === SYNC_DELETED_CODES_SITE_CODE)) ||
             (oldRow && (oldRow.data?.company === 'Orange' || oldRow.id === SYNC_DELETED_CODES_ID || oldRow.site_code === SYNC_DELETED_CODES_SITE_CODE))
           ) {
-            refetchOrangeRecords();
+            debouncedRealtimeSync.trigger();
           }
         }
       )
       .subscribe();
 
-    // Throttled refresh when switching back to the tab to avoid egress spikes on focus/file-dialog close
+    // Throttled refresh when switching back to the tab (10m cooldown; Realtime handles live changes)
     let lastBgSync = Date.now();
-    const triggerBgSync = () => {
-      if (Date.now() - lastBgSync < 60_000) return;
-      lastBgSync = Date.now();
-      refetchOrangeRecords();
-    };
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        triggerBgSync();
-      }
-    };
-    const handleFocus = () => {
-      triggerBgSync();
+      if (document.visibilityState !== 'visible') return;
+      if (Date.now() - lastBgSync < BG_SYNC_COOLDOWN_MS) return;
+      lastBgSync = Date.now();
+      void refetchOrangeRecords(true);
     };
 
     window.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', handleFocus);
     return () => {
+      debouncedRealtimeSync.cancel();
       supabaseFallback.removeChannel(channel);
       window.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
     };
   }, [refetchOrangeRecords]);
 

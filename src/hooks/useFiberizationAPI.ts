@@ -1,7 +1,7 @@
 // src/hooks/useFiberizationAPI.ts
 // Supabase-backed + IndexedDB/localStorage + Preloaded Baseline persistence hook for Fiberization & Materials
 
-import { useState, useEffect, useCallback, type Dispatch, type SetStateAction } from 'react';
+import { useState, useEffect, useCallback, useRef, type Dispatch, type SetStateAction } from 'react';
 import {
   supabaseClients,
   supabaseFallback,
@@ -703,7 +703,7 @@ async function replaceOrUpsertInBatches(
   return { ok: true };
 }
 
-export function useFiberizationAPI() {
+export function useFiberizationAPI(autoFetchCloud = true) {
   const [projects, setProjects] = useState<FiberizationProjectRow[]>(() => {
     ensureLocalFiberizationPurgeOnce();
     return loadLS<FiberizationProjectRow[]>(LS_KEYS.PROJECTS, []);
@@ -855,9 +855,12 @@ export function useFiberizationAPI() {
     }
   }, []);
 
+  const hasLoadedSessionRef = useRef(false);
   useEffect(() => {
+    if (!autoFetchCloud || hasLoadedSessionRef.current) return;
+    hasLoadedSessionRef.current = true;
     void fetchAll();
-  }, [fetchAll]);
+  }, [autoFetchCloud, fetchAll]);
 
   const toCloudWarning = (diagnosis?: SupabaseErrorDiagnosis): string | undefined =>
     diagnosis && diagnosis.kind !== 'missing_table' ? diagnosis.friendlyMessage : undefined;
