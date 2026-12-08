@@ -56,24 +56,31 @@ export function loadLocalDotEnv(cwd = process.cwd(), targetEnv = process.env) {
   }
 }
 
+function stripOuterQuotes(raw) {
+  let val = String(raw || '').trim();
+  if (
+    (val.startsWith('"') && val.endsWith('"')) ||
+    (val.startsWith("'") && val.endsWith("'"))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
 export function normalizePrivateKey(rawKey) {
   if (!rawKey) return '';
-  let key = String(rawKey).trim();
-  if (
-    (key.startsWith('"') && key.endsWith('"')) ||
-    (key.startsWith("'") && key.endsWith("'"))
-  ) {
-    key = key.slice(1, -1);
-  }
-  return key.replace(/\\n/g, '\n');
+  return stripOuterQuotes(rawKey)
+    .replace(/\\\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\r/g, '');
 }
 
 export function resolveDriveConfig(env = process.env) {
-  const folderId = String(env.GOOGLE_DRIVE_FOLDER_ID || DEFAULT_GOOGLE_DRIVE_FOLDER_ID).trim();
+  const folderId = stripOuterQuotes(env.GOOGLE_DRIVE_FOLDER_ID || DEFAULT_GOOGLE_DRIVE_FOLDER_ID);
 
   // Option A1 (Free Personal Gmail, zero 7-day OAuth expiry): Apps Script Web App Bridge
-  const appsScriptUrl = String(env.GOOGLE_DRIVE_APPS_SCRIPT_URL || '').trim();
-  const bridgeSecret = String(env.GOOGLE_DRIVE_BRIDGE_SECRET || '').trim();
+  const appsScriptUrl = stripOuterQuotes(env.GOOGLE_DRIVE_APPS_SCRIPT_URL);
+  const bridgeSecret = stripOuterQuotes(env.GOOGLE_DRIVE_BRIDGE_SECRET);
   if (appsScriptUrl) {
     return {
       mode: 'apps_script',
@@ -84,9 +91,9 @@ export function resolveDriveConfig(env = process.env) {
   }
 
   // Option B: OAuth2 Refresh Token (owner personal Google Drive)
-  const oauthClientId = String(env.GOOGLE_OAUTH_CLIENT_ID || '').trim();
-  const oauthClientSecret = String(env.GOOGLE_OAUTH_CLIENT_SECRET || '').trim();
-  const oauthRefreshToken = String(env.GOOGLE_OAUTH_REFRESH_TOKEN || '').trim();
+  const oauthClientId = stripOuterQuotes(env.GOOGLE_OAUTH_CLIENT_ID);
+  const oauthClientSecret = stripOuterQuotes(env.GOOGLE_OAUTH_CLIENT_SECRET);
+  const oauthRefreshToken = stripOuterQuotes(env.GOOGLE_OAUTH_REFRESH_TOKEN);
   if (oauthClientId && oauthClientSecret && oauthRefreshToken) {
     return {
       mode: 'oauth_refresh',
@@ -98,10 +105,10 @@ export function resolveDriveConfig(env = process.env) {
   }
 
   // Option A: Service Account JSON string / file / split variables
-  let saEmail = String(env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
+  let saEmail = stripOuterQuotes(env.GOOGLE_SERVICE_ACCOUNT_EMAIL);
   let saPrivateKey = normalizePrivateKey(env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY);
-  let tokenUri = String(env.GOOGLE_SERVICE_ACCOUNT_TOKEN_URI || GOOGLE_TOKEN_URI).trim();
-  const subject = String(env.GOOGLE_SERVICE_ACCOUNT_SUBJECT || '').trim();
+  let tokenUri = stripOuterQuotes(env.GOOGLE_SERVICE_ACCOUNT_TOKEN_URI || GOOGLE_TOKEN_URI);
+  const subject = stripOuterQuotes(env.GOOGLE_SERVICE_ACCOUNT_SUBJECT);
 
   if ((!saEmail || !saPrivateKey) && env.GOOGLE_SERVICE_ACCOUNT_JSON) {
     try {
@@ -250,7 +257,7 @@ export async function uploadBufferToGoogleDrive(
       status: 503,
       code: 'drive_not_configured',
       error:
-        'إعدادات Google Drive غير مهيأة في متغيرات البيئة (GOOGLE_SERVICE_ACCOUNT_EMAIL / GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY أو GOOGLE_OAUTH_REFRESH_TOKEN).',
+        'إعدادات Google Drive غير مهيأة في متغيرات البيئة (أضف GOOGLE_DRIVE_APPS_SCRIPT_URL أو GOOGLE_OAUTH_REFRESH_TOKEN أو GOOGLE_SERVICE_ACCOUNT_EMAIL/PRIVATE_KEY في Vercel ثم نفّذ Redeploy).',
     };
   }
 
@@ -262,6 +269,7 @@ export async function uploadBufferToGoogleDrive(
     const rawBuf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
     const bridgeRes = await fetchImpl(config.appsScriptUrl, {
       method: 'POST',
+      redirect: 'follow',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         secret: config.bridgeSecret || '',
