@@ -8,6 +8,27 @@ export interface ProofDocumentInfo {
   isImage: boolean;
   isPdf: boolean;
   isDataUrl: boolean;
+  isGoogleDrive?: boolean;
+  fileId?: string;
+  previewUrl?: string;
+  downloadUrl?: string;
+}
+
+export function extractGoogleDriveFileId(url: string): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  const pathMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (pathMatch && pathMatch[1]) return pathMatch[1];
+  try {
+    const u = new URL(trimmed);
+    if (u.hostname.includes('drive.google.com') || u.hostname.includes('docs.google.com')) {
+      const qId = u.searchParams.get('id');
+      if (qId && /^[a-zA-Z0-9_-]+$/.test(qId)) return qId;
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return null;
 }
 
 const URL_FIELD_CANDIDATES = [
@@ -134,31 +155,78 @@ export function getSiteProofDocument(record: any): ProofDocumentInfo | null {
       ''
   ).trim();
 
+  let foundFileId = '';
+  for (const src of sources) {
+    const candidateId =
+      src.driveFileId ||
+      src.drive_file_id ||
+      src.fileId ||
+      src.file_id ||
+      src.attachmentMeta?.fileId;
+    if (typeof candidateId === 'string' && candidateId.trim()) {
+      foundFileId = candidateId.trim();
+      break;
+    }
+  }
+
   let foundName = '';
   for (const src of sources) {
     for (const key of NAME_FIELD_CANDIDATES) {
       const val = src[key];
-      if (typeof val === 'string' && val.trim() && !isValidDocumentUrl(val)) {
-        foundName = val.trim();
-        break;
+      if (typeof val === 'string') {
+        const cleaned = val.trim();
+        if (cleaned && !isValidDocumentUrl(cleaned)) {
+          foundName = cleaned;
+          break;
+        }
       }
     }
     if (foundName) break;
   }
 
-  const name = foundName || extractNameFromUrl(foundUrl, siteCode);
+  const extractedDriveId = extractGoogleDriveFileId(foundUrl);
+  const fileId = extractedDriveId || foundFileId || undefined;
+  const isGoogleDrive = Boolean(
+    fileId &&
+      (extractedDriveId ||
+        foundUrl.includes('drive.google.com') ||
+        foundUrl.includes('docs.google.com'))
+  );
+
+  const name =
+    foundName ||
+    (isGoogleDrive
+      ? `${siteCode ? `مستند-${siteCode}` : 'مستند'}.pdf`
+      : extractNameFromUrl(foundUrl, siteCode));
   const mimeType = inferMimeType(foundUrl, name);
   const isImage = mimeType.startsWith('image/');
-  const isPdf = mimeType === 'application/pdf';
+  const isPdf =
+    mimeType === 'application/pdf' ||
+    (isGoogleDrive && !isImage && !/\.(docx?|xlsx?|csv|zip|rar)$/i.test(name));
   const isDataUrl = foundUrl.startsWith('data:');
+
+  const previewUrl =
+    isGoogleDrive && fileId
+      ? isImage
+        ? `https://drive.google.com/thumbnail?id=${fileId}&sz=w1600`
+        : `https://drive.google.com/file/d/${fileId}/preview`
+      : undefined;
+  const downloadUrl =
+    isGoogleDrive && fileId
+      ? `https://drive.google.com/uc?export=download&id=${fileId}`
+      : undefined;
 
   return {
     url: foundUrl,
     name,
-    mimeType,
+    mimeType: isPdf && mimeType === 'application/octet-stream' ? 'application/pdf' : mimeType,
     isImage,
     isPdf,
     isDataUrl,
+    isGoogleDrive,
+    fileId,
+    previewUrl,
+    downloadUrl,
   };
 }
 
@@ -241,7 +309,7 @@ export function openProofDocumentInNewTab(doc: ProofDocumentInfo): void {
 }
 
 export function downloadProofDocument(doc: ProofDocumentInfo): void {
-  let href = doc.url;
+  let href = doc.downloadUrl || doc.url;
   let revokeLater = false;
   if (doc.isDataUrl) {
     const blobUrl = dataUrlToBlobUrl(doc.url);

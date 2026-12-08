@@ -11,6 +11,7 @@ import { fileURLToPath } from 'url';
 import { randomUUID } from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import { handleDriveUploadRequest } from '../api/drive/upload.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -19,6 +20,19 @@ const app = express();
 const PORT = 3001;
 
 app.use(cors());
+app.all(
+  '/api/drive/upload',
+  express.raw({
+    type: (req) => {
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      return !ct.includes('application/json');
+    },
+    limit: '25mb',
+  }),
+  (req, res) => {
+    void handleDriveUploadRequest(req, res);
+  }
+);
 app.use(express.json({ limit: '50mb' }));
 
 // ── Database file paths ──

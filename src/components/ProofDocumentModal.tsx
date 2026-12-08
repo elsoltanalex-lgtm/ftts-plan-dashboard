@@ -47,7 +47,7 @@ export const ProofDocumentModal: React.FC<ProofDocumentModalProps> = ({
         return () => URL.revokeObjectURL(blobUrl);
       }
     }
-    setPreviewSrc(doc.url);
+    setPreviewSrc(doc.previewUrl || doc.url);
   }, [isOpen, doc]);
 
   if (!isOpen || !doc) return null;

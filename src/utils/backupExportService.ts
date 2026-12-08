@@ -341,8 +341,18 @@ async function fetchAllUploadedDocuments(records: any[] = []): Promise<Downloade
 
       if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
         try {
+          const driveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
           const urlObj = new URL(trimmed);
-          const rawName = urlObj.pathname.split('/').pop() || rawDocName || `document_${Date.now()}`;
+          const driveId =
+            (driveMatch && driveMatch[1]) ||
+            (urlObj.hostname.includes('drive.google.com') ? urlObj.searchParams.get('id') : null);
+          const fetchTargetUrl = driveId
+            ? `https://drive.google.com/uc?export=download&id=${driveId}`
+            : trimmed;
+
+          const rawName = driveId
+            ? rawDocName || `drive_${driveId}.pdf`
+            : urlObj.pathname.split('/').pop() || rawDocName || `document_${Date.now()}`;
           const decodedName = decodeURIComponent(rawName);
           const prefixed = siteCode && !decodedName.toUpperCase().includes(siteCode.toUpperCase())
             ? `${siteCode}_${decodedName}`
@@ -350,7 +360,7 @@ async function fetchAllUploadedDocuments(records: any[] = []): Promise<Downloade
           const cleanName = prefixed.replace(/[\/\\?%*:|"<>]/g, '_');
 
           if (!seenNames.has(cleanName)) {
-            const res = await fetch(trimmed);
+            const res = await fetch(fetchTargetUrl);
             if (res.ok) {
               const blob = await res.blob();
               seenNames.add(cleanName);

@@ -1,0 +1,412 @@
+// api/_lib/googleDrive.js
+// Server-side Google Drive upload helper (Vercel Serverless, Express, and Vite Dev Middleware).
+// Supports:
+//   1. OAuth2 Refresh Token (works on consumer My Drive and Workspace drives)
+//   2. Service Account RS256 JWT (works on Workspace Shared Drives or with Domain-Wide Delegation `sub`)
+
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+
+export const DEFAULT_GOOGLE_DRIVE_FOLDER_ID = '1WB6Pms2_p2d29NwIDes8xMX5qSze3TBt';
+const GOOGLE_TOKEN_URI = 'https://oauth2.googleapis.com/token';
+const GOOGLE_DRIVE_UPLOAD_URL =
+  'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name,mimeType,webViewLink,webContentLink,parents';
+const GOOGLE_DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
+
+/**
+ * Loads missing environment variables from local `.env` / `.env.local` in Node dev servers
+ * without overwriting already-populated process.env values (e.g. Vercel / CI).
+ */
+export function loadLocalDotEnv(cwd = process.cwd(), targetEnv = process.env) {
+  for (const fileName of ['.env.local', '.env']) {
+    const fullPath = path.join(cwd, fileName);
+    if (!fs.existsSync(fullPath)) continue;
+    try {
+      const raw = fs.readFileSync(fullPath, 'utf8');
+      for (const line of raw.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eqIdx = trimmed.indexOf('=');
+        if (eqIdx <= 0) continue;
+        const key = trimmed.slice(0, eqIdx).trim();
+        let val = trimmed.slice(eqIdx + 1).trim();
+        if (!key || (targetEnv[key] !== undefined && String(targetEnv[key]).trim() !== '')) {
+          continue;
+        }
+        if (
+          (val.startsWith('"') && val.endsWith('"')) ||
+          (val.startsWith("'") && val.endsWith("'"))
+        ) {
+          if (val.startsWith('"')) {
+            try {
+              val = JSON.parse(val);
+            } catch {
+              val = val.slice(1, -1).replace(/\\n/g, '\n');
+            }
+          } else {
+            val = val.slice(1, -1);
+          }
+        }
+        targetEnv[key] = val;
+      }
+    } catch {
+      // Ignore unreadable local env file
+    }
+  }
+}
+
+export function normalizePrivateKey(rawKey) {
+  if (!rawKey) return '';
+  let key = String(rawKey).trim();
+  if (
+    (key.startsWith('"') && key.endsWith('"')) ||
+    (key.startsWith("'") && key.endsWith("'"))
+  ) {
+    key = key.slice(1, -1);
+  }
+  return key.replace(/\\n/g, '\n');
+}
+
+export function resolveDriveConfig(env = process.env) {
+  const folderId = String(env.GOOGLE_DRIVE_FOLDER_ID || DEFAULT_GOOGLE_DRIVE_FOLDER_ID).trim();
+
+  // Option A1 (Free Personal Gmail, zero 7-day OAuth expiry): Apps Script Web App Bridge
+  const appsScriptUrl = String(env.GOOGLE_DRIVE_APPS_SCRIPT_URL || '').trim();
+  const bridgeSecret = String(env.GOOGLE_DRIVE_BRIDGE_SECRET || '').trim();
+  if (appsScriptUrl) {
+    return {
+      mode: 'apps_script',
+      folderId,
+      appsScriptUrl,
+      bridgeSecret: bridgeSecret || undefined,
+    };
+  }
+
+  // Option B: OAuth2 Refresh Token (owner personal Google Drive)
+  const oauthClientId = String(env.GOOGLE_OAUTH_CLIENT_ID || '').trim();
+  const oauthClientSecret = String(env.GOOGLE_OAUTH_CLIENT_SECRET || '').trim();
+  const oauthRefreshToken = String(env.GOOGLE_OAUTH_REFRESH_TOKEN || '').trim();
+  if (oauthClientId && oauthClientSecret && oauthRefreshToken) {
+    return {
+      mode: 'oauth_refresh',
+      folderId,
+      oauthClientId,
+      oauthClientSecret,
+      oauthRefreshToken,
+    };
+  }
+
+  // Option A: Service Account JSON string / file / split variables
+  let saEmail = String(env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim();
+  let saPrivateKey = normalizePrivateKey(env.GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY);
+  let tokenUri = String(env.GOOGLE_SERVICE_ACCOUNT_TOKEN_URI || GOOGLE_TOKEN_URI).trim();
+  const subject = String(env.GOOGLE_SERVICE_ACCOUNT_SUBJECT || '').trim();
+
+  if ((!saEmail || !saPrivateKey) && env.GOOGLE_SERVICE_ACCOUNT_JSON) {
+    try {
+      const parsed = JSON.parse(String(env.GOOGLE_SERVICE_ACCOUNT_JSON));
+      saEmail = saEmail || String(parsed.client_email || '').trim();
+      saPrivateKey = saPrivateKey || normalizePrivateKey(parsed.private_key);
+      tokenUri = String(parsed.token_uri || tokenUri).trim();
+    } catch {
+      // Ignore malformed JSON string
+    }
+  }
+
+  if ((!saEmail || !saPrivateKey) && env.GOOGLE_APPLICATION_CREDENTIALS) {
+    try {
+      const fileRaw = fs.readFileSync(String(env.GOOGLE_APPLICATION_CREDENTIALS), 'utf8');
+      const parsed = JSON.parse(fileRaw);
+      saEmail = saEmail || String(parsed.client_email || '').trim();
+      saPrivateKey = saPrivateKey || normalizePrivateKey(parsed.private_key);
+      tokenUri = String(parsed.token_uri || tokenUri).trim();
+    } catch {
+      // Ignore unreadable credentials path
+    }
+  }
+
+  if (saEmail && saPrivateKey) {
+    return {
+      mode: 'service_account',
+      folderId,
+      clientEmail: saEmail,
+      privateKey: saPrivateKey,
+      tokenUri,
+      subject: subject || undefined,
+    };
+  }
+
+  return null;
+}
+
+export async function getGoogleAccessToken(config, fetchImpl = fetch) {
+  if (!config) {
+    const err = new Error(
+      'Google Drive credentials are not configured in server environment variables.'
+    );
+    err.code = 'drive_not_configured';
+    err.status = 503;
+    throw err;
+  }
+
+  if (config.mode === 'oauth_refresh') {
+    const res = await fetchImpl(GOOGLE_TOKEN_URI, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: config.oauthClientId,
+        client_secret: config.oauthClientSecret,
+        refresh_token: config.oauthRefreshToken,
+        grant_type: 'refresh_token',
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.access_token) {
+      const err = new Error(
+        `Google OAuth token refresh failed: ${data.error_description || data.error || res.status}`
+      );
+      err.code = data.error || 'oauth_token_error';
+      err.status = res.status || 401;
+      throw err;
+    }
+    return data.access_token;
+  }
+
+  // Sign RS256 Service Account JWT assertion
+  const nowSec = Math.floor(Date.now() / 1000);
+  const b64url = (obj) => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const claimSet = {
+    iss: config.clientEmail,
+    scope: 'https://www.googleapis.com/auth/drive',
+    aud: config.tokenUri || GOOGLE_TOKEN_URI,
+    iat: nowSec,
+    exp: nowSec + 3600,
+  };
+  if (config.subject) {
+    claimSet.sub = config.subject;
+  }
+
+  const unsigned = `${b64url({ alg: 'RS256', typ: 'JWT' })}.${b64url(claimSet)}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(unsigned);
+  const signature = signer.sign(config.privateKey, 'base64url');
+  const assertion = `${unsigned}.${signature}`;
+
+  const tokenRes = await fetchImpl(config.tokenUri || GOOGLE_TOKEN_URI, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion,
+    }),
+  });
+  const tokenData = await tokenRes.json();
+  if (!tokenRes.ok || !tokenData.access_token) {
+    const err = new Error(
+      `Google Service Account auth failed: ${tokenData.error_description || tokenData.error || tokenRes.status}`
+    );
+    err.code = tokenData.error || 'service_account_auth_error';
+    err.status = tokenRes.status || 401;
+    throw err;
+  }
+
+  return tokenData.access_token;
+}
+
+export function buildDriveUrls(fileId, webViewLink, webContentLink) {
+  const safeView = webViewLink || `https://drive.google.com/file/d/${fileId}/view?usp=drivesdk`;
+  const safeDownload = webContentLink || `https://drive.google.com/uc?export=download&id=${fileId}`;
+  const previewUrl = `https://drive.google.com/file/d/${fileId}/preview`;
+  return {
+    webViewLink: safeView,
+    webContentLink: safeDownload,
+    previewUrl,
+    downloadUrl: `https://drive.google.com/uc?export=download&id=${fileId}`,
+  };
+}
+
+/**
+ * Uploads a Buffer to Google Drive inside `folderId`, grants public link read permission,
+ * and returns `{ success, provider, fileId, webViewLink, webContentLink, previewUrl, downloadUrl }`.
+ */
+export async function uploadBufferToGoogleDrive(
+  {
+    buffer,
+    fileName,
+    mimeType = 'application/pdf',
+    folderId,
+  },
+  { env = process.env, fetchImpl = fetch } = {}
+) {
+  if (env === process.env) {
+    loadLocalDotEnv();
+  }
+
+  const config = resolveDriveConfig(env);
+  if (!config) {
+    return {
+      success: false,
+      status: 503,
+      code: 'drive_not_configured',
+      error:
+        'إعدادات Google Drive غير مهيأة في متغيرات البيئة (GOOGLE_SERVICE_ACCOUNT_EMAIL / GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY أو GOOGLE_OAUTH_REFRESH_TOKEN).',
+    };
+  }
+
+  const targetFolderId = String(folderId || config.folderId || DEFAULT_GOOGLE_DRIVE_FOLDER_ID).trim();
+  const safeName = String(fileName || `document_${Date.now()}.pdf`).trim() || `document_${Date.now()}.pdf`;
+  const effectiveMime = String(mimeType || 'application/pdf').trim() || 'application/pdf';
+
+  if (config.mode === 'apps_script') {
+    const rawBuf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+    const bridgeRes = await fetchImpl(config.appsScriptUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        secret: config.bridgeSecret || '',
+        folderId: targetFolderId,
+        fileName: safeName,
+        mimeType: effectiveMime,
+        base64: rawBuf.toString('base64'),
+      }),
+    });
+    const bridgeText = await bridgeRes.text();
+    let bridgeData = {};
+    try {
+      bridgeData = JSON.parse(bridgeText);
+    } catch {
+      bridgeData = { raw: bridgeText };
+    }
+    if (!bridgeRes.ok || !bridgeData?.success || !bridgeData?.fileId) {
+      return {
+        success: false,
+        status: bridgeRes.status || 502,
+        code: bridgeData?.code || 'apps_script_upload_failed',
+        error:
+          bridgeData?.error ||
+          `تعذر الرفع عبر Google Apps Script Web App (HTTP ${bridgeRes.status}).`,
+      };
+    }
+    const urls = buildDriveUrls(
+      String(bridgeData.fileId),
+      bridgeData.webViewLink,
+      bridgeData.webContentLink
+    );
+    return {
+      success: true,
+      provider: 'google-drive',
+      fileId: String(bridgeData.fileId),
+      folderId: targetFolderId,
+      name: bridgeData.name || safeName,
+      mimeType: bridgeData.mimeType || effectiveMime,
+      ...urls,
+    };
+  }
+
+  let accessToken;
+  try {
+    accessToken = await getGoogleAccessToken(config, fetchImpl);
+  } catch (authErr) {
+    return {
+      success: false,
+      status: authErr.status || 401,
+      code: authErr.code || 'drive_auth_error',
+      error: authErr.message || 'تعذر مصادقة حساب Google Drive.',
+    };
+  }
+
+  const boundary = `ftts_drive_${crypto.randomUUID().replace(/-/g, '')}`;
+  const metadataJson = JSON.stringify({
+    name: safeName,
+    mimeType: effectiveMime,
+    parents: [targetFolderId],
+  });
+
+  const payload = Buffer.concat([
+    Buffer.from(
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${metadataJson}\r\n--${boundary}\r\nContent-Type: ${effectiveMime}\r\n\r\n`,
+      'utf8'
+    ),
+    Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer),
+    Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'),
+  ]);
+
+  const uploadRes = await fetchImpl(GOOGLE_DRIVE_UPLOAD_URL, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': `multipart/related; boundary=${boundary}`,
+    },
+    body: payload,
+  });
+
+  const uploadText = await uploadRes.text();
+  let uploadData = {};
+  try {
+    uploadData = JSON.parse(uploadText);
+  } catch {
+    uploadData = { raw: uploadText };
+  }
+
+  if (!uploadRes.ok || !uploadData.id) {
+    const apiErr = uploadData?.error;
+    const reason = apiErr?.errors?.[0]?.reason || '';
+    const rawMsg = apiErr?.message || uploadText || `HTTP ${uploadRes.status}`;
+
+    if (reason === 'storageQuotaExceeded' || rawMsg.toLowerCase().includes('storage quota')) {
+      return {
+        success: false,
+        status: 403,
+        code: 'storageQuotaExceeded',
+        error:
+          'رفض Google Drive الرفع (403 storageQuotaExceeded): حسابات Service Account لا تمتلك مساحة تخزين داخل My Drive الشخصي. يلزم إما نقل الفولدر إلى Shared Drive على Google Workspace وإضافة الـ Service Account كـ Content Manager، أو ضبط متغيرات OAuth2 Refresh Token لحساب مالك الفولدر (GOOGLE_OAUTH_CLIENT_ID / GOOGLE_OAUTH_CLIENT_SECRET / GOOGLE_OAUTH_REFRESH_TOKEN).',
+        details: rawMsg,
+      };
+    }
+
+    return {
+      success: false,
+      status: uploadRes.status || 500,
+      code: reason || 'drive_upload_failed',
+      error: `تعذر رفع الملف إلى Google Drive: ${rawMsg}`,
+    };
+  }
+
+  const fileId = String(uploadData.id);
+
+  // Grant "anyone with link -> reader" permission so embedded viewer & download links work cleanly
+  const permRes = await fetchImpl(
+    `${GOOGLE_DRIVE_FILES_URL}/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        role: 'reader',
+        type: 'anyone',
+      }),
+    }
+  );
+
+  let permissionWarning;
+  if (!permRes.ok) {
+    const permText = await permRes.text().catch(() => '');
+    permissionWarning = `Uploaded file ${fileId}, but public reader permission failed (${permRes.status}): ${permText}`;
+  }
+
+  const urls = buildDriveUrls(fileId, uploadData.webViewLink, uploadData.webContentLink);
+
+  return {
+    success: true,
+    provider: 'google-drive',
+    fileId,
+    folderId: targetFolderId,
+    name: uploadData.name || safeName,
+    mimeType: uploadData.mimeType || effectiveMime,
+    ...urls,
+    ...(permissionWarning ? { permissionWarning } : {}),
+  };
+}

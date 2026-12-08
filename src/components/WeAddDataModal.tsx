@@ -25,7 +25,7 @@ import type { SiteRecord } from '../types/dashboard';
 import { fetchSiteRecord, fetchDropdownValues, saveRecord } from '../hooks/useWeAPI';
 import { useAuth } from '../context/AuthContext';
 import { isRecordInSector, normalizeSectorName } from '../utils/sectorPermissions';
-import { uploadAttachment } from '../lib/supabase';
+import { uploadAttachment, awaitUploadWithGrace, type UploadAttachmentResult } from '../lib/supabase';
 import { getSiteProofDocument, openProofDocumentInNewTab } from '../utils/proofDocument';
 import {
   findDuplicateInLocalSites,
@@ -558,18 +558,10 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
   }, [formData['site code'], activeMode]);
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [attachmentWarning, setAttachmentWarning] = useState('');
   const sitesDataRef = useRef(sitesData);
   sitesDataRef.current = sitesData;
-  const uploadPromiseRef = useRef<Promise<{
-    success: boolean;
-    url?: string;
-    path?: string;
-    fileName?: string;
-    fileSize?: number;
-    fileType?: string;
-    metadataOnly?: boolean;
-    error?: string;
-  }> | null>(null);
+  const uploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
   const uploadSeqRef = useRef(0);
   const initKeyRef = useRef<string>('');
 
@@ -659,6 +651,7 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
     const seq = ++uploadSeqRef.current;
     setPendingFile(file);
     setUploadingDoc(true);
+    setAttachmentWarning('');
     const fileName = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
 
     // Immediately record the filename and clear any stale previous URL so handleSave always uses the new upload
@@ -685,29 +678,27 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
       .then((res) => {
         if (uploadSeqRef.current === seq) {
           if (!res.success) {
+            const errText = res.error || 'تعذر رفع المرفق إلى Google Drive.';
+            setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errText}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase.`);
             setErrors((prev) => ({
               ...prev,
-              'المستند': res.error || 'تعذر رفع المرفق إلى قاعدة البيانات السحابية.',
+              'المستند': errText,
             }));
-            setFormData((prev) => ({
-              ...prev,
-              'المستند': '',
-              documentUrl: '',
-              attachmentUrl: '',
-            }));
-            setPendingFile(null);
             setUploadingDoc(false);
             return res;
           }
+          setAttachmentWarning('');
           setFormData((prev) => ({
             ...prev,
             documentUrl: res.url || '',
             attachmentUrl: res.url || '',
+            ...(res.fileId ? { driveFileId: res.fileId } : {}),
             attachmentMeta: {
               name: res.fileName || file.name,
               size: res.fileSize ?? file.size,
               type: res.fileType || file.type,
               path: res.path || '',
+              ...(res.fileId ? { fileId: res.fileId, storageProvider: res.storageProvider || 'google-drive' } : {}),
               metadataOnly: Boolean(res.metadataOnly),
               uploadedAt: new Date().toISOString(),
             },
@@ -718,11 +709,10 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
         return res;
       })
       .catch((err) => {
-        const msg = err?.message || 'تعذر رفع المرفق إلى قاعدة البيانات السحابية.';
+        const msg = err?.message || 'تعذر رفع المرفق إلى Google Drive.';
         if (uploadSeqRef.current === seq) {
+          setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${msg}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase.`);
           setErrors((prev) => ({ ...prev, 'المستند': msg }));
-          setFormData((prev) => ({ ...prev, 'المستند': '', documentUrl: '', attachmentUrl: '' }));
-          setPendingFile(null);
           setUploadingDoc(false);
         }
         return { success: false, url: '', fileName: file.name, fileSize: file.size, fileType: file.type, error: msg };
@@ -736,8 +726,9 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
     uploadPromiseRef.current = null;
     setPendingFile(null);
     setUploadingDoc(false);
+    setAttachmentWarning('');
     setFormData((prev) => {
-      const next = { ...prev, 'المستند': '', documentUrl: '', attachmentUrl: '' };
+      const next = { ...prev, 'المستند': '', documentUrl: '', attachmentUrl: '', driveFileId: '' };
       delete (next as any).attachmentMeta;
       return next;
     });
@@ -1990,64 +1981,114 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
       dataToSave['التاريخ الفعلى للانتهاء'] = manualDeliveryDate;
       (dataToSave as any).deliveryDate = manualDeliveryDate;
 
-      // Ensure any in-flight or pending attachment upload completes and surfaces explicit error on failure
-      if (uploadPromiseRef.current) {
-        try {
-          const uploadRes = await uploadPromiseRef.current;
-          if (uploadRes && !uploadRes.success) {
-            const msg = uploadRes.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
-            setErrors({ 'المستند': msg, _general: msg });
-            setSaving(false);
-            return;
-          }
-          if (uploadRes) {
-            if (uploadRes.url) {
-              dataToSave['documentUrl'] = uploadRes.url;
-              dataToSave['attachmentUrl'] = uploadRes.url;
+      // Non-blocking attachment check: give in-flight Drive upload up to 1.5s, never aborting Supabase site save
+      let deferredUploadPromise: Promise<UploadAttachmentResult> | null = uploadPromiseRef.current;
+      let failedAttachmentError = '';
+
+      if (deferredUploadPromise) {
+        const fastRes = await awaitUploadWithGrace(deferredUploadPromise, 1500);
+        if (fastRes) {
+          uploadPromiseRef.current = null;
+          deferredUploadPromise = null;
+          if (fastRes.success) {
+            if (fastRes.url) {
+              dataToSave['documentUrl'] = fastRes.url;
+              dataToSave['attachmentUrl'] = fastRes.url;
             }
-            if (uploadRes.fileName) {
+            if (fastRes.fileId) {
+              dataToSave['driveFileId'] = fastRes.fileId;
+            }
+            if (fastRes.fileName) {
               dataToSave['attachmentMeta'] = {
-                name: uploadRes.fileName,
-                size: uploadRes.fileSize,
-                type: uploadRes.fileType,
-                path: uploadRes.path || '',
-                metadataOnly: Boolean(uploadRes.metadataOnly),
+                name: fastRes.fileName,
+                size: fastRes.fileSize,
+                type: fastRes.fileType,
+                path: fastRes.path || '',
+                ...(fastRes.fileId
+                  ? { fileId: fastRes.fileId, storageProvider: fastRes.storageProvider || 'google-drive' }
+                  : {}),
+                metadataOnly: Boolean(fastRes.metadataOnly),
                 uploadedAt: new Date().toISOString(),
               };
             }
+            setPendingFile(null);
+          } else {
+            failedAttachmentError = fastRes.error || 'تعذر رفع المرفق إلى Google Drive.';
           }
-        } finally {
-          uploadPromiseRef.current = null;
         }
       } else if (pendingFile && !dataToSave['documentUrl']) {
-        const uploadRes = await uploadAttachment(pendingFile, 'documents');
-        if (!uploadRes.success) {
-          const msg = uploadRes.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
-          setErrors({ 'المستند': msg, _general: msg });
-          setSaving(false);
-          return;
-        }
-        if (uploadRes.url) {
-          dataToSave['documentUrl'] = uploadRes.url;
-          dataToSave['attachmentUrl'] = uploadRes.url;
-        }
-        if (uploadRes.fileName) {
-          dataToSave['attachmentMeta'] = {
-            name: uploadRes.fileName,
-            size: uploadRes.fileSize,
-            type: uploadRes.fileType,
-            path: uploadRes.path || '',
-            metadataOnly: Boolean(uploadRes.metadataOnly),
-            uploadedAt: new Date().toISOString(),
-          };
+        const retryPromise = uploadAttachment(pendingFile, 'documents');
+        deferredUploadPromise = retryPromise;
+        const fastRes = await awaitUploadWithGrace(retryPromise, 1500);
+        if (fastRes) {
+          deferredUploadPromise = null;
+          if (fastRes.success) {
+            if (fastRes.url) {
+              dataToSave['documentUrl'] = fastRes.url;
+              dataToSave['attachmentUrl'] = fastRes.url;
+            }
+            if (fastRes.fileId) {
+              dataToSave['driveFileId'] = fastRes.fileId;
+            }
+            if (fastRes.fileName) {
+              dataToSave['attachmentMeta'] = {
+                name: fastRes.fileName,
+                size: fastRes.fileSize,
+                type: fastRes.fileType,
+                path: fastRes.path || '',
+                ...(fastRes.fileId
+                  ? { fileId: fastRes.fileId, storageProvider: fastRes.storageProvider || 'google-drive' }
+                  : {}),
+                metadataOnly: Boolean(fastRes.metadataOnly),
+                uploadedAt: new Date().toISOString(),
+              };
+            }
+            setPendingFile(null);
+          } else {
+            failedAttachmentError = fastRes.error || 'تعذر رفع المرفق إلى Google Drive.';
+          }
         }
       }
 
       const result = await saveRecord(dataToSave, forceUpdate, isEdit);
 
       if (result.success && result.record) {
-        const saved = result.record;
-        setSuccessMessage(result.message || 'تم حفظ وتحديث بيانات الموقع بنجاح ✅');
+        let saved = result.record;
+
+        if (deferredUploadPromise) {
+          try {
+            const lateRes = await deferredUploadPromise;
+            uploadPromiseRef.current = null;
+            if (lateRes?.success && lateRes.url) {
+              const patched: WeRecord = {
+                ...saved,
+                documentUrl: lateRes.url,
+                attachmentUrl: lateRes.url,
+                ...(lateRes.fileId ? { driveFileId: lateRes.fileId } : {}),
+                attachmentMeta: {
+                  name: lateRes.fileName || saved['المستند'] || 'document.pdf',
+                  size: lateRes.fileSize,
+                  type: lateRes.fileType,
+                  path: lateRes.path || '',
+                  ...(lateRes.fileId
+                    ? { fileId: lateRes.fileId, storageProvider: lateRes.storageProvider || 'google-drive' }
+                    : {}),
+                  metadataOnly: Boolean(lateRes.metadataOnly),
+                  uploadedAt: new Date().toISOString(),
+                },
+              };
+              const patchRes = await saveRecord(patched, true, true);
+              if (patchRes.success && patchRes.record) {
+                saved = patchRes.record;
+              }
+              setPendingFile(null);
+            } else if (lateRes && !lateRes.success) {
+              failedAttachmentError = lateRes.error || 'تعذر رفع المرفق إلى Google Drive.';
+            }
+          } catch (upErr: any) {
+            failedAttachmentError = upErr?.message || 'تعذر رفع المرفق إلى Google Drive.';
+          }
+        }
 
         if (onSave) {
           try { await onSave(saved); } catch { }
@@ -2059,9 +2100,17 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
           try { onSaved(saved); } catch { }
         }
 
-        setTimeout(() => {
-          handleClose();
-        }, 700);
+        if (failedAttachmentError) {
+          setSuccessMessage(result.message || 'تم حفظ بيانات الموقع في قاعدة بيانات Supabase بنجاح ✅');
+          setAttachmentWarning(`⚠️ تم حفظ الموقع في Supabase، لكن تعذر رفع المرفق إلى Google Drive: ${failedAttachmentError}`);
+          setErrors((prev) => ({ ...prev, 'المستند': failedAttachmentError }));
+        } else {
+          setAttachmentWarning('');
+          setSuccessMessage(result.message || 'تم حفظ وتحديث بيانات الموقع بنجاح ✅');
+          setTimeout(() => {
+            handleClose();
+          }, 700);
+        }
       } else if (result.error === 'DUPLICATE_RECORD') {
         setDuplicateWarning({
           message: result.message || 'سجل مكرر بنفس الكود والتصنيف والتاريخ',
@@ -2088,6 +2137,7 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
     initKeyRef.current = '';
     setPendingFile(null);
     setUploadingDoc(false);
+    setAttachmentWarning('');
     setStep('select-site');
     setActiveMode('edit');
     setSiteCodeSearch('');
@@ -2306,6 +2356,14 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
           <div className="bg-emerald-50 border-b border-emerald-200 px-6 py-3 flex items-center gap-2 text-emerald-800 animate-in fade-in">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             <span className="font-semibold text-sm">{successMessage}</span>
+          </div>
+        )}
+
+        {/* ── Attachment-only Warning Banner (never blocks site save) ── */}
+        {attachmentWarning && (
+          <div className="bg-amber-50 border-b border-amber-200 px-6 py-3 flex items-center gap-2 text-amber-900 animate-in fade-in">
+            <AlertCircle className="w-5 h-5 text-amber-600 shrink-0" />
+            <span className="font-semibold text-xs sm:text-sm">{attachmentWarning}</span>
           </div>
         )}
 

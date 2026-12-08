@@ -6,7 +6,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { ETAHA_RAW_RECORDS, type EtahaRecord } from '../data/etahaSites';
 import type { SiteRecord } from '../types/dashboard';
 import { useAuth } from '../context/AuthContext';
-import { uploadAttachment } from '../lib/supabase';
+import { uploadAttachment, awaitUploadWithGrace, type UploadAttachmentResult } from '../lib/supabase';
 import {
   findDuplicateInLocalSites,
   checkDuplicateSiteInSupabase,
@@ -224,7 +224,8 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
   const [cloudDuplicate, setCloudDuplicate] = useState<DuplicateSiteInfo | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const uploadPromiseRef = useRef<Promise<{ success: boolean; url?: string; error?: string }> | null>(null);
+  const uploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
+  const [attachmentWarning, setAttachmentWarning] = useState('');
 
   // Bulk Excel Mode State
   const [bulkDownloading, setBulkDownloading] = useState(false);
@@ -873,45 +874,45 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       delete next['المستند'];
       return next;
     });
+    setAttachmentWarning('');
 
-    // Upload to Supabase Storage / durable JSONB and surface explicit errors if rejected
+    // Non-blocking Drive/cloud upload — site save in Supabase never aborts on attachment failure
     uploadPromiseRef.current = uploadAttachment(file, 'documents')
       .then((res) => {
         if (res.success && res.url) {
-          setFormData((prev) => ({ ...prev, documentUrl: res.url }));
-        } else {
-          setErrors((prev) => ({
-            ...prev,
-            المستند: res.error || 'تعذر رفع مستند الإثبات إلى قاعدة البيانات.',
-          }));
+          setAttachmentWarning('');
           setFormData((prev) => ({
             ...prev,
-            المستند: '',
-            'مستند الإثبات': '',
-            documentUrl: '',
+            documentUrl: res.url,
+            ...(res.fileId ? { driveFileId: res.fileId } : {}),
+          }));
+        } else {
+          const errText = res.error || 'تعذر رفع مستند الإثبات إلى Google Drive.';
+          setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errText}) — يمكنك حفظ بيانات المشروع ولن يتأثر الحفظ في Supabase.`);
+          setErrors((prev) => ({
+            ...prev,
+            المستند: errText,
           }));
         }
         return res;
       })
       .catch((err: any) => {
-        const msg = err?.message || 'تعذر رفع مستند الإثبات إلى قاعدة البيانات.';
+        const msg = err?.message || 'تعذر رفع مستند الإثبات إلى Google Drive.';
+        setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${msg}) — يمكنك حفظ بيانات المشروع ولن يتأثر الحفظ في Supabase.`);
         setErrors((prev) => ({ ...prev, المستند: msg }));
-        setFormData((prev) => ({
-          ...prev,
-          المستند: '',
-          'مستند الإثبات': '',
-          documentUrl: '',
-        }));
         return { success: false, error: msg };
       });
   };
 
   const handleRemoveDocument = () => {
+    uploadPromiseRef.current = null;
+    setAttachmentWarning('');
     setFormData((prev) => ({
       ...prev,
       المستند: '',
       'مستند الإثبات': '',
       documentUrl: '',
+      driveFileId: '',
     }));
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -979,17 +980,22 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
     setCloudDuplicate(null);
     setSuccessMessage('');
     try {
-      if (uploadPromiseRef.current) {
-        const upRes = await uploadPromiseRef.current;
-        uploadPromiseRef.current = null;
-        if (!upRes.success) {
-          const msg = upRes.error || 'تعذر رفع مستند الإثبات إلى قاعدة البيانات.';
-          setErrors({ المستند: msg, general: msg });
-          setSaving(false);
-          return;
-        }
-        if (upRes.url) {
-          cleanedData.documentUrl = upRes.url;
+      let uploadedDocUrl = '';
+      let uploadedDriveFileId = '';
+      let deferredUploadPromise: Promise<UploadAttachmentResult> | null = uploadPromiseRef.current;
+      let failedAttachmentError = '';
+
+      if (deferredUploadPromise) {
+        const fastRes = await awaitUploadWithGrace(deferredUploadPromise, 1500);
+        if (fastRes) {
+          uploadPromiseRef.current = null;
+          deferredUploadPromise = null;
+          if (fastRes.success) {
+            if (fastRes.url) uploadedDocUrl = fastRes.url;
+            if (fastRes.fileId) uploadedDriveFileId = fastRes.fileId;
+          } else {
+            failedAttachmentError = fastRes.error || 'تعذر رفع مستند الإثبات إلى Google Drive.';
+          }
         }
       }
       const code = String(formData.Code).trim();
@@ -1002,7 +1008,11 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
           return;
         }
       }
-      const cleanedData: EtahaRecord = { ...formData };
+      const cleanedData: EtahaRecord = {
+        ...formData,
+        ...(uploadedDocUrl ? { documentUrl: uploadedDocUrl } : {}),
+        ...(uploadedDriveFileId ? { driveFileId: uploadedDriveFileId } : {}),
+      };
       const paymentDate = String(
         formData['تاريخ السداد والبدء في التنفيذ'] ||
         formData['تاريخ السداد و البدء فى التنفيذ'] ||
@@ -1076,10 +1086,35 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
 
       const res = await onSave(payload);
       if (res.success && (res as any).cloudSaved !== false) {
-        setSuccessMessage((res as any).message || `تم الحفظ في قاعدة بيانات الإتاحة السحابية بنجاح (${code}) ✅`);
-        setTimeout(() => {
-          onClose();
-        }, 1200);
+        if (deferredUploadPromise) {
+          try {
+            const lateRes = await deferredUploadPromise;
+            uploadPromiseRef.current = null;
+            if (lateRes?.success && lateRes.url) {
+              await onSave({
+                ...payload,
+                documentUrl: lateRes.url,
+                ...(lateRes.fileId ? { driveFileId: lateRes.fileId } : {}),
+              });
+            } else if (lateRes && !lateRes.success) {
+              failedAttachmentError = lateRes.error || 'تعذر رفع مستند الإثبات إلى Google Drive.';
+            }
+          } catch (upErr: any) {
+            failedAttachmentError = upErr?.message || 'تعذر رفع مستند الإثبات إلى Google Drive.';
+          }
+        }
+
+        if (failedAttachmentError) {
+          setSuccessMessage((res as any).message || `تم حفظ بيانات مشروع الإتاحة في Supabase بنجاح (${code}) ✅`);
+          setAttachmentWarning(`⚠️ تم حفظ المشروع في Supabase، لكن تعذر رفع المرفق إلى Google Drive: ${failedAttachmentError}`);
+          setErrors({ المستند: failedAttachmentError });
+        } else {
+          setAttachmentWarning('');
+          setSuccessMessage((res as any).message || `تم الحفظ في قاعدة بيانات الإتاحة السحابية بنجاح (${code}) ✅`);
+          setTimeout(() => {
+            onClose();
+          }, 1200);
+        }
       } else {
         setErrors({ general: res.error || 'فشل الحفظ في قاعدة بيانات الإتاحة السحابية — لم يتم تسجيل التعديل.' });
       }
@@ -1332,6 +1367,14 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
           <div className="p-3 bg-emerald-50 border-b border-emerald-200 flex items-center gap-2 text-emerald-800 text-xs font-bold">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>{successMessage}</span>
+          </div>
+        )}
+
+        {/* Attachment-only Warning Banner */}
+        {attachmentWarning && (
+          <div className="p-3 bg-amber-50 border-b border-amber-200 flex items-center gap-2 text-amber-900 text-xs font-bold">
+            <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>{attachmentWarning}</span>
           </div>
         )}
 

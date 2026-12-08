@@ -12,7 +12,7 @@ import {
   normalizeOrangeClassification,
 } from '../types/orange';
 import { isDocumentRequired } from '../config/fieldConfig';
-import { uploadAttachment } from '../lib/supabase';
+import { uploadAttachment, awaitUploadWithGrace, type UploadAttachmentResult } from '../lib/supabase';
 import {
   findDuplicateInLocalSites,
   checkDuplicateSiteInSupabase,
@@ -88,7 +88,8 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   const [successMessage, setSuccessMessage] = useState('');
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
-  const uploadPromiseRef = useRef<Promise<string> | null>(null);
+  const [attachmentWarning, setAttachmentWarning] = useState('');
+  const uploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sitesDataRef = useRef(sitesData);
   sitesDataRef.current = sitesData;
@@ -215,25 +216,29 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       delete next['المستند'];
       return next;
     });
-    const p = uploadAttachment(file, 'documents')
+    setAttachmentWarning('');
+    const p: Promise<UploadAttachmentResult> = uploadAttachment(file, 'documents')
       .then((res) => {
         if (res.success && res.url) {
-          setFormData((prev) => ({ ...prev, documentUrl: res.url }));
+          setAttachmentWarning('');
+          setFormData((prev) => ({
+            ...prev,
+            documentUrl: res.url,
+            ...(res.fileId ? { driveFileId: res.fileId } : {}),
+          }));
           setPendingFile(null);
-          return res.url;
+          return res;
         }
-        const errMsg = res.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
-        setErrors((prev) => ({ ...prev, 'المستند': errMsg, _general: errMsg }));
-        setFormData((prev) => ({ ...prev, المستند: '', documentUrl: '', 'موقف المرفقات': 'لم يتم الارفاق' }));
-        setPendingFile(null);
-        return '';
+        const errMsg = res.error || 'تعذر رفع ملف المرفق إلى Google Drive.';
+        setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errMsg}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase.`);
+        setErrors((prev) => ({ ...prev, 'المستند': errMsg }));
+        return res;
       })
       .catch((err: any) => {
-        const errMsg = err?.message || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
-        setErrors((prev) => ({ ...prev, 'المستند': errMsg, _general: errMsg }));
-        setFormData((prev) => ({ ...prev, المستند: '', documentUrl: '', 'موقف المرفقات': 'لم يتم الارفاق' }));
-        setPendingFile(null);
-        return '';
+        const errMsg = err?.message || 'تعذر رفع ملف المرفق إلى Google Drive.';
+        setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errMsg}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase.`);
+        setErrors((prev) => ({ ...prev, 'المستند': errMsg }));
+        return { success: false, error: errMsg };
       })
       .finally(() => {
         setIsUploadingDoc(false);
@@ -244,11 +249,13 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   const handleRemoveDocument = () => {
     setPendingFile(null);
     setIsUploadingDoc(false);
+    setAttachmentWarning('');
     uploadPromiseRef.current = null;
     setFormData((prev) => ({
       ...prev,
       المستند: '',
       documentUrl: '',
+      driveFileId: '',
       'موقف المرفقات': 'لم يتم الارفاق',
     }));
     if (fileInputRef.current) fileInputRef.current.value = '';
@@ -579,24 +586,36 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       );
 
       let docUrl = formData.documentUrl || '';
-      if (!docUrl && uploadPromiseRef.current) {
-        try {
-          const resolvedUrl = await uploadPromiseRef.current;
-          if (resolvedUrl) docUrl = resolvedUrl;
-        } catch {
-          // fallback below
+      let driveFileId = String((formData as any).driveFileId || '').trim();
+      let deferredUploadPromise: Promise<UploadAttachmentResult> | null = !docUrl ? uploadPromiseRef.current : null;
+      let failedAttachmentError = '';
+
+      if (deferredUploadPromise) {
+        const fastRes = await awaitUploadWithGrace(deferredUploadPromise, 1500);
+        if (fastRes) {
+          uploadPromiseRef.current = null;
+          deferredUploadPromise = null;
+          if (fastRes.success && fastRes.url) {
+            docUrl = fastRes.url;
+            if (fastRes.fileId) driveFileId = fastRes.fileId;
+            setPendingFile(null);
+          } else {
+            failedAttachmentError = fastRes.error || 'تعذر رفع ملف المرفق إلى Google Drive.';
+          }
         }
-      }
-      if (pendingFile && !docUrl) {
-        const uploadRes = await uploadAttachment(pendingFile, 'documents');
-        if (!uploadRes.success) {
-          const msg = uploadRes.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
-          setErrors({ 'المستند': msg, _general: msg });
-          setSaving(false);
-          return;
-        }
-        if (uploadRes.url) {
-          docUrl = uploadRes.url;
+      } else if (pendingFile && !docUrl) {
+        const retryPromise = uploadAttachment(pendingFile, 'documents');
+        deferredUploadPromise = retryPromise;
+        const fastRes = await awaitUploadWithGrace(retryPromise, 1500);
+        if (fastRes) {
+          deferredUploadPromise = null;
+          if (fastRes.success && fastRes.url) {
+            docUrl = fastRes.url;
+            if (fastRes.fileId) driveFileId = fastRes.fileId;
+            setPendingFile(null);
+          } else {
+            failedAttachmentError = fastRes.error || 'تعذر رفع ملف المرفق إلى Google Drive.';
+          }
         }
       }
 
@@ -670,17 +689,44 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         'توضيح تفاصيل المعوق و المتعذر ': finalObstacleDetails,
         obstacleDetails: finalObstacleDetails,
         documentUrl: docUrl,
+        ...(driveFileId ? { driveFileId } : {}),
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
       };
       const res = await onSave(payload);
       if (res.success && (res as any).cloudSaved !== false) {
-        setSuccessMessage(res.message || `✅ تم الحفظ في قاعدة بيانات Orange بنجاح (${finalCode})!`);
-        setTimeout(() => {
-          onClose();
-          setSuccessMessage('');
-        }, 1200);
+        if (deferredUploadPromise) {
+          try {
+            const lateRes = await deferredUploadPromise;
+            uploadPromiseRef.current = null;
+            if (lateRes?.success && lateRes.url) {
+              await onSave({
+                ...payload,
+                documentUrl: lateRes.url,
+                ...(lateRes.fileId ? { driveFileId: lateRes.fileId } : {}),
+              });
+              setPendingFile(null);
+            } else if (lateRes && !lateRes.success) {
+              failedAttachmentError = lateRes.error || 'تعذر رفع ملف المرفق إلى Google Drive.';
+            }
+          } catch (upErr: any) {
+            failedAttachmentError = upErr?.message || 'تعذر رفع ملف المرفق إلى Google Drive.';
+          }
+        }
+
+        if (failedAttachmentError) {
+          setSuccessMessage(res.message || `✅ تم حفظ بيانات موقع Orange في Supabase بنجاح (${finalCode})`);
+          setAttachmentWarning(`⚠️ تم حفظ الموقع في Supabase، لكن تعذر رفع المرفق إلى Google Drive: ${failedAttachmentError}`);
+          setErrors({ 'المستند': failedAttachmentError });
+        } else {
+          setAttachmentWarning('');
+          setSuccessMessage(res.message || `✅ تم الحفظ في قاعدة بيانات Orange بنجاح (${finalCode})!`);
+          setTimeout(() => {
+            onClose();
+            setSuccessMessage('');
+          }, 1200);
+        }
       } else {
         setErrors({ _general: res.error || 'فشل الحفظ في قاعدة بيانات Orange السحابية — لم يتم تسجيل الموقع.' });
       }
@@ -746,6 +792,13 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
             <div className="p-3.5 bg-emerald-50 border border-emerald-300 rounded-xl text-emerald-800 text-xs font-bold flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>{successMessage}</span>
+            </div>
+          )}
+
+          {attachmentWarning && (
+            <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 text-xs font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>{attachmentWarning}</span>
             </div>
           )}
 

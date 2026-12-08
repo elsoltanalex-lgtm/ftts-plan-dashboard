@@ -181,9 +181,114 @@ async function compressImageToDataUrl(file: File, maxDim = 1280, quality = 0.72)
   return res.dataUrl && res.dataUrl.length <= MAX_INLINE_DATA_URL_BYTES * 1.45 ? res.dataUrl : null;
 }
 
+export interface UploadAttachmentResult {
+  success: boolean;
+  url?: string;
+  path?: string;
+  fileId?: string;
+  previewUrl?: string;
+  downloadUrl?: string;
+  storageProvider?: 'google-drive' | 'supabase' | 'inline-data';
+  fileName?: string;
+  fileSize?: number;
+  fileType?: string;
+  metadataOnly?: boolean;
+  error?: string;
+}
+
 /**
- * Upload a document or image to Supabase Storage with client-side image compression
- * and resilient size-safe fallback.
+ * Waits up to `graceMs` for an in-flight upload promise without blocking site persistence.
+ * Returns `null` if the upload is still in progress after `graceMs`.
+ */
+export async function awaitUploadWithGrace(
+  promise: Promise<UploadAttachmentResult> | null | undefined,
+  graceMs = 1500
+): Promise<UploadAttachmentResult | null> {
+  if (!promise) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise.catch((err: any) => ({
+        success: false,
+        error: err?.message || 'تعذر رفع ملف المرفق.',
+      })),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), graceMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function uploadPdfToGoogleDrive(
+  file: File,
+  folder = 'documents',
+  endpoint = '/api/drive/upload'
+): Promise<UploadAttachmentResult> {
+  try {
+    const response = await fetchWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': file.type || 'application/pdf',
+          'X-File-Name': encodeURIComponent(file.name),
+          'X-Mime-Type': file.type || 'application/pdf',
+          'X-Drive-Folder-Label': folder,
+        },
+        body: file,
+      },
+      30_000
+    );
+
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.success || !payload?.fileId) {
+      return {
+        success: false,
+        fileName: file.name,
+        fileSize: file.size,
+        fileType: file.type || 'application/pdf',
+        error:
+          payload?.error ||
+          `تعذر رفع ملف الـ PDF (${file.name}) إلى Google Drive (HTTP ${response.status}).`,
+      };
+    }
+
+    const webViewLink =
+      payload.webViewLink || `https://drive.google.com/file/d/${payload.fileId}/view?usp=drivesdk`;
+
+    return {
+      success: true,
+      url: webViewLink,
+      path: String(payload.fileId),
+      fileId: String(payload.fileId),
+      previewUrl:
+        payload.previewUrl || `https://drive.google.com/file/d/${payload.fileId}/preview`,
+      downloadUrl:
+        payload.downloadUrl || `https://drive.google.com/uc?export=download&id=${payload.fileId}`,
+      storageProvider: 'google-drive',
+      fileName: file.name,
+      fileSize: file.size,
+      fileType: payload.mimeType || file.type || 'application/pdf',
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      fileName: file.name,
+      fileSize: file.size,
+      fileType: file.type || 'application/pdf',
+      error: err?.message || `تعذر الاتصال بخدمة رفع Google Drive للملف (${file.name}).`,
+    };
+  }
+}
+
+/**
+ * Upload a document or image:
+ * - PDFs upload directly to Google Drive (/api/drive/upload) with link-reader permissions,
+ *   returning `webViewLink` & `fileId` to save in Supabase (never storing the PDF binary in Supabase Storage).
+ * - Other attachments (e.g. images) upload to Supabase Storage with client-side image compression
+ *   and resilient size-safe fallback.
  */
 export async function uploadAttachment(
   file: File,
@@ -193,12 +298,20 @@ export async function uploadAttachment(
   success: boolean;
   url?: string;
   path?: string;
+  fileId?: string;
+  previewUrl?: string;
+  downloadUrl?: string;
+  storageProvider?: 'google-drive' | 'supabase' | 'inline-data';
   fileName?: string;
   fileSize?: number;
   fileType?: string;
   metadataOnly?: boolean;
   error?: string;
 }> {
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  if (isPdf) {
+    return uploadPdfToGoogleDrive(file, folder);
+  }
   // Compress images client-side BEFORE Storage upload to preserve free Storage/Egress quota
   const prepared = await compressImageForUpload(file, 1280, 0.78);
   const effectiveSize = prepared.uploadTarget.size || file.size;

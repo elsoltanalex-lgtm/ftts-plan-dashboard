@@ -7,7 +7,7 @@ import type { VodafoneRecord } from '../types/vodafone';
 import type { SiteRecord } from '../types/dashboard';
 import { VODAFONE_RAW_RECORDS } from '../data/vodafoneSites';
 import { useAuth } from '../context/AuthContext';
-import { uploadAttachment } from '../lib/supabase';
+import { uploadAttachment, awaitUploadWithGrace, type UploadAttachmentResult } from '../lib/supabase';
 import {
   findDuplicateInLocalSites,
   checkDuplicateSiteInSupabase,
@@ -122,9 +122,10 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [successMessage, setSuccessMessage] = useState('');
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  const [attachmentWarning, setAttachmentWarning] = useState('');
   const [isCustomStalledReason, setIsCustomStalledReason] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const uploadPromiseRef = useRef<Promise<{ success: boolean; url?: string; error?: string }> | null>(null);
+  const uploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
 
   // Master records list for Vodafone (official dataset + any live loaded records)
   const vodafoneMasterList = useMemo<VodafoneRecord[]>(() => {
@@ -320,40 +321,44 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     setPendingFile(file);
+    setAttachmentWarning('');
     const fileName = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
     handleInputChange('المستند', fileName);
     handleInputChange('documentUrl', '');
+    handleInputChange('driveFileId', '');
     handleInputChange('موقف المرفقات', 'تم الارفاق');
     uploadPromiseRef.current = uploadAttachment(file, 'documents')
       .then((res) => {
         if (res.success && res.url) {
+          setAttachmentWarning('');
           handleInputChange('documentUrl', res.url);
+          if (res.fileId) handleInputChange('driveFileId', res.fileId);
           setPendingFile(null);
         } else {
+          const errText = res.error || 'تعذر رفع ملف المرفق إلى Google Drive.';
+          setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errText}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase.`);
           setErrors((prev) => ({
             ...prev,
-            'المستند': res.error || 'تعذر رفع ملف المرفق.',
+            'المستند': errText,
           }));
-          handleInputChange('المستند', '');
-          handleInputChange('موقف المرفقات', 'لم يتم الارفاق');
-          setPendingFile(null);
         }
         return res;
       })
       .catch((err: any) => {
-        const msg = err?.message || 'تعذر رفع ملف المرفق.';
+        const msg = err?.message || 'تعذر رفع ملف المرفق إلى Google Drive.';
+        setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${msg}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase.`);
         setErrors((prev) => ({ ...prev, 'المستند': msg }));
-        handleInputChange('المستند', '');
-        handleInputChange('موقف المرفقات', 'لم يتم الارفاق');
-        setPendingFile(null);
         return { success: false, error: msg };
       });
   };
 
   const handleRemoveDocument = () => {
     setPendingFile(null);
+    setAttachmentWarning('');
+    uploadPromiseRef.current = null;
     handleInputChange('المستند', '');
     handleInputChange('documentUrl', '');
+    handleInputChange('driveFileId', '');
     handleInputChange('موقف المرفقات', 'لم يتم الارفاق');
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -710,26 +715,36 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
       );
 
       let docUrl = formData.documentUrl || '';
-      if (!docUrl && uploadPromiseRef.current) {
-        const upRes = await uploadPromiseRef.current;
-        uploadPromiseRef.current = null;
-        if (!upRes.success) {
-          const msg = upRes.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
-          setErrors({ 'المستند': msg, _general: msg });
-          setSaving(false);
-          return;
+      let submitDriveFileId = String((formData as any).driveFileId || '').trim();
+      let deferredUploadPromise: Promise<UploadAttachmentResult> | null = !docUrl ? uploadPromiseRef.current : null;
+      let failedAttachmentError = '';
+
+      if (deferredUploadPromise) {
+        const fastRes = await awaitUploadWithGrace(deferredUploadPromise, 1500);
+        if (fastRes) {
+          uploadPromiseRef.current = null;
+          deferredUploadPromise = null;
+          if (fastRes.success && fastRes.url) {
+            docUrl = fastRes.url;
+            if (fastRes.fileId) submitDriveFileId = fastRes.fileId;
+            setPendingFile(null);
+          } else {
+            failedAttachmentError = fastRes.error || 'تعذر رفع ملف المرفق إلى Google Drive.';
+          }
         }
-        if (upRes.url) docUrl = upRes.url;
       } else if (pendingFile && !docUrl) {
-        const uploadRes = await uploadAttachment(pendingFile, 'documents');
-        if (!uploadRes.success) {
-          const msg = uploadRes.error || 'تعذر رفع ملف المرفق إلى قاعدة البيانات.';
-          setErrors({ 'المستند': msg, _general: msg });
-          setSaving(false);
-          return;
-        }
-        if (uploadRes.url) {
-          docUrl = uploadRes.url;
+        const retryPromise = uploadAttachment(pendingFile, 'documents');
+        deferredUploadPromise = retryPromise;
+        const fastRes = await awaitUploadWithGrace(retryPromise, 1500);
+        if (fastRes) {
+          deferredUploadPromise = null;
+          if (fastRes.success && fastRes.url) {
+            docUrl = fastRes.url;
+            if (fastRes.fileId) submitDriveFileId = fastRes.fileId;
+            setPendingFile(null);
+          } else {
+            failedAttachmentError = fastRes.error || 'تعذر رفع ملف المرفق إلى Google Drive.';
+          }
         }
       }
 
@@ -761,6 +776,7 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
         'التاريخ الفعلى للانتهاء': manualDelDate,
         deliveryDate: manualDelDate,
         documentUrl: docUrl,
+        ...(submitDriveFileId ? { driveFileId: submitDriveFileId } : {}),
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
@@ -777,11 +793,37 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
 
       const res = await onSave(payload);
       if (res.success && (res as any).cloudSaved === true) {
-        setSuccessMessage(res.message || `تم الحفظ في قاعدة بيانات فودافون بنجاح (${code}) ✅`);
-        setTimeout(() => {
-          onClose();
-          setSuccessMessage('');
-        }, 1200);
+        if (deferredUploadPromise) {
+          try {
+            const lateRes = await deferredUploadPromise;
+            uploadPromiseRef.current = null;
+            if (lateRes?.success && lateRes.url) {
+              await onSave({
+                ...payload,
+                documentUrl: lateRes.url,
+                ...(lateRes.fileId ? { driveFileId: lateRes.fileId } : {}),
+              });
+              setPendingFile(null);
+            } else if (lateRes && !lateRes.success) {
+              failedAttachmentError = lateRes.error || 'تعذر رفع ملف المرفق إلى Google Drive.';
+            }
+          } catch (upErr: any) {
+            failedAttachmentError = upErr?.message || 'تعذر رفع ملف المرفق إلى Google Drive.';
+          }
+        }
+
+        if (failedAttachmentError) {
+          setSuccessMessage(res.message || `تم حفظ بيانات موقع فودافون في Supabase بنجاح (${code}) ✅`);
+          setAttachmentWarning(`⚠️ تم حفظ الموقع في Supabase، لكن تعذر رفع المرفق إلى Google Drive: ${failedAttachmentError}`);
+          setErrors({ 'المستند': failedAttachmentError });
+        } else {
+          setAttachmentWarning('');
+          setSuccessMessage(res.message || `تم الحفظ في قاعدة بيانات فودافون بنجاح (${code}) ✅`);
+          setTimeout(() => {
+            onClose();
+            setSuccessMessage('');
+          }, 1200);
+        }
       } else {
         setSuccessMessage('');
         setErrors({
@@ -917,6 +959,14 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
             <div className="mb-4 p-3 bg-emerald-50 border border-emerald-300 rounded-xl text-emerald-800 text-xs font-bold flex items-center gap-2 animate-in fade-in">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
               <span>{successMessage}</span>
+            </div>
+          )}
+
+          {/* Attachment-only Warning Banner */}
+          {attachmentWarning && (
+            <div className="mb-4 p-3 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 text-xs font-bold flex items-center gap-2 animate-in fade-in">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>{attachmentWarning}</span>
             </div>
           )}
 
@@ -1274,11 +1324,10 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
                           deliveryDate: val,
                         }));
                       }}
-                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-500/20 ${
-                        normClassification.includes('انتهاء') || normClassification.includes('تسليم') || normClassification.includes('تشغيل فايبر')
+                      className={`w-full px-3 py-2 border rounded-xl text-xs font-mono font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-500/20 ${normClassification.includes('انتهاء') || normClassification.includes('تسليم') || normClassification.includes('تشغيل فايبر')
                           ? 'bg-emerald-50 border-emerald-400 text-emerald-950'
                           : 'bg-slate-50 border-slate-300'
-                      }`}
+                        }`}
                     />
                   </div>
 
