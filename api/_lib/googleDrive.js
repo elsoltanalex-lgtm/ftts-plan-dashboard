@@ -380,47 +380,85 @@ export async function uploadBufferToGoogleDrive(
 
   if (config.mode === 'apps_script') {
     const rawBuf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+    const base64Str = rawBuf.toString('base64');
     const bridgeRes = await fetchImpl(config.appsScriptUrl, {
       method: 'POST',
       redirect: 'follow',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json, text/plain, */*',
+      },
       body: JSON.stringify({
         secret: config.bridgeSecret || '',
         folderId: targetFolderId,
         fileName: safeName,
+        filename: safeName,
         mimeType: effectiveMime,
-        base64: rawBuf.toString('base64'),
+        base64: base64Str,
+        fileBase64: base64Str,
+        data: base64Str,
       }),
     });
+
     const bridgeText = await bridgeRes.text();
-    let bridgeData = {};
+    let bridgeData = null;
+    let jsonParseError = '';
     try {
       bridgeData = JSON.parse(bridgeText);
-    } catch {
-      bridgeData = { raw: bridgeText };
+    } catch (parseErr) {
+      jsonParseError = parseErr?.message || 'Invalid JSON response';
     }
-    if (!bridgeRes.ok || !bridgeData?.success || !bridgeData?.fileId) {
+
+    const snippet = bridgeText
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 250);
+
+    if (!bridgeData || typeof bridgeData !== 'object') {
       return {
         success: false,
-        status: bridgeRes.status || 502,
-        code: bridgeData?.code || 'apps_script_upload_failed',
-        error:
-          bridgeData?.error ||
-          `تعذر الرفع عبر Google Apps Script Web App (HTTP ${bridgeRes.status}).`,
+        status: bridgeRes.ok ? 502 : bridgeRes.status || 502,
+        code: 'apps_script_invalid_json',
+        error: `تعذر الرفع عبر Google Apps Script Web App (HTTP ${bridgeRes.status}): ${snippet || jsonParseError}`,
       };
     }
-    const urls = buildDriveUrls(
-      String(bridgeData.fileId),
-      bridgeData.webViewLink,
-      bridgeData.webContentLink
-    );
+
+    const explicitFailure = bridgeData.ok === false || bridgeData.success === false;
+    const rawViewOrUrl = String(
+      bridgeData.viewUrl || bridgeData.webViewLink || bridgeData.url || ''
+    ).trim();
+    let resolvedFileId = String(bridgeData.id || bridgeData.fileId || '').trim();
+    if (!resolvedFileId && rawViewOrUrl) {
+      const idFromPath = rawViewOrUrl.match(/\/file\/d\/([a-zA-Z0-9_-]+)/i);
+      const idFromQuery = rawViewOrUrl.match(/[?&]id=([a-zA-Z0-9_-]+)/i);
+      resolvedFileId = (idFromPath && idFromPath[1]) || (idFromQuery && idFromQuery[1]) || '';
+    }
+
+    if (!bridgeRes.ok || explicitFailure || !resolvedFileId) {
+      const apiErrMsg = String(
+        bridgeData.error || bridgeData.message || bridgeData.msg || ''
+      ).trim();
+      return {
+        success: false,
+        status: bridgeRes.ok ? 400 : bridgeRes.status || 502,
+        code: String(bridgeData.code || 'apps_script_upload_failed'),
+        error: `تعذر الرفع عبر Google Apps Script Web App (HTTP ${bridgeRes.status}): ${apiErrMsg || snippet || 'لم يُرجع السكربت معرف الملف (id/fileId)'}`,
+      };
+    }
+
+    const preferredWebView = rawViewOrUrl || undefined;
+    const preferredWebContent =
+      String(bridgeData.webContentLink || bridgeData.downloadUrl || '').trim() || undefined;
+    const urls = buildDriveUrls(resolvedFileId, preferredWebView, preferredWebContent);
+
     return {
       success: true,
       provider: 'google-drive',
-      fileId: String(bridgeData.fileId),
+      fileId: resolvedFileId,
       folderId: targetFolderId,
-      name: bridgeData.name || safeName,
-      mimeType: bridgeData.mimeType || effectiveMime,
+      name: String(bridgeData.name || safeName),
+      mimeType: String(bridgeData.mimeType || effectiveMime),
       ...urls,
     };
   }

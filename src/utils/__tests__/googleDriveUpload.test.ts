@@ -272,4 +272,73 @@ describe('Google Drive PDF upload & viewer integration', () => {
     expect(failRes.error).toContain('GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY');
     expect(failRes.error).toContain('production');
   });
+
+  it('supports Apps Script { ok, id, name, url, viewUrl } schema, outbound fileBase64 alias, and 250-char raw error snippets', async () => {
+    const okSchemaFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      expect(init?.redirect).toBe('follow');
+      const sent = JSON.parse(String(init?.body));
+      expect(sent.base64).toBeTruthy();
+      expect(sent.fileBase64).toBe(sent.base64);
+      expect(sent.fileName).toBe('we_site.pdf');
+      expect(sent.mimeType).toBe('application/pdf');
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          id: '1OkSchemaFileId99',
+          name: 'we_site.pdf',
+          url: 'https://drive.google.com/uc?export=download&id=1OkSchemaFileId99',
+          viewUrl: 'https://drive.google.com/file/d/1OkSchemaFileId99/view?usp=drivesdk',
+        }),
+        { status: 200 }
+      );
+    }) as unknown as typeof fetch;
+
+    const okRes = await uploadBufferToGoogleDrive(
+      { buffer: Buffer.from('%PDF-1.4\n%%EOF\n'), fileName: 'we_site.pdf', mimeType: 'application/pdf' },
+      {
+        env: {
+          GOOGLE_DRIVE_FOLDER_ID: DEFAULT_GOOGLE_DRIVE_FOLDER_ID,
+          GOOGLE_DRIVE_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/demo/exec',
+        },
+        fetchImpl: okSchemaFetch,
+      }
+    );
+    expect(okRes.success).toBe(true);
+    expect(okRes.fileId).toBe('1OkSchemaFileId99');
+    expect(okRes.webViewLink).toBe('https://drive.google.com/file/d/1OkSchemaFileId99/view?usp=drivesdk');
+    expect(okRes.downloadUrl).toBe('https://drive.google.com/uc?export=download&id=1OkSchemaFileId99');
+
+    // HTTP 200 with HTML login/permission page should surface snippet instead of bare (HTTP 200)
+    const htmlFetch = vi.fn(async () => {
+      return new Response(
+        '<!DOCTYPE html><html><title>Sign in - Google Accounts</title><body>Access denied for script deployment</body></html>',
+        { status: 200 }
+      );
+    }) as unknown as typeof fetch;
+
+    const htmlErr = await uploadBufferToGoogleDrive(
+      { buffer: Buffer.from('%PDF-1.4'), fileName: 'we_site.pdf' },
+      {
+        env: { GOOGLE_DRIVE_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/demo/exec' },
+        fetchImpl: htmlFetch,
+      }
+    );
+    expect(htmlErr.success).toBe(false);
+    expect(htmlErr.error).toContain('HTTP 200');
+    expect(htmlErr.error).toContain('Sign in - Google Accounts');
+
+    // HTTP 200 with { ok: false, error: '...' }
+    const okFalseFetch = vi.fn(async () => {
+      return new Response(JSON.stringify({ ok: false, error: 'Folder permission denied for script' }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const okFalseErr = await uploadBufferToGoogleDrive(
+      { buffer: Buffer.from('%PDF-1.4'), fileName: 'we_site.pdf' },
+      {
+        env: { GOOGLE_DRIVE_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/demo/exec' },
+        fetchImpl: okFalseFetch,
+      }
+    );
+    expect(okFalseErr.success).toBe(false);
+    expect(okFalseErr.error).toContain('Folder permission denied for script');
+  });
 });
