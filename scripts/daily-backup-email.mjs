@@ -80,12 +80,60 @@ export async function runDailyBackup(optionsOrRecipient = null) {
   let etahaRows = [];
 
   // Query Supabase tables with local JSON fallbacks
-  const [liveWe, liveVodafone, liveOrange, liveEtaha] = await Promise.all([
+  const [liveWeRaw, liveVodafone, liveOrange, liveEtaha, liveAppUsers] = await Promise.all([
     fetchTable('we_records').then(res => res || fetchTable('we')),
     fetchTable('vodafone_records'),
     fetchTable('orange_records'),
     fetchTable('etaha_records').then(res => res || fetchTable('etaha')),
+    fetchTable('app_users'),
   ]);
+
+  let fallbackUsersFromSentinel = [];
+  const liveWe = Array.isArray(liveWeRaw)
+    ? liveWeRaw.filter((r) => {
+      const sc = String(r.site_code || r['site code'] || '').trim().toUpperCase();
+      const id = String(r.id || '').trim().toUpperCase();
+      if (sc === '__FTTS_APP_USERS__' && r.notes) {
+        try {
+          const parsed = JSON.parse(String(r.notes));
+          if (Array.isArray(parsed)) fallbackUsersFromSentinel = parsed;
+        } catch {
+          // ignore
+        }
+      }
+      return !sc.startsWith('__FTTS_') && !id.startsWith('00000000-0000-0000-0000-');
+    })
+    : liveWeRaw;
+
+  const usersSource = Array.isArray(liveAppUsers) && liveAppUsers.length > 0 ? liveAppUsers : fallbackUsersFromSentinel;
+  const formattedUsers = (Array.isArray(usersSource) ? usersSource : []).map((u) => {
+    const rawPass = String(u.password || '').trim();
+    const isBcrypt = /^\$2[aby]\$\d{2}\$/.test(rawPass);
+    const allowed = Array.isArray(u.allowed_sectors)
+      ? u.allowed_sectors
+      : Array.isArray(u.allowedSectors)
+        ? u.allowedSectors
+        : u.sector
+          ? [u.sector]
+          : [];
+    const primarySector = String(u.sector || allowed[0] || '').trim();
+    return {
+      'ID': String(u.id || ''),
+      'Username': String(u.username || '').trim().toLowerCase(),
+      'Email': String(u.email || '').trim().toLowerCase(),
+      'Display Name': String(u.display_name || u.displayName || u.username || '').trim(),
+      'Role': String(u.role || 'Viewer'),
+      'Primary Sector': primarySector || 'الكل (Global)',
+      'Allowed Sectors': allowed.join(', '),
+      'Can Add': (u.can_add ?? u.canAdd) ? 'نعم' : 'لا',
+      'Can Edit': (u.can_edit ?? u.canEdit) ? 'نعم' : 'لا',
+      'Can Delete': (u.can_delete ?? u.canDelete) ? 'نعم' : 'لا',
+      'Is Active': (u.is_active ?? u.isActive) !== false ? 'نشط' : 'معطل',
+      'Login Password / Code': isBcrypt ? '' : rawPass,
+      'Created At': String(u.created_at || u.createdAt || ''),
+      'Updated At': String(u.updated_at || u.updatedAt || ''),
+    };
+  });
 
   weRows = (liveWe && liveWe.length > 0) ? liveWe : loadJsonFallback('We.json');
   vodafoneRows = (liveVodafone && liveVodafone.length > 0) ? liveVodafone : loadJsonFallback('Vodafone.json');
@@ -158,6 +206,7 @@ export async function runDailyBackup(optionsOrRecipient = null) {
   addStyledSheet(formattedVodafone, 'Vodafone_Plan');
   addStyledSheet(formattedOrange, 'Orange_Plan');
   addStyledSheet(formattedEtaha, 'Availability_الإتاحة');
+  addStyledSheet(formattedUsers, 'Users');
 
   const summary = [
     { 'البيان': 'منظومة المتابعة', 'القيمة': 'Fiber Tracking Board (FTTS & Availability)' },

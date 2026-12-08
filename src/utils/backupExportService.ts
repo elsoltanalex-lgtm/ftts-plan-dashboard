@@ -11,6 +11,8 @@ import { ORANGE_RAW_RECORDS } from '../data/orangeSites';
 import { ETAHA_RAW_RECORDS } from '../data/etahaSites';
 import { TAHAWOL_RAW_RECORDS } from '../data/tahawolSites';
 import { loadStoredTahawolRecords } from '../hooks/useTahawolAPI';
+import type { ManagedUser, UserRole } from '../types/auth';
+import { formatUsersForBackupSheet } from './usersBackupSync';
 
 export interface ExportBackupOptions {
   liveWeSites?: SiteRecord[];
@@ -18,9 +20,98 @@ export interface ExportBackupOptions {
   orangeSites?: SiteRecord[];
   etahaSites?: SiteRecord[];
   tahawolSites?: SiteRecord[];
+  managedUsers?: ManagedUser[];
   deletedSiteCodes?: Set<string>;
   userName?: string;
   userSector?: string;
+}
+
+const USERS_LOCAL_STORAGE_KEY = 'ftts_managed_users_v1';
+
+/**
+ * Fetches all user accounts from public.app_users (falling back to __FTTS_APP_USERS__ sentinel,
+ * caller-provided managedUsers, or localStorage) for inclusion in full backup exports.
+ */
+async function fetchBackupUsers(fallbackUsers?: ManagedUser[]): Promise<ManagedUser[]> {
+  for (const client of supabaseClients) {
+    try {
+      const { data, error } = await client
+        .from('app_users')
+        .select('*')
+        .order('created_at', { ascending: true });
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return data.map((row: any): ManagedUser => {
+          const allowed = Array.isArray(row.allowed_sectors)
+            ? row.allowed_sectors.map(String).filter(Boolean)
+            : row.sector
+              ? [String(row.sector)]
+              : [];
+          const rawRole = String(row.role || '').trim().toLowerCase();
+          const role: UserRole =
+            rawRole === 'admin' || rawRole === 'editor' || rawRole === 'viewer'
+              ? (rawRole as UserRole)
+              : 'viewer';
+          const nowIso = new Date().toISOString();
+          return {
+            id: String(row.id || ''),
+            username: String(row.username || '').trim().toLowerCase(),
+            email: row.email ? String(row.email).trim().toLowerCase() : undefined,
+            password: String(row.password || ''),
+            displayName: String(row.display_name || row.username || '').trim(),
+            role,
+            sector: String(row.sector || allowed[0] || 'ALL'),
+            allowedSectors: allowed.length > 0 ? allowed : [String(row.sector || 'ALL')],
+            canAdd: Boolean(row.can_add),
+            canEdit: Boolean(row.can_edit),
+            canDelete: Boolean(row.can_delete),
+            isActive: row.is_active !== false,
+            createdAt: String(row.created_at || nowIso),
+            updatedAt: String(row.updated_at || nowIso),
+          };
+        });
+      }
+    } catch {
+      // Try next client
+    }
+  }
+
+  for (const client of supabaseClients) {
+    try {
+      const { data, error } = await client
+        .from('we_records')
+        .select('notes')
+        .eq('site_code', '__FTTS_APP_USERS__')
+        .maybeSingle();
+      if (!error && data?.notes) {
+        const parsed = JSON.parse(String(data.notes));
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed as ManagedUser[];
+        }
+      }
+    } catch {
+      // Ignore parse or query errors
+    }
+  }
+
+  if (Array.isArray(fallbackUsers) && fallbackUsers.length > 0) {
+    return fallbackUsers;
+  }
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(USERS_LOCAL_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed as ManagedUser[];
+        }
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  return [];
 }
 
 interface DownloadedDocument {
@@ -103,7 +194,7 @@ async function fetchSupabaseTableData(tableName: string): Promise<any[] | null> 
         const sanitized = data.filter((r: any) => {
           const sc = String(r.site_code || r['site code'] || '').trim().toUpperCase();
           const id = String(r.id || '').trim().toUpperCase();
-          return sc !== '__FTTS_DELETED_CODES__' && id !== '00000000-0000-0000-0000-000000000001';
+          return !sc.startsWith('__FTTS_') && !id.startsWith('00000000-0000-0000-0000-');
         });
         return sanitized;
       }
@@ -303,19 +394,22 @@ export async function exportFullDatabaseBackup(options: ExportBackupOptions = {}
     orangeSites = [],
     etahaSites = [],
     tahawolSites = [],
+    managedUsers: fallbackManagedUsers,
     deletedSiteCodes = new Set(),
     userName = 'مدير النظام',
     userSector = 'كافة القطاعات',
   } = options;
 
   // 1. Fetch live tables from Supabase in parallel
-  const [supabaseWe, supabaseVodafone, supabaseOrange, supabaseEtaha, supabaseTahawol] = await Promise.all([
+  const [supabaseWe, supabaseVodafone, supabaseOrange, supabaseEtaha, supabaseTahawol, liveManagedUsers] = await Promise.all([
     fetchSupabaseTableData('we_records').catch(() => null),
     fetchSupabaseTableData('vodafone_records').catch(() => null),
     fetchSupabaseTableData('orange_records').catch(() => null),
     fetchSupabaseTableData('etaha_records').catch(() => null),
     fetchSupabaseTableData('tahawol_records').catch(() => null),
+    fetchBackupUsers(fallbackManagedUsers).catch(() => fallbackManagedUsers || []),
   ]);
+  const usersSheetRows = formatUsersForBackupSheet(liveManagedUsers);
 
   const isDeleted = (code?: string, id?: string) => {
     if (!code && !id) return false;
@@ -551,6 +645,7 @@ export async function exportFullDatabaseBackup(options: ExportBackupOptions = {}
     { 'البيان': 'عدد مواقع أورنج (Orange)', 'القيمة': orangeSheetRows.length },
     { 'البيان': 'عدد مشروعات الإتاحة (Availability)', 'القيمة': etahaSheetRows.length },
     { 'البيان': 'عدد مشروعات التحول الرقمي (Digital Transformation)', 'القيمة': tahawolSheetRows.length },
+    { 'البيان': 'عدد حسابات المستخدمين والصلاحيات (Users)', 'القيمة': usersSheetRows.length },
     { 'البيان': 'إجمالي السجلات المدعومة بالنسخة الاحتياطية', 'القيمة': masterFttsRows.length + etahaSheetRows.length + tahawolSheetRows.length },
     { 'البيان': 'حالة الحفظ والمزامنة', 'القيمة': 'محدثة بالكامل مع أحدث عمليات الإضافة والتعديل والحذف' },
   ];
@@ -588,6 +683,7 @@ export async function exportFullDatabaseBackup(options: ExportBackupOptions = {}
   addStyledSheet(orangeSheetRows, 'Orange_Plan');
   addStyledSheet(etahaSheetRows, 'Availability_الإتاحة');
   addStyledSheet(tahawolSheetRows, 'Digital_Transformation');
+  addStyledSheet(usersSheetRows, 'Users');
   addStyledSheet(summarySheetRows, 'معلومات النسخة الاحتياطية');
 
   // Generate date and time stamps
@@ -605,6 +701,7 @@ export async function exportFullDatabaseBackup(options: ExportBackupOptions = {}
     orange: orangeSheetRows.length,
     availability: etahaSheetRows.length,
     tahawol: tahawolSheetRows.length,
+    users: usersSheetRows.length,
     grandTotal: totalSites,
   };
 
@@ -694,6 +791,7 @@ export async function exportFullDatabaseBackup(options: ExportBackupOptions = {}
       `   - أورانج (Orange): ${orangeSheetRows.length.toLocaleString()} موقع`,
       `   - مشروعات الإتاحة: ${etahaSheetRows.length.toLocaleString()} موقع`,
       `   - التحول الرقمي: ${tahawolSheetRows.length.toLocaleString()} موقع`,
+      `   - حسابات المستخدمين والصلاحيات (Users): ${usersSheetRows.length.toLocaleString()} مستخدم`,
       '',
       `2. مجلد المستندات والمرفقات (documents/):`,
       `   - عدد المستندات المضمنة: ${uploadedDocs.length} ملف`,

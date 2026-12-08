@@ -296,6 +296,7 @@ export const Dashboard: React.FC = () => {
     closeLoginModal,
     openLoginModal,
     logout,
+    managedUsers,
   } = useAuth();
 
   // Current active project scope: FTTS, ETAHA, TAHAWOL, FIBERIZATION, or UPLOADED
@@ -2010,18 +2011,20 @@ export const Dashboard: React.FC = () => {
         orangeSites: authorizedOrangeSites,
         etahaSites: authorizedEtahaSites,
         tahawolSites: authorizedTahawolSites,
+        managedUsers,
         deletedSiteCodes,
         userName: user?.displayName || 'مدير النظام',
         userSector: user?.sector || (hasGlobalAccess ? 'كافة القطاعات' : 'قطاع مقيد'),
       });
       const docNote = res.documentsCount > 0 ? ` + ${res.documentsCount} مستند ومرفق PDF` : '';
+      const usersNote = res.counts?.users ? ` + ${res.counts.users} مستخدم` : '';
       logActivity({
         actionType: 'تصدير بيانات',
         module: 'النظام',
         siteCode: `${res.totalSites} موقع`,
-        details: `تصدير النسخة الاحتياطية الكاملة (${res.totalSites} موقع${docNote})`,
+        details: `تصدير النسخة الاحتياطية الكاملة (${res.totalSites} موقع${usersNote}${docNote})`,
       });
-      setToastMessage(`✅ تم تحميل حزمة النسخة الاحتياطية بنجاح (${(Number(res.totalSites) || 0).toLocaleString()} موقعاً${docNote}) 📦`);
+      setToastMessage(`✅ تم تحميل حزمة النسخة الاحتياطية بنجاح (${(Number(res.totalSites) || 0).toLocaleString()} موقعاً${usersNote}${docNote}) 📦`);
     } catch (err: any) {
       console.error('Failed to export backup:', err);
       setToastMessage(`❌ حدث خطأ أثناء تصدير النسخة الاحتياطية: ${err?.message || 'فشل التصدير'}`);

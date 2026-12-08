@@ -13,6 +13,7 @@ import {
 import { supabaseClients, supabaseFallback } from '../lib/supabase';
 import { startUserSession, heartbeatUserSession, endUserSession } from '../utils/auditService';
 import { SYNC_APP_USERS_ID, SYNC_APP_USERS_SITE_CODE } from '../utils/deletedSitesSync';
+import { mergeImportedUsers } from '../utils/usersBackupSync';
 
 export const INITIAL_ADMIN_CREDENTIALS = {
   username: 'admin',
@@ -359,6 +360,12 @@ interface AuthContextType {
   updateUser: (userId: string, updates: UpdateUserInput) => Promise<{ success: boolean; cloudSynced?: boolean; error?: string }>;
   changeUserPassword: (userId: string, newPassword: string) => Promise<{ success: boolean; cloudSynced?: boolean; error?: string }>;
   deleteUser: (userId: string) => Promise<{ success: boolean; error?: string }>;
+  importUsersFromBackup: (imported: ManagedUser[]) => Promise<{
+    success: boolean;
+    importedCount: number;
+    cloudSynced: boolean;
+    error?: string;
+  }>;
   isUserManagementOpen: boolean;
   openUserManagement: () => void;
   closeUserManagement: () => void;
@@ -1073,6 +1080,48 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return { success: true };
   }, [user]);
 
+  const importUsersFromBackup = useCallback(
+    async (
+      imported: ManagedUser[]
+    ): Promise<{ success: boolean; importedCount: number; cloudSynced: boolean; error?: string }> => {
+      if (!Array.isArray(imported) || imported.length === 0) {
+        return {
+          success: false,
+          importedCount: 0,
+          cloudSynced: false,
+          error: 'لم يتم العثور على أي حسابات مستخدمين صالحة في ورقة Users بالملف المرفوع.',
+        };
+      }
+
+      const current = loadLocalUsers();
+      const merged = ensureAdminPresent(mergeImportedUsers(current, imported));
+      saveLocalUsers(merged);
+      setManagedUsers(merged);
+
+      const importedKeys = new Set(imported.map((u) => u.username.trim().toLowerCase()));
+      const targets = merged.filter((u) => importedKeys.has(u.username.trim().toLowerCase()));
+
+      let anySynced = false;
+      for (const target of targets) {
+        const synced = await upsertUserToSupabase(target, merged);
+        if (synced) anySynced = true;
+      }
+      if (!anySynced) {
+        anySynced = await mirrorUsersToCloudSentinel(merged);
+      }
+      if (anySynced) {
+        setCloudUsersSynced(true);
+      }
+
+      return {
+        success: true,
+        importedCount: targets.length,
+        cloudSynced: anySynced,
+      };
+    },
+    []
+  );
+
   const isAdmin = useMemo(() => Boolean(user && user.role === 'admin'), [user]);
   const isViewer = useMemo(
     () => Boolean(user && user.role !== 'admin' && !user.canAdd && !user.canEdit && !user.canDelete),
@@ -1179,6 +1228,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       updateUser,
       changeUserPassword,
       deleteUser,
+      importUsersFromBackup,
       isUserManagementOpen,
       openUserManagement: () => setIsUserManagementOpen(true),
       closeUserManagement: () => setIsUserManagementOpen(false),
@@ -1211,6 +1261,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       updateUser,
       changeUserPassword,
       deleteUser,
+      importUsersFromBackup,
       isUserManagementOpen,
       isAuditLogOpen,
     ]

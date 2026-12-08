@@ -29,7 +29,10 @@ const RETIRED_PROJECT_HOSTS = ['fzdmdvgmorzifysygkhp.supabase.co', 'ljwflhbaisza
 const ACTIVE_PROJECT_HOST = new URL(SUPABASE_URL).host;
 const SYNC_DELETED_CODES_ID = '00000000-0000-0000-0000-000000000001';
 const SYNC_DELETED_CODES_SITE_CODE = '__FTTS_DELETED_CODES__';
+const SYNC_APP_USERS_ID = '00000000-0000-0000-0000-000000000002';
+const SYNC_APP_USERS_SITE_CODE = '__FTTS_APP_USERS__';
 const ATTACHMENT_BUCKET = 'site-attachments';
+const USER_SHEET_NAMES = ['Users', 'Profiles', 'المستخدمين', 'Users_Accounts', 'User_Accounts'];
 
 function isSystemSyncRow(row) {
   const id = cleanStr(row?.id).toUpperCase();
@@ -111,6 +114,96 @@ async function loadPackage(zipPath) {
   }
 
   return { zipPath, sheets, docs };
+}
+
+function loadExcelSheetsOnly(xlsxPath) {
+  if (!xlsxPath || !fs.existsSync(xlsxPath)) return null;
+  const wb = XLSX.read(fs.readFileSync(xlsxPath), { type: 'buffer' });
+  const sheets = {};
+  for (const name of wb.SheetNames) {
+    sheets[name] = XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: '' });
+  }
+  return { zipPath: xlsxPath, sheets, docs: new Map() };
+}
+
+function parseBoolFlag(val, fallback) {
+  if (typeof val === 'boolean') return val;
+  const s = cleanStr(val).toLowerCase();
+  if (!s) return fallback;
+  if (['true', '1', 'yes', 'y', 'نعم', 'نشط', 'active', 'enabled', '✓'].includes(s)) return true;
+  if (['false', '0', 'no', 'n', 'لا', 'معطل', 'inactive', 'disabled', '✗'].includes(s)) return false;
+  return fallback;
+}
+
+function parseUserBackupRows(sheets) {
+  const sheetKey = Object.keys(sheets || {}).find((name) =>
+    USER_SHEET_NAMES.some((candidate) => candidate.toLowerCase() === name.trim().toLowerCase())
+  );
+  if (!sheetKey) return [];
+  const rows = sheets[sheetKey] || [];
+  const byUsername = new Map();
+
+  for (const row of rows) {
+    const pick = (...keys) => {
+      for (const k of keys) {
+        if (row[k] !== undefined && cleanStr(row[k]) !== '') return cleanStr(row[k]);
+      }
+      const lowerMap = new Map(Object.keys(row).map((k) => [k.trim().toLowerCase(), row[k]]));
+      for (const k of keys) {
+        const hit = lowerMap.get(k.toLowerCase());
+        if (hit !== undefined && cleanStr(hit) !== '') return cleanStr(hit);
+      }
+      return '';
+    };
+
+    const username = pick('Username', 'username', 'اسم المستخدم', 'user_name').toLowerCase();
+    const email = pick('Email', 'email', 'البريد الإلكتروني', 'البريد').toLowerCase();
+    const normUsername = username || (email.includes('@') ? email.split('@')[0] : email);
+    if (!normUsername) continue;
+
+    const rawRole = pick('Role', 'role', 'الدور', 'الصلاحية').toLowerCase();
+    const role = rawRole === 'admin' || rawRole === 'editor' || rawRole === 'viewer'
+      ? rawRole
+      : rawRole.includes('مدير') || rawRole.includes('admin')
+        ? 'admin'
+        : rawRole.includes('محرر') || rawRole.includes('edit')
+          ? 'editor'
+          : 'viewer';
+
+    const primaryRaw = pick('Primary Sector', 'sector', 'القطاع', 'قطاع التنفيذ');
+    const primarySector = !primaryRaw || primaryRaw === 'الكل (Global)' || primaryRaw.toUpperCase() === 'ALL'
+      ? 'ALL'
+      : primaryRaw;
+    const allowedRaw = pick('Allowed Sectors', 'allowed_sectors', 'القطاعات المسموحة');
+    const parsedAllowed = allowedRaw
+      .split(/[,،;|]+/)
+      .map((s) => (s.trim() === 'الكل (Global)' || s.trim().toUpperCase() === 'ALL' ? 'ALL' : s.trim()))
+      .filter(Boolean);
+    const allowedSectors = parsedAllowed.length > 0 ? parsedAllowed : [primarySector];
+
+    const rawPassword = pick('Login Password / Code', 'Password', 'password', 'كلمة المرور', 'Code');
+    const isBcrypt = /^\$2[aby]\$\d{2}\$/.test(rawPassword);
+    const nowIso = new Date().toISOString();
+
+    byUsername.set(normUsername, {
+      id: pick('ID', 'id') || `usr-${normUsername}`,
+      username: normUsername,
+      email: email || undefined,
+      displayName: pick('Display Name', 'display_name', 'displayName', 'الاسم الكامل', 'الاسم') || normUsername,
+      password: isBcrypt ? '' : rawPassword,
+      role,
+      sector: allowedSectors[0] || primarySector,
+      allowedSectors,
+      canAdd: parseBoolFlag(pick('Can Add', 'can_add', 'إضافة'), role !== 'viewer'),
+      canEdit: parseBoolFlag(pick('Can Edit', 'can_edit', 'تعديل'), role !== 'viewer'),
+      canDelete: parseBoolFlag(pick('Can Delete', 'can_delete', 'حذف'), role === 'admin'),
+      isActive: parseBoolFlag(pick('Is Active', 'is_active', 'الحالة'), true),
+      createdAt: pick('Created At', 'created_at') || nowIso,
+      updatedAt: pick('Updated At', 'updated_at') || nowIso,
+    });
+  }
+
+  return Array.from(byUsername.values());
 }
 
 function mapWeRow(r, docInfo) {
@@ -405,14 +498,18 @@ async function upsertInBatches(sb, table, rows, batchSize = 200) {
 }
 
 async function main() {
-  const args = new Set(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  const args = new Set(argv);
   const isDryRun = args.has('--dry-run') || !args.has('--apply');
   const includeDec6Base = args.has('--include-dec6');
+  const usersXlsxArg = argv.find((a) => a.startsWith('--users-xlsx='));
+  const customUsersXlsxPath = usersXlsxArg ? usersXlsxArg.slice('--users-xlsx='.length) : '';
 
   const latestPkg = await loadPackage(DEFAULT_LATEST_ZIP);
   const basePkg = includeDec6Base || !latestPkg ? await loadPackage(DEFAULT_BASE_ZIP) : null;
   const activePackages = [basePkg, latestPkg].filter(Boolean);
-  if (activePackages.length === 0) {
+  const usersOverridePkg = customUsersXlsxPath ? loadExcelSheetsOnly(customUsersXlsxPath) : null;
+  if (activePackages.length === 0 && !usersOverridePkg) {
     throw new Error('No FTTS_Full_Backup_Package_*.zip found in Downloads');
   }
 
@@ -456,12 +553,22 @@ async function main() {
   const etahaRaw = mergeSheet('Availability_الإتاحة', (r) => r['كود الموقع (Code)']);
   const dtRaw = mergeSheet('Digital_Transformation', (r) => r['الكود']);
 
+  // Merge Users/Profiles sheet only from explicit backup entries (never synthesize dummy sector users)
+  const usersByUsername = new Map();
+  for (const pkg of [...activePackages, usersOverridePkg].filter(Boolean)) {
+    for (const u of parseUserBackupRows(pkg.sheets)) {
+      usersByUsername.set(u.username, u);
+    }
+  }
+  const usersRaw = Array.from(usersByUsername.values());
+
   console.log(`Parsed Backup Summary (${includeDec6Base ? 'Dec 6 + Dec 8 merged' : 'Dec 8 latest snapshot'}):`);
   console.log(`  WE_Rollout:            ${weRaw.length} unique sites`);
   console.log(`  Vodafone_Plan:         ${vdfRaw.length} unique sites`);
   console.log(`  Orange_Plan:           ${orgRaw.length} unique sites`);
   console.log(`  Availability_الإتاحة:   ${etahaRaw.length} unique sites`);
   console.log(`  Digital_Transformation:${dtRaw.length} unique sites`);
+  console.log(`  Users (accounts):      ${usersRaw.length} accounts`);
   console.log(`  Attachments (docs):    ${mergedDocs.size} files`);
   console.log(`  Attachment mappings:   ${docMetaByKey.size} lookup keys`);
   console.log('  Fiberization tables:   0 rows (kept intentionally clean)');
@@ -591,6 +698,90 @@ async function main() {
   const cEtaha = await mergeWithExistingAndRewrite('etaha_records', etahaPayload, (r) => r.code);
   const cDt = await mergeWithExistingAndRewrite('tahawol_records', dtPayload, (r) => r.code || r.id);
 
+  // Restore ONLY explicit users from the backup Users worksheet (never synthesize dummy sector users)
+  let cUsers = 0;
+  if (usersRaw.length > 0) {
+    const existingAppUsers = await fetchExistingRows('app_users').catch(() => []);
+    const existingByUsername = new Map(
+      existingAppUsers.map((row) => [cleanStr(row.username).toLowerCase(), row])
+    );
+
+    const appUserRows = usersRaw.map((u) => {
+      const prev = existingByUsername.get(u.username);
+      const resolvedPassword = u.password || cleanStr(prev?.password);
+      return {
+        id: cleanStr(prev?.id) || u.id,
+        username: u.username,
+        email: u.email || null,
+        display_name: u.displayName,
+        password: resolvedPassword,
+        role: u.role,
+        sector: u.sector,
+        allowed_sectors: u.allowedSectors,
+        can_add: u.canAdd,
+        can_edit: u.canEdit,
+        can_delete: u.canDelete,
+        is_active: u.isActive,
+        created_at: cleanStr(prev?.created_at) || u.createdAt,
+        updated_at: new Date().toISOString(),
+      };
+    });
+
+    cUsers = await upsertInBatches(sb, 'app_users', appUserRows);
+
+    // Keep __FTTS_APP_USERS__ sentinel synchronized with all current app_users
+    const mergedSentinelMap = new Map(
+      existingAppUsers.map((row) => [
+        cleanStr(row.username).toLowerCase(),
+        {
+          id: row.id,
+          username: cleanStr(row.username).toLowerCase(),
+          email: row.email || undefined,
+          displayName: row.display_name || row.username,
+          password: row.password || '',
+          role: row.role,
+          sector: row.sector || 'ALL',
+          allowedSectors: Array.isArray(row.allowed_sectors) ? row.allowed_sectors : [row.sector || 'ALL'],
+          canAdd: Boolean(row.can_add),
+          canEdit: Boolean(row.can_edit),
+          canDelete: Boolean(row.can_delete),
+          isActive: row.is_active !== false,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        },
+      ])
+    );
+    for (const r of appUserRows) {
+      mergedSentinelMap.set(r.username, {
+        id: r.id,
+        username: r.username,
+        email: r.email || undefined,
+        displayName: r.display_name,
+        password: r.password,
+        role: r.role,
+        sector: r.sector,
+        allowedSectors: r.allowed_sectors,
+        canAdd: r.can_add,
+        canEdit: r.can_edit,
+        canDelete: r.can_delete,
+        isActive: r.is_active,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      });
+    }
+    await sb.from('we_records').upsert(
+      {
+        id: SYNC_APP_USERS_ID,
+        site_code: SYNC_APP_USERS_SITE_CODE,
+        sector: 'SYSTEM',
+        notes: JSON.stringify(Array.from(mergedSentinelMap.values())),
+        data: { site_code: SYNC_APP_USERS_SITE_CODE, _system: true },
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'id' }
+    );
+  }
+
   // Ensure Fiberization & Materials tables stay cleanly empty
   for (const ft of [
     'fiberization_projects',
@@ -609,6 +800,7 @@ async function main() {
   console.log(`  orange_records upserted:   ${cOrg} rows`);
   console.log(`  etaha_records upserted:    ${cEtaha} rows`);
   console.log(`  tahawol_records upserted:  ${cDt} rows`);
+  console.log(`  app_users upserted:        ${cUsers} accounts`);
   console.log(`  attachments uploaded:      ${uploadedCount} files in Storage (${ATTACHMENT_BUCKET})`);
   console.log('  fiberization_*:            0 rows (verified clean)');
 }

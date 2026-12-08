@@ -1,10 +1,13 @@
 // src/components/UserManagementModal.tsx
 // Admin-only User Management panel: view users, create accounts, assign roles, reset passwords, toggle active status
 
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
+import * as XLSX from 'xlsx';
+import JSZip from 'jszip';
 import { useAuth } from '../context/AuthContext';
 import type { ManagedUser, UserRole } from '../types/auth';
 import { EXECUTION_SECTOR_OPTIONS } from '../utils/sectorPermissions';
+import { parseUsersFromWorkbook } from '../utils/usersBackupSync';
 import {
   X,
   Users,
@@ -23,6 +26,7 @@ import {
   Sliders,
   MapPin,
   PlusCircle,
+  Upload,
 } from 'lucide-react';
 
 const ROLE_META: Record<UserRole, { label: string; badge: string; desc: string }> = {
@@ -57,7 +61,11 @@ export const UserManagementModal: React.FC = () => {
     updateUser,
     changeUserPassword,
     deleteUser,
+    importUsersFromBackup,
   } = useAuth();
+
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const [importingUsers, setImportingUsers] = useState(false);
 
   // Create form state
   const [displayName, setDisplayName] = useState('');
@@ -259,6 +267,53 @@ export const UserManagementModal: React.FC = () => {
     }
   };
 
+  const handleImportBackupFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setImportingUsers(true);
+    try {
+      const buffer = await file.arrayBuffer();
+      let workbook: XLSX.WorkBook;
+
+      if (file.name.toLowerCase().endsWith('.zip')) {
+        const zip = await JSZip.loadAsync(buffer);
+        const xlsxEntry = Object.values(zip.files).find(
+          (f) => !f.dir && /\.(xlsx|xls)$/i.test(f.name)
+        );
+        if (!xlsxEntry) {
+          showNotice('error', 'لم يتم العثور على ملف Excel (.xlsx) داخل حزمة الـ ZIP.');
+          return;
+        }
+        const xlsxBuf = await xlsxEntry.async('arraybuffer');
+        workbook = XLSX.read(xlsxBuf, { type: 'array' });
+      } else {
+        workbook = XLSX.read(buffer, { type: 'array' });
+      }
+
+      const parsedUsers = parseUsersFromWorkbook(workbook);
+      if (parsedUsers.length === 0) {
+        showNotice('error', 'الملف لا يحتوي على ورقة Users (أو Profiles / المستخدمين) أو أن الورقة فارغة.');
+        return;
+      }
+
+      const res = await importUsersFromBackup(parsedUsers);
+      if (res.success) {
+        showNotice(
+          'success',
+          `تم استيراد ومزامنة ${res.importedCount} حساب مستخدم بنجاح من النسخة الاحتياطية${res.cloudSynced ? ' (متزامن مع Supabase)' : ''}.`
+        );
+      } else {
+        showNotice('error', res.error || 'تعذر استيراد حسابات المستخدمين');
+      }
+    } catch (err: any) {
+      showNotice('error', err?.message || 'حدث خطأ أثناء قراءة ملف النسخة الاحتياطية');
+    } finally {
+      setImportingUsers(false);
+    }
+  };
+
   const totalCount = managedUsers.length;
   const activeCount = managedUsers.filter((u) => u.isActive).length;
   const adminCount = managedUsers.filter((u) => u.role === 'admin').length;
@@ -299,6 +354,23 @@ export const UserManagementModal: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2">
+            <input
+              ref={backupInputRef}
+              type="file"
+              accept=".xlsx,.xls,.zip"
+              onChange={handleImportBackupFile}
+              className="hidden"
+            />
+            <button
+              type="button"
+              onClick={() => backupInputRef.current?.click()}
+              disabled={importingUsers}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-100 text-xs font-bold cursor-pointer transition disabled:opacity-50"
+              title="استعادة حسابات المستخدمين من ملف النسخة الاحتياطية (.xlsx / .zip)"
+            >
+              <Upload className={`w-3.5 h-3.5 ${importingUsers ? 'animate-pulse' : ''}`} />
+              <span>{importingUsers ? 'جارِ الاستيراد...' : 'استيراد من نسخة احتياطية'}</span>
+            </button>
             <button
               type="button"
               onClick={() => refreshUsers()}
