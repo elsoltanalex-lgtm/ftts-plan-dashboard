@@ -25,9 +25,38 @@ const SUPABASE_KEY =
 const DOWNLOADS_DIR = 'C:/Users/Sherif/Downloads';
 const DEFAULT_BASE_ZIP = path.join(DOWNLOADS_DIR, 'FTTS_Full_Backup_Package_2026-12-06_11-14.zip');
 const DEFAULT_LATEST_ZIP = path.join(DOWNLOADS_DIR, 'FTTS_Full_Backup_Package_2026-12-08_14-27.zip');
+const RETIRED_PROJECT_HOSTS = ['fzdmdvgmorzifysygkhp.supabase.co', 'ljwflhbaiszapocyqbqt.supabase.co'];
+const ACTIVE_PROJECT_HOST = new URL(SUPABASE_URL).host;
 const SYNC_DELETED_CODES_ID = '00000000-0000-0000-0000-000000000001';
 const SYNC_DELETED_CODES_SITE_CODE = '__FTTS_DELETED_CODES__';
 const ATTACHMENT_BUCKET = 'site-attachments';
+
+function isSystemSyncRow(row) {
+  const id = cleanStr(row?.id).toUpperCase();
+  const sc = cleanStr(row?.site_code || row?.['site code']).toUpperCase();
+  return id.startsWith('00000000-0000-0000-0000-') || sc.startsWith('__FTTS_');
+}
+
+function rewriteRetiredUrlsInValue(val) {
+  if (typeof val === 'string') {
+    let out = val;
+    for (const oldHost of RETIRED_PROJECT_HOSTS) {
+      if (out.includes(oldHost)) {
+        out = out.split(oldHost).join(ACTIVE_PROJECT_HOST);
+      }
+    }
+    return out;
+  }
+  if (Array.isArray(val)) return val.map(rewriteRetiredUrlsInValue);
+  if (val && typeof val === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      out[k] = rewriteRetiredUrlsInValue(v);
+    }
+    return out;
+  }
+  return val;
+}
 
 const MIME_BY_EXT = {
   '.pdf': 'application/pdf',
@@ -378,18 +407,20 @@ async function upsertInBatches(sb, table, rows, batchSize = 200) {
 async function main() {
   const args = new Set(process.argv.slice(2));
   const isDryRun = args.has('--dry-run') || !args.has('--apply');
+  const includeDec6Base = args.has('--include-dec6');
 
-  const basePkg = await loadPackage(DEFAULT_BASE_ZIP);
   const latestPkg = await loadPackage(DEFAULT_LATEST_ZIP);
-  if (!basePkg && !latestPkg) {
+  const basePkg = includeDec6Base || !latestPkg ? await loadPackage(DEFAULT_BASE_ZIP) : null;
+  const activePackages = [basePkg, latestPkg].filter(Boolean);
+  if (activePackages.length === 0) {
     throw new Error('No FTTS_Full_Backup_Package_*.zip found in Downloads');
   }
 
-  // Merge attachments (base Dec 6 50 docs + overlay Dec 8 12 docs)
+  // Load attachments from selected backup package(s)
   const mergedDocs = new Map();
   const docMetaByKey = new Map();
 
-  for (const pkg of [basePkg, latestPkg].filter(Boolean)) {
+  for (const pkg of activePackages) {
     for (const [entryPath, doc] of pkg.docs.entries()) {
       mergedDocs.set(entryPath, doc);
     }
@@ -405,10 +436,10 @@ async function main() {
     }
   }
 
-  // Merge sheets deduplicating by site code (Dec 8 overlays Dec 6 where present)
+  // Merge sheets deduplicating by site code (latest overlays base when multiple packages selected)
   const mergeSheet = (sheetName, getCode) => {
     const map = new Map();
-    for (const pkg of [basePkg, latestPkg].filter(Boolean)) {
+    for (const pkg of activePackages) {
       const rows = pkg.sheets[sheetName] || [];
       for (const r of rows) {
         const k = cleanStr(getCode(r)).toUpperCase();
@@ -425,7 +456,7 @@ async function main() {
   const etahaRaw = mergeSheet('Availability_الإتاحة', (r) => r['كود الموقع (Code)']);
   const dtRaw = mergeSheet('Digital_Transformation', (r) => r['الكود']);
 
-  console.log('Parsed Backup Summary (merged Dec 6 full archive + Dec 8 latest):');
+  console.log(`Parsed Backup Summary (${includeDec6Base ? 'Dec 6 + Dec 8 merged' : 'Dec 8 latest snapshot'}):`);
   console.log(`  WE_Rollout:            ${weRaw.length} unique sites`);
   console.log(`  Vodafone_Plan:         ${vdfRaw.length} unique sites`);
   console.log(`  Orange_Plan:           ${orgRaw.length} unique sites`);
@@ -478,42 +509,87 @@ async function main() {
     return { docName: meta.docName, publicUrl };
   };
 
-  // Clear any pre-existing data before clean restore (excluding non-target tables)
-  for (const t of ['we_records', 'vodafone_records', 'orange_records', 'etaha_records', 'tahawol_records']) {
-    await sb.from(t).delete().neq('id', '00000000-0000-0000-0000-ffffffffffff');
-  }
+  // Preserve system sync rows (__FTTS_APP_USERS__, __FTTS_DELETED_CODES__, __FTTS_USER_SESSIONS__)
+  // and any live site rows already saved on the new project, rewriting any legacy project URLs.
+  const fetchExistingRows = async (table) => {
+    const rows = [];
+    let from = 0;
+    const page = 1000;
+    while (true) {
+      const { data, error } = await sb.from(table).select('*').range(from, from + page - 1);
+      if (error) throw new Error(`Failed reading existing rows from ${table}: ${error.message}`);
+      if (!data || data.length === 0) break;
+      rows.push(...data);
+      if (data.length < page) break;
+      from += page;
+    }
+    return rows;
+  };
+
+  const mergeWithExistingAndRewrite = async (table, backupRows, getKey) => {
+    const existing = await fetchExistingRows(table);
+    const liveByKey = new Map();
+    const rewrittenLiveRows = [];
+
+    for (const row of existing) {
+      if (isSystemSyncRow(row)) continue;
+      const rewritten = rewriteRetiredUrlsInValue(row);
+      const k = cleanStr(getKey(rewritten)).toUpperCase();
+      if (k) liveByKey.set(k, rewritten);
+      if (JSON.stringify(rewritten) !== JSON.stringify(row)) {
+        rewrittenLiveRows.push(rewritten);
+      }
+    }
+
+    const toUpsert = [];
+    for (const bRow of backupRows) {
+      const k = cleanStr(getKey(bRow)).toUpperCase();
+      const existingLive = k ? liveByKey.get(k) : null;
+      if (existingLive) {
+        // Keep existing live row id & fields so newer user edits are preserved, while backfilling missing attachment URLs
+        const mergedData = {
+          ...(bRow.data || {}),
+          ...(existingLive.data || {}),
+          documentUrl: rewriteRetiredUrlsInValue(
+            existingLive.data?.documentUrl || existingLive.documentUrl || bRow.data?.documentUrl || ''
+          ),
+          attachmentUrl: rewriteRetiredUrlsInValue(
+            existingLive.data?.attachmentUrl || existingLive.attachmentUrl || bRow.data?.attachmentUrl || ''
+          ),
+        };
+        toUpsert.push({
+          ...bRow,
+          ...existingLive,
+          id: existingLive.id,
+          data: mergedData,
+        });
+      } else {
+        toUpsert.push(bRow);
+      }
+    }
+
+    // Rewrite any live rows that were NOT in the backup as well
+    for (const row of rewrittenLiveRows) {
+      const k = cleanStr(getKey(row)).toUpperCase();
+      if (!toUpsert.some((r) => cleanStr(getKey(r)).toUpperCase() === k)) {
+        toUpsert.push(row);
+      }
+    }
+
+    return upsertInBatches(sb, table, toUpsert);
+  };
 
   const wePayload = weRaw.map((r) => mapWeRow(r, resolveDocInfo(r['Site Code'])));
-  // Add clean baseline deleted-codes metadata row
-  wePayload.push({
-    id: SYNC_DELETED_CODES_ID,
-    site_code: SYNC_DELETED_CODES_SITE_CODE,
-    'site code': SYNC_DELETED_CODES_SITE_CODE,
-    'Exc Sectores': '',
-    Sectores: '',
-    'Exc sector': '',
-    Sectore: '',
-    'Exc Zone': '',
-    Zone: '',
-    Type: 'METADATA',
-    'Site Status': 'SYSTEM_METADATA',
-    NLongitude: '',
-    NLatitude: '',
-    data: { type: 'DELETED_CODES', codes: [], updated_at: new Date().toISOString() },
-    created_at: new Date().toISOString(),
-    updated_at: new Date().toISOString(),
-  });
-
   const vdfPayload = vdfRaw.map((r) => mapVodafoneRow(r, resolveDocInfo(r['Site Code'])));
   const orgPayload = orgRaw.map((r) => mapOrangeRow(r, resolveDocInfo(r['Site Code'])));
   const etahaPayload = etahaRaw.map((r) => mapEtahaRow(r, resolveDocInfo(r['كود الموقع (Code)'])));
   const dtPayload = dtRaw.map((r) => mapTahawolRow(r));
 
-  const cWe = await upsertInBatches(sb, 'we_records', wePayload);
-  const cVdf = await upsertInBatches(sb, 'vodafone_records', vdfPayload);
-  const cOrg = await upsertInBatches(sb, 'orange_records', orgPayload);
-  const cEtaha = await upsertInBatches(sb, 'etaha_records', etahaPayload);
-  const cDt = await upsertInBatches(sb, 'tahawol_records', dtPayload);
+  const cWe = await mergeWithExistingAndRewrite('we_records', wePayload, (r) => r.site_code || r['site code']);
+  const cVdf = await mergeWithExistingAndRewrite('vodafone_records', vdfPayload, (r) => r.site_code || r['site code']);
+  const cOrg = await mergeWithExistingAndRewrite('orange_records', orgPayload, (r) => r.site_code || r['site code']);
+  const cEtaha = await mergeWithExistingAndRewrite('etaha_records', etahaPayload, (r) => r.code);
+  const cDt = await mergeWithExistingAndRewrite('tahawol_records', dtPayload, (r) => r.code || r.id);
 
   // Ensure Fiberization & Materials tables stay cleanly empty
   for (const ft of [
@@ -528,13 +604,13 @@ async function main() {
   }
 
   console.log('\nRestore Complete on ' + SUPABASE_URL + ':');
-  console.log(`  we_records:       ${cWe} rows (includes 1 clean metadata row)`);
-  console.log(`  vodafone_records: ${cVdf} rows`);
-  console.log(`  orange_records:   ${cOrg} rows`);
-  console.log(`  etaha_records:    ${cEtaha} rows`);
-  console.log(`  tahawol_records:  ${cDt} rows`);
-  console.log(`  attachments:      ${uploadedCount} files in Storage (${ATTACHMENT_BUCKET})`);
-  console.log('  fiberization_*:   0 rows (verified clean)');
+  console.log(`  we_records upserted:       ${cWe} rows (system sync rows preserved)`);
+  console.log(`  vodafone_records upserted: ${cVdf} rows`);
+  console.log(`  orange_records upserted:   ${cOrg} rows`);
+  console.log(`  etaha_records upserted:    ${cEtaha} rows`);
+  console.log(`  tahawol_records upserted:  ${cDt} rows`);
+  console.log(`  attachments uploaded:      ${uploadedCount} files in Storage (${ATTACHMENT_BUCKET})`);
+  console.log('  fiberization_*:            0 rows (verified clean)');
 }
 
 main().catch((err) => {
