@@ -9,8 +9,8 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://fzdmdvgmorzifysygkhp.supabase.co';
-const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_J-ecQDFtFrIXGPP3caANTw_lup9wJay';
+const supabaseUrl = process.env.VITE_SUPABASE_URL || 'https://srqkxzgaijcagseesvej.supabase.co';
+const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_BgNVMPzPLryjyIC6lQD13Q_gZrB3VS-';
 
 const supabase = createClient(supabaseUrl, supabaseKey);
 

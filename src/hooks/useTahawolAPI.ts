@@ -420,7 +420,11 @@ export function useTahawolAPI() {
         for (const table of TAHAWOL_TABLE_CANDIDATES) {
           if (isTableKnownMissing(client, table)) continue;
           try {
-            const { data, error: sbError } = await client.from(table).select('*').limit(5000);
+            const cols =
+              table === 'tahawol_records'
+                ? 'id, code, special_target, tags, data, created_at, updated_at'
+                : 'id, code, data, created_at, updated_at';
+            const { data, error: sbError } = await client.from(table).select(cols).limit(5000);
             if (sbError) {
               const code = String(sbError?.code || '').trim();
               const msg = String(sbError?.message || '').toLowerCase();

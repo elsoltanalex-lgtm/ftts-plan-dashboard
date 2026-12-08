@@ -15,8 +15,8 @@ const __dirname = dirname(__filename);
 const ROOT_DIR = join(__dirname, '..');
 
 // 1. Supabase credentials
-const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || 'https://ljwflhbaiszapocyqbqt.supabase.co';
-const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_5OMbSan1EptgnMGnRQzD8A_k-RY2RD1';
+const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || 'https://srqkxzgaijcagseesvej.supabase.co';
+const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_BgNVMPzPLryjyIC6lQD13Q_gZrB3VS-';
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 // 2. Email destination

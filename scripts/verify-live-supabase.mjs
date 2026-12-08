@@ -1,8 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
 
-const rawUrl = process.env.VITE_SUPABASE_URL || 'https://ljwflhbaiszapocyqbqt.supabase.co';
+const rawUrl = process.env.VITE_SUPABASE_URL || 'https://srqkxzgaijcagseesvej.supabase.co';
 const supabaseUrl = rawUrl.replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
-const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_5OMbSan1EptgnMGnRQzD8A_k-RY2RD1';
+const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_BgNVMPzPLryjyIC6lQD13Q_gZrB3VS-';
 
 console.log('Connecting to Supabase at:', supabaseUrl);
 const supabase = createClient(supabaseUrl, supabaseKey);

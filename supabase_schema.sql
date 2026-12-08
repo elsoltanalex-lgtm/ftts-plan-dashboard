@@ -1,8 +1,8 @@
 -- ==============================================================================
 -- FTTS & Availability Dashboard - Complete Database Schema & Storage Configuration
--- Project: ljwflhbaiszapocyqbqt
+-- Project: srqkxzgaijcagseesvej
 -- Run this script in the Supabase SQL Editor:
--- https://supabase.com/dashboard/project/ljwflhbaiszapocyqbqt/sql/new
+-- https://supabase.com/dashboard/project/srqkxzgaijcagseesvej/sql/new
 -- ==============================================================================
 
 -- Enable extensions
@@ -132,11 +132,14 @@ CREATE POLICY "Allow public delete we_records" ON public.we_records FOR DELETE U
 CREATE TABLE IF NOT EXISTS public.vodafone_records (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     site_code TEXT NOT NULL DEFAULT '',
+    site_name TEXT DEFAULT '',
     "site code" TEXT DEFAULT '',
     "Site code" TEXT DEFAULT '',
     " Site code" TEXT DEFAULT '',
     central TEXT DEFAULT '',
     sector TEXT DEFAULT '',
+    execution_sector TEXT DEFAULT '',
+    governorate TEXT DEFAULT '',
     general_admin TEXT DEFAULT '',
     competent_admin TEXT DEFAULT '',
     status TEXT DEFAULT '',
@@ -151,6 +154,10 @@ CREATE TABLE IF NOT EXISTS public.vodafone_records (
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     created_by TEXT DEFAULT 'user'
 );
+
+ALTER TABLE public.vodafone_records ADD COLUMN IF NOT EXISTS site_name TEXT DEFAULT '';
+ALTER TABLE public.vodafone_records ADD COLUMN IF NOT EXISTS execution_sector TEXT DEFAULT '';
+ALTER TABLE public.vodafone_records ADD COLUMN IF NOT EXISTS governorate TEXT DEFAULT '';
 
 -- Indexes for Vodafone Records
 CREATE INDEX IF NOT EXISTS idx_vodafone_site_code ON public.vodafone_records(site_code);
@@ -177,11 +184,14 @@ CREATE POLICY "Allow public delete vodafone_records" ON public.vodafone_records 
 CREATE TABLE IF NOT EXISTS public.orange_records (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     site_code TEXT NOT NULL DEFAULT '',
+    site_name TEXT DEFAULT '',
     "site code" TEXT DEFAULT '',
     "Site code" TEXT DEFAULT '',
     " Site code" TEXT DEFAULT '',
     central TEXT DEFAULT '',
     sector TEXT DEFAULT '',
+    execution_sector TEXT DEFAULT '',
+    governorate TEXT DEFAULT '',
     general_admin TEXT DEFAULT '',
     competent_admin TEXT DEFAULT '',
     status TEXT DEFAULT '',
@@ -195,6 +205,10 @@ CREATE TABLE IF NOT EXISTS public.orange_records (
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     created_by TEXT DEFAULT 'user'
 );
+
+ALTER TABLE public.orange_records ADD COLUMN IF NOT EXISTS site_name TEXT DEFAULT '';
+ALTER TABLE public.orange_records ADD COLUMN IF NOT EXISTS execution_sector TEXT DEFAULT '';
+ALTER TABLE public.orange_records ADD COLUMN IF NOT EXISTS governorate TEXT DEFAULT '';
 
 -- Indexes for Orange Records
 CREATE INDEX IF NOT EXISTS idx_orange_site_code ON public.orange_records(site_code);
@@ -225,9 +239,13 @@ CREATE TABLE IF NOT EXISTS public.etaha_records (
     branch_name TEXT DEFAULT '',
     address TEXT DEFAULT '',
     sector TEXT DEFAULT '',
+    execution_sector TEXT DEFAULT '',
     governorate TEXT DEFAULT '',
     central TEXT DEFAULT '',
     status TEXT DEFAULT '',
+    delivery_status TEXT DEFAULT '',
+    external_reason_category TEXT DEFAULT '',
+    support_entity TEXT DEFAULT '',
     classification TEXT DEFAULT '',
     "التصنيف" TEXT DEFAULT '',
     "اسم العميل" TEXT DEFAULT '',
@@ -241,6 +259,11 @@ CREATE TABLE IF NOT EXISTS public.etaha_records (
     updated_at TIMESTAMPTZ DEFAULT NOW(),
     created_by TEXT DEFAULT 'user'
 );
+
+ALTER TABLE public.etaha_records ADD COLUMN IF NOT EXISTS execution_sector TEXT DEFAULT '';
+ALTER TABLE public.etaha_records ADD COLUMN IF NOT EXISTS delivery_status TEXT DEFAULT '';
+ALTER TABLE public.etaha_records ADD COLUMN IF NOT EXISTS external_reason_category TEXT DEFAULT '';
+ALTER TABLE public.etaha_records ADD COLUMN IF NOT EXISTS support_entity TEXT DEFAULT '';
 
 -- Indexes for Etaha Records
 CREATE INDEX IF NOT EXISTS idx_etaha_code ON public.etaha_records(code);
@@ -259,6 +282,32 @@ CREATE POLICY "Allow public insert etaha_records" ON public.etaha_records FOR IN
 DROP POLICY IF EXISTS "Allow public update etaha_records" ON public.etaha_records FOR UPDATE USING (true);
 
 DROP POLICY IF EXISTS "Allow public delete etaha_records" ON public.etaha_records FOR DELETE USING (true);
+
+-- ==============================================================================
+-- 4B. DIGITAL TRANSFORMATION TABLE (public.tahawol_records)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.tahawol_records (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL DEFAULT '',
+    special_target BOOLEAN DEFAULT false,
+    tags JSONB DEFAULT '[]'::jsonb,
+    data JSONB DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tahawol_code ON public.tahawol_records(code);
+CREATE INDEX IF NOT EXISTS idx_tahawol_tags_gin ON public.tahawol_records USING GIN (tags);
+
+ALTER TABLE public.tahawol_records ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read tahawol_records" ON public.tahawol_records;
+CREATE POLICY "Allow public read tahawol_records" ON public.tahawol_records FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow public insert tahawol_records" ON public.tahawol_records;
+CREATE POLICY "Allow public insert tahawol_records" ON public.tahawol_records FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow public update tahawol_records" ON public.tahawol_records;
+CREATE POLICY "Allow public update tahawol_records" ON public.tahawol_records FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Allow public delete tahawol_records" ON public.tahawol_records;
+CREATE POLICY "Allow public delete tahawol_records" ON public.tahawol_records FOR DELETE USING (true);
 
 -- ==============================================================================
 -- 5. UPLOADED CUSTOM DATASETS TABLE (public.uploaded_datasets)
@@ -333,7 +382,7 @@ CREATE INDEX IF NOT EXISTS idx_we_records_tags_gin ON public.we_records USING GI
 
 -- ==============================================================================
 -- 9. FIBERIZATION & MATERIALS MODULE TABLES (Material Governance & Reconciliation)
--- Target Supabase Project: https://fzdmdvgmorzifysygkhp.supabase.co
+-- Target Supabase Project: https://srqkxzgaijcagseesvej.supabase.co
 -- Idempotent & non-destructive: safe to re-run at any time.
 -- Preserves all FTTS Plan, Availability (we_records, vodafone_records, orange_records,
 -- etaha_records, uploaded_datasets), and RBAC (app_users) tables untouched.
@@ -637,6 +686,66 @@ CREATE POLICY "Allow public update site-attachments" ON storage.objects
 DROP POLICY IF EXISTS "Allow public delete site-attachments" ON storage.objects;
 CREATE POLICY "Allow public delete site-attachments" ON storage.objects
   FOR DELETE USING (bucket_id IN ('site-attachments', 'excel-uploads'));
+
+-- ==============================================================================
+-- 12. USER SESSIONS & AUDIT LOGS (public.user_sessions & public.activity_logs)
+-- ==============================================================================
+CREATE TABLE IF NOT EXISTS public.user_sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT '',
+    user_name TEXT DEFAULT '',
+    username TEXT NOT NULL DEFAULT '',
+    role TEXT DEFAULT 'viewer',
+    login_at TIMESTAMPTZ DEFAULT NOW(),
+    last_active_at TIMESTAMPTZ DEFAULT NOW(),
+    logout_at TIMESTAMPTZ,
+    duration_seconds INT DEFAULT 0,
+    is_active BOOLEAN DEFAULT true
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sessions_username ON public.user_sessions(username);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_login_at ON public.user_sessions(login_at DESC);
+
+ALTER TABLE public.user_sessions ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read user_sessions" ON public.user_sessions;
+CREATE POLICY "Allow public read user_sessions" ON public.user_sessions FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow public insert user_sessions" ON public.user_sessions;
+CREATE POLICY "Allow public insert user_sessions" ON public.user_sessions FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow public update user_sessions" ON public.user_sessions;
+CREATE POLICY "Allow public update user_sessions" ON public.user_sessions FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Allow public delete user_sessions" ON public.user_sessions;
+CREATE POLICY "Allow public delete user_sessions" ON public.user_sessions FOR DELETE USING (true);
+
+CREATE TABLE IF NOT EXISTS public.activity_logs (
+    id TEXT PRIMARY KEY,
+    session_id TEXT,
+    user_id TEXT NOT NULL DEFAULT '',
+    user_name TEXT DEFAULT '',
+    username TEXT NOT NULL DEFAULT '',
+    action_type TEXT DEFAULT '',
+    module TEXT DEFAULT '',
+    site_code TEXT DEFAULT '',
+    details TEXT DEFAULT '',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_logs_created_at ON public.activity_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_activity_logs_module ON public.activity_logs(module);
+
+ALTER TABLE public.activity_logs ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Allow public read activity_logs" ON public.activity_logs;
+CREATE POLICY "Allow public read activity_logs" ON public.activity_logs FOR SELECT USING (true);
+DROP POLICY IF EXISTS "Allow public insert activity_logs" ON public.activity_logs;
+CREATE POLICY "Allow public insert activity_logs" ON public.activity_logs FOR INSERT WITH CHECK (true);
+DROP POLICY IF EXISTS "Allow public update activity_logs" ON public.activity_logs;
+CREATE POLICY "Allow public update activity_logs" ON public.activity_logs FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Allow public delete activity_logs" ON public.activity_logs;
+CREATE POLICY "Allow public delete activity_logs" ON public.activity_logs FOR DELETE USING (true);
+
+-- Ensure anon/authenticated roles have full schema/table privileges
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
 
 NOTIFY pgrst, 'reload schema';
 

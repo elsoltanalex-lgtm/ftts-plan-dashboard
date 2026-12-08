@@ -239,6 +239,6 @@ describe('WE saveRecord flow ("تم الانتهاء" + proof attachment + cloud
       message: 'Service for this project is restricted due to the following violations: exceed_egress_quota.',
     });
     expect(msg).toContain('exceed_egress_quota');
-    expect(msg).toContain('fzdmdvgmorzifysygkhp');
+    expect(msg).toContain('srqkxzgaijcagseesvej');
   });
 });

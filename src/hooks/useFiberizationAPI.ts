@@ -605,10 +605,26 @@ function mapDbAllocationRow(row: Record<string, any>): ProjectAllocationRecord {
   };
 }
 
+const FIBERIZATION_TABLE_COLUMNS: Record<string, string> = {
+  [TABLES.PROJECTS]:
+    'id, project_code, project_long_code, regional_directors, regional_sectors, execution_sectors, execution_gms, execution_departments, regional_gms, project_name, exchange, planned_year, msan, customers, home_passed, passive_nodes, technology, po_date, company, activity, achieved_passive_nodes, achieved_msan, created_at, updated_at',
+  [TABLES.MATERIALS]:
+    'id, write_off_code, normalized_write_off_code, item_name, item_name_alt, unit, created_at, updated_at',
+  [TABLES.RATES]:
+    'id, write_off_code, normalized_write_off_code, item_name, unit, technology, stage, rate_per_msan, rate_per_passive_node, notes, updated_by, updated_at',
+  [TABLES.ISSUANCES]:
+    'id, project_long_code, project_code, project_number, project_name, company, execution_sectors, execution_departments, disbursement_type, month_key, write_off_code, normalized_write_off_code, item_name, unit, issued_qty, issue_date, source_type, notes, created_by, created_at, updated_at',
+  [TABLES.STOCK]:
+    'id, company, execution_sectors, write_off_code, normalized_write_off_code, item_name, unit, stock_qty, snapshot_date, notes, created_by, created_at, updated_at',
+  [TABLES.ALLOCATIONS]:
+    'id, project_code, project_long_code, project_number, project_name, company, regional_directors, execution_sectors, execution_departments, execution_year, contract_1, contract_2, contract_3, write_off_code, normalized_write_off_code, item_name, unit, planned_qty, issued_qty, transfer_in_qty, transfer_out_qty, fieldbook_used_qty, net_balance, remaining_with_company, requested_qty, notes, created_by, created_at, updated_at',
+};
+
 async function fetchAllPaginated(table: string): Promise<{
   rows: any[] | null;
   diagnosis?: SupabaseErrorDiagnosis;
 }> {
+  const selectCols = FIBERIZATION_TABLE_COLUMNS[table] || 'id';
   let lastDiagnosis: SupabaseErrorDiagnosis | undefined;
   for (const client of [supabaseFallback, ...supabaseClients.filter((c) => c !== supabaseFallback)]) {
     if (getClientQuotaRestriction(client)) {
@@ -627,7 +643,7 @@ async function fetchAllPaginated(table: string): Promise<{
       while (true) {
         const { data, error } = await client
           .from(table)
-          .select('*')
+          .select(selectCols)
           .range(from, from + pageSize - 1);
 
         if (error) {

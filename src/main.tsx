@@ -2,6 +2,10 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
+import { ensureCleanProjectCacheReset } from './utils/projectMigrationReset'
+
+// Wipe stale IndexedDB / localStorage caches from previous Supabase projects on startup
+ensureCleanProjectCacheReset()
 
 // ── Ensure no stale service workers or CacheStorage hold outdated data on mobile or desktop ──
 if (typeof window !== 'undefined') {

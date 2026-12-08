@@ -482,7 +482,7 @@ export async function fetchUserSessions(): Promise<{ records: UserSessionRecord[
     try {
       const { data, error } = await client
         .from('user_sessions')
-        .select('*')
+        .select('id, user_id, user_name, username, role, login_at, last_active_at, logout_at, duration_seconds, is_active')
         .order('login_at', { ascending: false })
         .limit(500);
       if (!error && Array.isArray(data)) {
@@ -686,7 +686,7 @@ export async function fetchActivityLogs(): Promise<{ records: ActivityLogRecord[
     try {
       const { data, error } = await client
         .from('activity_logs')
-        .select('*')
+        .select('id, session_id, user_id, user_name, username, action_type, module, site_code, details, created_at')
         .order('created_at', { ascending: false })
         .limit(1000);
       if (!error && Array.isArray(data)) {

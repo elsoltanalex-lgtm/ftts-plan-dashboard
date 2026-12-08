@@ -42,6 +42,9 @@ const LOCAL_API_BASE = API_BASE;
 // Candidate table names in Supabase (prioritizes active we_records table)
 export const WE_TABLE_CANDIDATES = ['we_records', 'we'] as const;
 
+const WE_RECORD_SELECT_COLS =
+  'id, site_code, "site code", "Exc Sectores", "Sectores", "Exc sector", "Sectore", "Exc Zone", "Zone", "Type", "Site Status", "NLongitude", "NLatitude", data, created_at, updated_at';
+
 export interface APIResponse<T> {
   success: boolean;
   error?: string;
@@ -111,7 +114,7 @@ async function fetchAllRowsFromCandidateTables(): Promise<{ rows: any[]; tableNa
         while (true) {
           let query = client
             .from(table)
-            .select('*')
+            .select(WE_RECORD_SELECT_COLS)
             .range(from, from + pageSize - 1)
             .order('updated_at', { ascending: false })
             .order('created_at', { ascending: false });
@@ -582,7 +585,7 @@ export async function fetchSiteRecord(siteCode: string): Promise<WeRecord | null
         try {
           const { data, error } = await client
             .from(table)
-            .select('*')
+            .select(WE_RECORD_SELECT_COLS)
             .eq('site_code', cleanCode)
             .order('updated_at', { ascending: false })
             .limit(1);
@@ -594,7 +597,7 @@ export async function fetchSiteRecord(siteCode: string): Promise<WeRecord | null
           // Retry by 'site code' column
           const retry = await client
             .from(table)
-            .select('*')
+            .select(WE_RECORD_SELECT_COLS)
             .eq('site code', cleanCode)
             .order('updated_at', { ascending: false })
             .limit(1);
@@ -606,7 +609,7 @@ export async function fetchSiteRecord(siteCode: string): Promise<WeRecord | null
           // Case-insensitive retry if exact casing differed
           const ilikeRetry = await client
             .from(table)
-            .select('*')
+            .select(WE_RECORD_SELECT_COLS)
             .ilike('site_code', cleanCode)
             .order('updated_at', { ascending: false })
             .limit(1);
@@ -961,7 +964,7 @@ export async function saveRecord(
               if (!forceUpdate && !isEditMode) {
                 const { data: fullExisting } = await client
                   .from(table)
-                  .select('*')
+                  .select(WE_RECORD_SELECT_COLS)
                   .eq('id', matchedIds[0])
                   .limit(1);
                 return {

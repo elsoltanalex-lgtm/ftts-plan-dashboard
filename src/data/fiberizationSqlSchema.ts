@@ -1,10 +1,10 @@
 // Complete, idempotent Supabase SQL setup script for the Fiberization & Materials module.
-// Target Supabase Project: https://fzdmdvgmorzifysygkhp.supabase.co
+// Target Supabase Project: https://srqkxzgaijcagseesvej.supabase.co
 // Non-destructive: safe to run multiple times without affecting existing data or other modules.
 
 export const FIBERIZATION_SUPABASE_SQL = `-- ==============================================================================
 -- FIBERIZATION & MATERIALS MODULE — COMPLETE IDEMPOTENT SUPABASE SQL SCHEMA
--- Target Supabase Project: https://fzdmdvgmorzifysygkhp.supabase.co
+-- Target Supabase Project: https://srqkxzgaijcagseesvej.supabase.co
 -- Safe to re-run at any time (preserves FTTS Plan, Availability, and App Users).
 -- ==============================================================================
 

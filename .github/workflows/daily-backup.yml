@@ -27,8 +27,8 @@ jobs:
 
       - name: Run Daily Backup & Email Script
         env:
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://ljwflhbaiszapocyqbqt.supabase.co' }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || 'sb_publishable_5OMbSan1EptgnMGnRQzD8A_k-RY2RD1' }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL || 'https://srqkxzgaijcagseesvej.supabase.co' }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY || 'sb_publishable_BgNVMPzPLryjyIC6lQD13Q_gZrB3VS-' }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           BACKUP_TARGET_EMAIL: 'Elsoltanalex@gmail.com'
           SMTP_HOST: 'smtp.gmail.com'

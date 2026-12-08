@@ -244,7 +244,11 @@ export function useVodafoneAPI() {
         for (const table of VODAFONE_TABLE_CANDIDATES) {
           if (isTableKnownMissing(client, table)) continue;
           try {
-            let query = client.from(table).select('*').limit(5000);
+            const cols =
+              table === 'we_records'
+                ? 'id, site_code, "site code", "Site Status", data, created_at, updated_at'
+                : 'id, site_code, "site code", "Site code", " Site code", central, sector, general_admin, competent_admin, status, classification, "التصنيف", "الملاحظات", "مسئولية التنفيذ", "احدثيات خط الطول", "احدثيات خط العرض", special_target, data, created_at, updated_at';
+            let query = client.from(table).select(cols).limit(5000);
             if (table === 'we_records') {
               query = query.eq('data->>company', 'Vodafone');
             }

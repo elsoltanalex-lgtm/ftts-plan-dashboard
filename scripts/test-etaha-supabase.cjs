@@ -1,9 +1,9 @@
 const { createClient } = require('@supabase/supabase-js');
 
-const url1 = 'https://ljwflhbaiszapocyqbqt.supabase.co';
-const key1 = 'sb_publishable_5OMbSan1EptgnMGnRQzD8A_k-RY2RD1';
-const url2 = 'https://fzdmdvgmorzifysygkhp.supabase.co';
-const key2 = 'sb_publishable_J-ecQDFtFrIXGPP3caANTw_lup9wJay';
+const url1 = 'https://srqkxzgaijcagseesvej.supabase.co';
+const key1 = 'sb_publishable_BgNVMPzPLryjyIC6lQD13Q_gZrB3VS-';
+const url2 = 'https://srqkxzgaijcagseesvej.supabase.co';
+const key2 = 'sb_publishable_BgNVMPzPLryjyIC6lQD13Q_gZrB3VS-';
 
 async function check() {
   const clients = [

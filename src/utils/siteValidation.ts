@@ -50,7 +50,7 @@ export function formatSupabaseSaveError(error: any, siteCode?: string): string {
   const lower = msg.toLowerCase();
 
   if (lower.includes('exceed_egress_quota') || lower.includes('spend caps') || lower.includes('project is restricted')) {
-    return 'تعذر الحفظ في قاعدة البيانات السحابية: مشروع Supabase (fzdmdvgmorzifysygkhp) موقوف حالياً بسبب تجاوز حصة نقل البيانات (exceed_egress_quota). يرجى رفع الحد / إزالة Spend Cap أو ترقية الباقة من لوحة Supabase لاستعادة القراءة والكتابة.';
+    return 'تعذر الحفظ في قاعدة البيانات السحابية: مشروع Supabase (srqkxzgaijcagseesvej) موقوف حالياً بسبب تجاوز حصة نقل البيانات (exceed_egress_quota). يرجى رفع الحد / إزالة Spend Cap أو ترقية الباقة من لوحة Supabase لاستعادة القراءة والكتابة.';
   }
   if (code === '23505' || lower.includes('duplicate key') || lower.includes('unique constraint')) {
     return siteCode
@@ -153,7 +153,7 @@ export function findDuplicateInLocalSites(
 }
 
 /**
- * Live check against Supabase (`https://fzdmdvgmorzifysygkhp.supabase.co`) before inserting a new site
+ * Live check against active Supabase (`https://srqkxzgaijcagseesvej.supabase.co`) before inserting a new site
  */
 export async function checkDuplicateSiteInSupabase(
   module: SiteModuleType,
@@ -254,7 +254,7 @@ export async function checkDuplicateSiteInSupabase(
       // 1. Check dedicated `etaha_records` if created
       const { data, error } = await supabaseFallback
         .from('etaha_records')
-        .select('*')
+        .select('id, code, sector, central, status, classification, data')
         .or(`code.eq.${norm},id.eq.${norm}`)
         .limit(1);
       if (!error && Array.isArray(data) && data.length > 0) {
@@ -295,7 +295,7 @@ export async function checkDuplicateSiteInSupabase(
     } else if (module === 'التحول الرقمي') {
       const { data, error } = await supabaseFallback
         .from('tahawol_records')
-        .select('*')
+        .select('id, code, data')
         .or(`code.eq.${norm},id.eq.${norm}`)
         .limit(1);
       if (!error && Array.isArray(data) && data.length > 0) {

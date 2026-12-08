@@ -286,7 +286,11 @@ export function useEtahaAPI() {
         for (const table of ETAHA_TABLE_CANDIDATES) {
           if (isTableKnownMissing(client, table)) continue;
           try {
-            let query = client.from(table).select('*').limit(5000);
+            const cols =
+              table === 'we_records'
+                ? 'id, site_code, data, created_at, updated_at'
+                : 'id, code, client_name, branch_name, address, sector, governorate, central, status, classification, "التصنيف", "اسم العميل", "اسم الفرع", "العنوان", "المحافظة", "سنترال الربط", project_type, special_target, data, created_at, updated_at';
+            let query = client.from(table).select(cols).limit(5000);
             if (table === 'we_records') {
               query = query.eq('data->>company', 'Availability');
             }

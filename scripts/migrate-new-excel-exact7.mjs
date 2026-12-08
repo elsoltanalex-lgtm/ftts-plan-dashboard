@@ -3,8 +3,8 @@ import fs from 'fs';
 import path from 'path';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = 'https://fzdmdvgmorzifysygkhp.supabase.co';
-const supabaseKey = 'sb_publishable_J-ecQDFtFrIXGPP3caANTw_lup9wJay';
+const supabaseUrl = 'https://srqkxzgaijcagseesvej.supabase.co';
+const supabaseKey = 'sb_publishable_BgNVMPzPLryjyIC6lQD13Q_gZrB3VS-';
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 const newExcelPath = 'C:/Users/Sherif/.gemini/antigravity/brain/9e280e4e-06d4-45b8-9530-dcf868786adb/.user_uploaded/media_1793456796954_812c9229.xlsx';

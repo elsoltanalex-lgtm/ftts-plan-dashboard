@@ -3,8 +3,8 @@ import fs from 'fs';
 import path from 'path';
 import { createClient } from '@supabase/supabase-js';
 
-const supabaseUrl = 'https://fzdmdvgmorzifysygkhp.supabase.co';
-const supabaseKey = 'sb_publishable_J-ecQDFtFrIXGPP3caANTw_lup9wJay';
+const supabaseUrl = 'https://srqkxzgaijcagseesvej.supabase.co';
+const supabaseKey = 'sb_publishable_BgNVMPzPLryjyIC6lQD13Q_gZrB3VS-';
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 function cleanStr(val) {

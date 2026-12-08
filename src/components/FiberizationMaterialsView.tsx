@@ -917,7 +917,7 @@ export const FiberizationMaterialsView: React.FC<FiberizationMaterialsViewProps>
                     <span>سكربت إنشاء جداول Fiberization & Materials في Supabase (Idempotent SQL)</span>
                   </h3>
                   <p className="text-[11px] text-slate-300 mt-0.5">
-                    انسخ السكربت التالي وشغّله مرة واحدة داخل Supabase SQL Editor للمشروع <span className="font-mono text-emerald-300">fzdmdvgmorzifysygkhp</span>. آمن للإعادة ولا يمس FTTS Plan أو Availability.
+                    انسخ السكربت التالي وشغّله مرة واحدة داخل Supabase SQL Editor للمشروع <span className="font-mono text-emerald-300">srqkxzgaijcagseesvej</span>. آمن للإعادة ولا يمس FTTS Plan أو Availability.
                   </p>
                 </div>
                 <button

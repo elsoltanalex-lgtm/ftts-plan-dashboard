@@ -10,9 +10,9 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 
-const rawUrl = process.env.VITE_SUPABASE_URL || 'https://ljwflhbaiszapocyqbqt.supabase.co';
+const rawUrl = process.env.VITE_SUPABASE_URL || 'https://srqkxzgaijcagseesvej.supabase.co';
 const supabaseUrl = rawUrl.replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
-const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_5OMbSan1EptgnMGnRQzD8A_k-RY2RD1';
+const supabaseKey = process.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_BgNVMPzPLryjyIC6lQD13Q_gZrB3VS-';
 
 console.log('⚡ Initializing Supabase client for seeding...');
 console.log('Target URL:', supabaseUrl);

@@ -144,7 +144,7 @@ console.log(`✅ Updated server/data/db.json with ${normalizedRecords.length} re
 
 // 5. Sync to Supabase
 async function uploadToSupabase() {
-  const sb = createClient('https://fzdmdvgmorzifysygkhp.supabase.co', 'sb_publishable_J-ecQDFtFrIXGPP3caANTw_lup9wJay');
+  const sb = createClient('https://srqkxzgaijcagseesvej.supabase.co', 'sb_publishable_BgNVMPzPLryjyIC6lQD13Q_gZrB3VS-');
   
   console.log('Clearing old Supabase we_records...');
   await sb.from('we_records').delete().neq('site_code', '___NEVER___');

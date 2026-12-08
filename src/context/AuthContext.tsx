@@ -432,7 +432,10 @@ async function fetchUsersFromClientBounded(
   // so missing columns, missing tables, or slow connections never hang sequentially.
   const [tableRes, sentinelRes] = await Promise.allSettled([
     withAuthTimeout(
-      client.from(USERS_TABLE_NAME).select('*').limit(500),
+      client
+        .from(USERS_TABLE_NAME)
+        .select('id, username, email, display_name, password, role, sector, allowed_sectors, can_add, can_edit, can_delete, is_active, created_at, updated_at')
+        .limit(500),
       timeoutMs,
       'انتهت مهلة قراءة جدول المستخدمين (app_users).'
     ),

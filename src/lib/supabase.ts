@@ -33,25 +33,25 @@ export function fetchWithTimeout(
   });
 }
 
-// Sanitize URL in case /rest/v1 or trailing slashes are appended
-const rawUrl = (import.meta.env.VITE_SUPABASE_URL || 'https://ljwflhbaiszapocyqbqt.supabase.co').toString().trim();
-export const supabaseUrl = rawUrl.replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '');
-export const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_5OMbSan1EptgnMGnRQzD8A_k-RY2RD1').toString().trim();
+const PRIMARY_SUPABASE_URL = 'https://srqkxzgaijcagseesvej.supabase.co';
+const PRIMARY_SUPABASE_KEY = 'sb_publishable_BgNVMPzPLryjyIC6lQD13Q_gZrB3VS-';
+const isRetiredHost = (u: string) => u.includes('fzdmdvg') || u.includes('ljwflhb');
+
+// Sanitize URL in case /rest/v1 or trailing slashes are appended; guard against stale retired-project Vercel env overrides
+const envUrl = (import.meta.env.VITE_SUPABASE_URL || '').toString().replace(/\/rest\/v1\/?$/, '').replace(/\/+$/, '').trim();
+const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').toString().trim();
+export const supabaseUrl = envUrl && !isRetiredHost(envUrl) ? envUrl : PRIMARY_SUPABASE_URL;
+export const supabaseAnonKey = envUrl && !isRetiredHost(envUrl) && envKey ? envKey : PRIMARY_SUPABASE_KEY;
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   global: { fetch: (input, init) => fetchWithTimeout(input, init) },
 });
 
-// Fallback Supabase client hosting live we_records with full permissions
-export const FALLBACK_SUPABASE_URL = 'https://fzdmdvgmorzifysygkhp.supabase.co';
-export const FALLBACK_SUPABASE_KEY = 'sb_publishable_J-ecQDFtFrIXGPP3caANTw_lup9wJay';
-export const supabaseFallback = createClient(FALLBACK_SUPABASE_URL, FALLBACK_SUPABASE_KEY, {
-  global: { fetch: (input, init) => fetchWithTimeout(input, init) },
-});
-
-// Prioritize the active fallback client hosting live records with full write/read permissions (deduplicated)
-export const supabaseClients =
-  supabaseUrl === FALLBACK_SUPABASE_URL ? [supabaseFallback] : [supabaseFallback, supabase];
+// Unified active client exports (exclusive connection to srqkxzgaijcagseesvej)
+export const FALLBACK_SUPABASE_URL = supabaseUrl;
+export const FALLBACK_SUPABASE_KEY = supabaseAnonKey;
+export const supabaseFallback = supabase;
+export const supabaseClients = [supabase];
 
 /**
  * Validates whether a string is a valid UUID
@@ -128,10 +128,16 @@ export function getClientQuotaRestriction(client: object): string | null {
 const MAX_INLINE_DATA_URL_BYTES = 5 * 1024 * 1024; // 5 MB
 
 /**
- * Compress an image File via HTMLCanvasElement so Base64 fallback stays lightweight & safe for JSONB
+ * Compress an image File client-side before Storage/JSONB upload to minimize Storage and Egress consumption.
  */
-async function compressImageToDataUrl(file: File, maxDim = 1280, quality = 0.72): Promise<string | null> {
-  if (typeof document === 'undefined' || !file.type.startsWith('image/')) return null;
+async function compressImageForUpload(
+  file: File,
+  maxDim = 1280,
+  quality = 0.78
+): Promise<{ uploadTarget: File | Blob; contentType: string; dataUrl: string | null }> {
+  if (typeof document === 'undefined' || !file.type.startsWith('image/') || file.type === 'image/svg+xml') {
+    return { uploadTarget: file, contentType: file.type || 'application/octet-stream', dataUrl: null };
+  }
   try {
     const rawUrl = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
@@ -155,18 +161,29 @@ async function compressImageToDataUrl(file: File, maxDim = 1280, quality = 0.72)
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
+    if (!ctx) return { uploadTarget: file, contentType: file.type, dataUrl: null };
     ctx.drawImage(img, 0, 0, width, height);
-    const compressed = canvas.toDataURL('image/jpeg', quality);
-    return compressed.length <= MAX_INLINE_DATA_URL_BYTES * 1.45 ? compressed : null;
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/jpeg', quality)
+    );
+    if (blob && blob.size > 0 && blob.size < file.size) {
+      return { uploadTarget: blob, contentType: 'image/jpeg', dataUrl };
+    }
+    return { uploadTarget: file, contentType: file.type, dataUrl };
   } catch {
-    return null;
+    return { uploadTarget: file, contentType: file.type || 'application/octet-stream', dataUrl: null };
   }
 }
 
+async function compressImageToDataUrl(file: File, maxDim = 1280, quality = 0.72): Promise<string | null> {
+  const res = await compressImageForUpload(file, maxDim, quality);
+  return res.dataUrl && res.dataUrl.length <= MAX_INLINE_DATA_URL_BYTES * 1.45 ? res.dataUrl : null;
+}
+
 /**
- * Upload a document or image to Supabase Storage with resilient, size-safe fallback.
- * Never throws or blocks saving the parent site record.
+ * Upload a document or image to Supabase Storage with client-side image compression
+ * and resilient size-safe fallback.
  */
 export async function uploadAttachment(
   file: File,
@@ -182,11 +199,19 @@ export async function uploadAttachment(
   metadataOnly?: boolean;
   error?: string;
 }> {
+  // Compress images client-side BEFORE Storage upload to preserve free Storage/Egress quota
+  const prepared = await compressImageForUpload(file, 1280, 0.78);
+  const effectiveSize = prepared.uploadTarget.size || file.size;
+  const effectiveType = prepared.contentType || file.type;
   const timestamp = Date.now();
-  const sanitizedName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const baseSanitized = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const sanitizedName =
+    effectiveType === 'image/jpeg' && !/\.jpe?g$/i.test(baseSanitized)
+      ? `${baseSanitized.replace(/\.[^.]+$/, '')}.jpg`
+      : baseSanitized;
   const filePath = `${folder}/${timestamp}_${sanitizedName}`;
 
-  // 1. Attempt upload to Supabase Storage across deduplicated candidate buckets (prioritizing active fallback client)
+  // 1. Attempt upload to Supabase Storage across deduplicated candidate buckets
   const candidateBuckets = Array.from(new Set([bucket, 'site-attachments', 'documents', 'attachments', 'public']));
   let lastStorageError = '';
   for (const client of supabaseClients) {
@@ -207,8 +232,9 @@ export async function uploadAttachment(
       try {
         const uploadPromise = client.storage
           .from(b)
-          .upload(filePath, file, {
-            cacheControl: '3600',
+          .upload(filePath, prepared.uploadTarget, {
+            contentType: effectiveType,
+            cacheControl: '31536000',
             upsert: true,
           });
         const timeoutPromise = new Promise<{ data: null; error: Error }>((resolve) =>
@@ -224,8 +250,8 @@ export async function uploadAttachment(
             url: publicData?.publicUrl || '',
             path: data.path,
             fileName: file.name,
-            fileSize: file.size,
-            fileType: file.type,
+            fileSize: effectiveSize,
+            fileType: effectiveType,
           };
         }
         if (error) {
