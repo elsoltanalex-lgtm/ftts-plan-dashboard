@@ -121,7 +121,7 @@ async function fetchAllRowsFromCandidateTables(): Promise<{ rows: any[]; tableNa
 
           // Filter out non-WE modules (Availability, DT, Vodafone, Orange, System chunks) at DB layer
           if (table === 'we_records') {
-            query = query.or('data->>company.is.null,data->>company.eq.WE,data->>company.eq.Telecom Egypt');
+            query = query.or('data->>company.is.null,data->>company.eq.,data->>company.eq.WE,data->>company.eq.we,data->>company.eq.Telecom Egypt');
           }
 
           const { data: pageData, error: pageErr } = await query;
@@ -269,6 +269,8 @@ export function useWeRecords() {
   const [error, setError] = useState<string | null>(null);
   const fetchInFlightRef = useRef<Promise<void> | null>(null);
   const lastFetchedAtRef = useRef<number>(0);
+  const mutationEpochRef = useRef<number>(0);
+  const pendingForcedRefetchRef = useRef<boolean>(false);
 
   const fetchRecords = useCallback(async (isBackgroundRefresh = false) => {
     const now = Date.now();
@@ -276,9 +278,13 @@ export function useWeRecords() {
       return;
     }
     if (fetchInFlightRef.current) {
+      if (!isBackgroundRefresh) {
+        pendingForcedRefetchRef.current = true;
+      }
       return fetchInFlightRef.current;
     }
 
+    const requestEpoch = mutationEpochRef.current;
     const run = (async () => {
       setLoading(true);
       setError(null);
@@ -288,6 +294,13 @@ export function useWeRecords() {
 
         // 2. Fetch all live rows from Supabase
         const { rows, error: cloudErr } = await fetchAllRowsFromCandidateTables();
+
+        // If an optimistic add/edit/delete occurred while this fetch was in flight,
+        // avoid clobbering newer local mutations with a pre-mutation cloud snapshot.
+        if (requestEpoch !== mutationEpochRef.current) {
+          pendingForcedRefetchRef.current = true;
+          return;
+        }
 
         if (rows.length > 0) {
           // Filter out deleted codes so deleted sites are never resurrected
@@ -307,27 +320,32 @@ export function useWeRecords() {
 
         if (cloudErr) {
           setError(formatSupabaseSaveError(cloudErr));
+          // 3. Fallback to localStorage only when cloud read errored (offline / quota / network error)
+          const local = loadStoredWeRecords();
+          if (local.length > 0) {
+            const filteredLocal = local.filter((r) => {
+              const c = normalizeSiteCode(r['site code'] || (r as any).site_code);
+              const id = normalizeSiteCode(r._id || (r as any).id);
+              return !deletedCodes.has(c) && !deletedCodes.has(id);
+            });
+            setRecords((prev) => (prev.length > 0 ? prev : filteredLocal));
+            return;
+          }
         }
 
-        // 3. Fallback to localStorage if cloud returned 0 rows (offline / quota / network error)
-        const local = loadStoredWeRecords();
-        if (local.length > 0) {
-          const filteredLocal = local.filter((r) => {
-            const c = normalizeSiteCode(r['site code'] || (r as any).site_code);
-            const id = normalizeSiteCode(r._id || (r as any).id);
-            return !deletedCodes.has(c) && !deletedCodes.has(id);
-          });
-          setRecords((prev) => (prev.length > 0 ? prev : filteredLocal));
-          return;
-        }
-
-        // If both return 0 rows, initialize with empty (Dashboard handles preloaded fallback)
+        // Cloud cleanly returned 0 non-deleted rows: clear any stale local cache so baseline fallback / deletions stay exact
+        saveStoredWeRecords([]);
         setRecords([]);
+        lastFetchedAtRef.current = Date.now();
       } catch (err: any) {
         setError(err?.message || 'خطأ في تحميل البيانات المركزية');
       } finally {
         setLoading(false);
         fetchInFlightRef.current = null;
+        if (pendingForcedRefetchRef.current) {
+          pendingForcedRefetchRef.current = false;
+          void fetchRecords(false);
+        }
       }
     })();
 
@@ -337,6 +355,7 @@ export function useWeRecords() {
 
   // Instant local optimistic update for immediate dashboard/table reflection
   const updateOrAddRecordLocally = useCallback((newOrUpdated: WeRecord) => {
+    mutationEpochRef.current += 1;
     setRecords((prev) => {
       const siteCode = String(newOrUpdated['site code'] || (newOrUpdated as any).site_code || '').trim().toUpperCase();
       const id = String(newOrUpdated._id || (newOrUpdated as any).id || '').trim().toUpperCase();
@@ -360,6 +379,7 @@ export function useWeRecords() {
   }, []);
 
   const removeRecordLocally = useCallback((idOrCode: string) => {
+    mutationEpochRef.current += 1;
     const clean = String(idOrCode || '').trim().toUpperCase();
     setRecords((prev) => {
       const next = prev.filter((r) => {
@@ -373,6 +393,7 @@ export function useWeRecords() {
   }, []);
 
   const removeRecordsLocally = useCallback((idsOrCodes: string[]) => {
+    mutationEpochRef.current += 1;
     const set = new Set(idsOrCodes.map((s) => String(s || '').trim().toUpperCase()));
     setRecords((prev) => {
       const next = prev.filter((r) => {
@@ -494,7 +515,7 @@ export function useWeSiteCodes() {
               .select('id, site_code, "site code"')
               .range(from, from + pageSize - 1);
             if (table === 'we_records') {
-              query = query.or('data->>company.is.null,data->>company.eq.WE,data->>company.eq.Telecom Egypt');
+              query = query.or('data->>company.is.null,data->>company.eq.,data->>company.eq.WE,data->>company.eq.we,data->>company.eq.Telecom Egypt');
             }
             const { data: pageData, error: pageErr } = await query;
 

@@ -45,6 +45,7 @@ import { toFilterArray } from '../utils/filterUtils';
 import { matchesSiteSearchQuery } from '../utils/vodafoneNormalizer';
 import { getSiteCompetentAdmin } from '../data/siteAdminMapping';
 import { useWeRecords, useWeSiteCodes, exportToCSV, deleteRecord, deleteRecordsBulk } from '../hooks/useWeAPI';
+import { mergeWeBaselineAndCloudSites, isElectricalInProgressSite } from '../utils/weSiteMerge';
 import { exportFullDatabaseBackup } from '../utils/backupExportService';
 import {
   getLocalDeletedCodes,
@@ -154,7 +155,13 @@ const initialFilters: FilterState = {
 // Helper: Map a dynamic WeRecord from Supabase to SiteRecord format for dashboard strictly based on Excel
 function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
   const siteCode = String(r[' Site code'] || r['site code'] || r['Site code'] || (r as any).Site_code || (r as any).site_code || `SITE-${index + 1}`).trim();
-  const rawTasneefInput = String(r['التصنيف'] || '').replace(/\s+/g, ' ').trim();
+  const statusCandidate = String(r['Site Status'] || (r as any)['حالة الموقع'] || '').trim();
+  const rawTasneefInput = String(
+    r['التصنيف'] ||
+    (r as any).classification ||
+    (isClassificationValue(statusCandidate) ? statusCandidate : '') ||
+    ''
+  ).replace(/\s+/g, ' ').trim();
   const normTasneef = rawTasneefInput.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
   const isRetiredCivilDone =
     normTasneef === 'تم مدني' ||
@@ -260,7 +267,9 @@ function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
     documentName: r['المستند'] || '',
     specialTarget: isWeSpecialTarget(r),
     special_target: isWeSpecialTarget(r),
-    rawRecord: isRetiredCivilDone ? { ...r, 'التصنيف': 'جاري كهربي', classification: 'جاري كهربي' } : r,
+    rawRecord: isRetiredCivilDone
+      ? { ...r, 'التصنيف': 'جاري كهربي', classification: 'جاري كهربي' }
+      : (rawTasneef ? { ...r, 'التصنيف': rawTasneef, classification: rawTasneef } : r),
   };
 }
 
@@ -447,7 +456,7 @@ export const Dashboard: React.FC = () => {
   );
 
   // Instant handler for adding/editing records with immediate local state reflection
-  const handleWeRecordSaved = useCallback((savedRecord: WeRecord) => {
+  const handleWeRecordSaved = useCallback(async (savedRecord: WeRecord) => {
     const recordToSave = { ...savedRecord };
     if (user && !hasGlobalAccess && user.sector && user.sector !== 'ALL') {
       const check = checkMutationPermission('edit', recordToSave);
@@ -463,18 +472,17 @@ export const Dashboard: React.FC = () => {
     const code = recordToSave['site code'] || (recordToSave as any).site_code;
     if (code) {
       addCodeLocally(code);
-      removeCloudDeletedCode(code);
       setDeletedSiteCodes((prev) => {
         const next = new Set(prev);
         next.delete(String(code).trim().toUpperCase());
         persistDeletedSiteCodes(next);
         return next;
       });
+      await removeCloudDeletedCode(code);
     }
-    // Background cloud sync
-    refetchWeRecords();
-    refetchWeCodes();
-    setToastMessage(`تم حفظ بيانات الموقع (${code || ''}) بنجاح في قاعدة البيانات ✅`);
+    setToastMessage(`تم حفظ بيانات الموقع (${code || ''}) بنجاح في قاعدة البيانات وتحديث الموقف العام ✅`);
+    // Background cloud sync after deleted-code cleanup finishes so refetch cannot race
+    await Promise.all([refetchWeRecords(), refetchWeCodes()]);
   }, [user, hasGlobalAccess, checkMutationPermission, updateOrAddRecordLocally, addCodeLocally, refetchWeRecords, refetchWeCodes]);
 
   // Robust deletion handler with immediate optimistic removal & Supabase delete
@@ -747,26 +755,15 @@ export const Dashboard: React.FC = () => {
     refetchWeCodes,
   ]);
 
-  // Convert live Supabase WE records to SiteRecord format
+  // Convert live Supabase WE records merged on top of WE_EXCEL_SITES baseline so adding/updating
+  // single cloud records increments live counts without dropping remaining baseline WE sites.
   const liveWeSites = useMemo<SiteRecord[]>(() => {
-    let baseSites: SiteRecord[] = [];
-    if (weCentralRecords && weCentralRecords.length > 0) {
-      baseSites = weCentralRecords
-        .filter((r) => {
-          const sc = String(r['site code'] || (r as any).site_code || '').trim().toUpperCase();
-          const id = String(r._id || (r as any).id || '').trim().toUpperCase();
-          return !isSystemSyncRecord(sc, id);
-        })
-        .map((r, i) => mapWeRecordToSiteRecord(r, i));
-    } else {
-      baseSites = WE_EXCEL_SITES;
-    }
-    if (deletedSiteCodes.size === 0) return baseSites;
-    return baseSites.filter((s) => {
-      const c = String(s.siteCode || '').trim().toUpperCase();
-      const id = String(s.id || '').trim().toUpperCase();
-      return !deletedSiteCodes.has(c) && !deletedSiteCodes.has(id);
-    });
+    return mergeWeBaselineAndCloudSites(
+      WE_EXCEL_SITES,
+      weCentralRecords || [],
+      deletedSiteCodes,
+      mapWeRecordToSiteRecord
+    );
   }, [weCentralRecords, deletedSiteCodes]);
 
   // Combined FTTS dataset: WE (1029 sites) + Vodafone (699 sites) + Orange (480 sites) = Total FTTS Plan (2208 sites)
@@ -960,8 +957,11 @@ export const Dashboard: React.FC = () => {
   const authorizedWeCodes = useMemo(() => {
     if (!user) return [];
     if (hasGlobalAccess) {
-      if (weCentralCodes && weCentralCodes.length > 0) return weCentralCodes;
-      return [...new Set(liveWeSites.map((s) => s.siteCode).filter(Boolean))].sort();
+      const merged = new Set<string>(liveWeSites.map((s) => s.siteCode).filter(Boolean));
+      (weCentralCodes || []).forEach((c) => {
+        if (c) merged.add(c);
+      });
+      return Array.from(merged).sort();
     }
     return [...new Set(authorizedWeSites.map((s) => s.siteCode).filter(Boolean))].sort();
   }, [weCentralCodes, liveWeSites, authorizedWeSites, user, hasGlobalAccess]);
@@ -1040,16 +1040,10 @@ export const Dashboard: React.FC = () => {
             }
           }
           if (fs === 'جاري كهربي') {
-            if (siteCat !== 'جاري العمل') return false;
-            const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
-            const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
-            return rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب');
+            return siteCat === 'جاري العمل' && isElectricalInProgressSite(site);
           }
           if (fs === 'جاري مدني') {
-            if (siteCat !== 'جاري العمل') return false;
-            const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
-            const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
-            return !(rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب'));
+            return siteCat === 'جاري العمل' && !isElectricalInProgressSite(site);
           }
           if (fs === 'متعذرات' || fs === 'متعذر') {
             return siteCat === 'متعذر' || siteStatus === 'متعذرات' || siteStatus === 'متعذر' || siteCls === 'متعذرات' || siteCls === 'متعذر';
@@ -1109,14 +1103,10 @@ export const Dashboard: React.FC = () => {
         const rawCls = String(site.classification || site.rawRecord?.['التصنيف'] || site.rawRecord?.['التصنيف (مدني)'] || '').trim();
         const matchCls = activeClassifications.some((fc) => {
           if (fc === 'جاري كهربي') {
-            if (siteCat !== 'جاري العمل') return false;
-            const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
-            return rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب');
+            return siteCat === 'جاري العمل' && isElectricalInProgressSite(site);
           }
           if (fc === 'جاري مدني') {
-            if (siteCat !== 'جاري العمل') return false;
-            const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
-            return !(rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب'));
+            return siteCat === 'جاري العمل' && !isElectricalInProgressSite(site);
           }
           if (fc === 'متعذرات' || fc === 'متعذر') {
             return siteCat === 'متعذر' || rawCls === 'متعذرات' || rawCls === 'متعذر';
@@ -1215,9 +1205,7 @@ export const Dashboard: React.FC = () => {
         } else if (category === 'تم مدني') {
           category = 'جاري كهربي';
         } else if (category === 'جاري العمل') {
-          const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
-          const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
-          category = rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب') ? 'جاري كهربي' : 'جاري مدني';
+          category = isElectricalInProgressSite(site) ? 'جاري كهربي' : 'جاري مدني';
         } else if (isOrangeView && category === 'متعذر') {
           category = 'متعذرات';
         }
@@ -1451,9 +1439,7 @@ export const Dashboard: React.FC = () => {
         } else if (category === 'تم مدني') {
           category = 'جاري كهربي';
         } else if (category === 'جاري العمل') {
-          const rawCls = String(site.classification || site.status || site.rawRecord?.['التصنيف'] || '').trim();
-          const elecCls = String(site.electricalClassification || site.rawRecord?.['التصنيف (كهربي)'] || '').trim();
-          category = rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب') ? 'جاري كهربي' : 'جاري مدني';
+          category = isElectricalInProgressSite(site) ? 'جاري كهربي' : 'جاري مدني';
         } else if (isOrangeView && category === 'متعذر') {
           category = 'متعذرات';
         }
@@ -1650,16 +1636,10 @@ export const Dashboard: React.FC = () => {
       const cat = getSiteClassification(s);
       if (targetStatus === 'جاري كهربي') {
         if (cat === 'تم مدني') return true;
-        if (cat !== 'جاري العمل') return false;
-        const rawCls = String(s.classification || s.status || s.rawRecord?.['التصنيف'] || '').trim();
-        const elecCls = String(s.electricalClassification || s.rawRecord?.['التصنيف (كهربي)'] || '').trim();
-        return rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب');
+        return cat === 'جاري العمل' && isElectricalInProgressSite(s);
       }
       if (targetStatus === 'جاري مدني') {
-        if (cat !== 'جاري العمل') return false;
-        const rawCls = String(s.classification || s.status || s.rawRecord?.['التصنيف'] || '').trim();
-        const elecCls = String(s.electricalClassification || s.rawRecord?.['التصنيف (كهربي)'] || '').trim();
-        return !(rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب'));
+        return cat === 'جاري العمل' && !isElectricalInProgressSite(s);
       }
       return cat === targetStatus;
     });
@@ -1754,12 +1734,7 @@ export const Dashboard: React.FC = () => {
     const civilDoneSites = kpiScopeSites.filter((s) => getSiteClassification(s) === 'تم مدني').length;
     const inProgressList = kpiScopeSites.filter((s) => getSiteClassification(s) === 'جاري العمل');
     const inProgressSites = inProgressList.length;
-    const isElectricalSite = (s: SiteRecord) => {
-      const rawCls = String(s.classification || s.status || s.rawRecord?.['التصنيف'] || '').trim();
-      const elecCls = String(s.electricalClassification || s.rawRecord?.['التصنيف (كهربي)'] || '').trim();
-      return rawCls.includes('كهرب') || elecCls.includes('جاري العمل كهرب');
-    };
-    const inProgressElectricalSites = inProgressList.filter(isElectricalSite).length;
+    const inProgressElectricalSites = inProgressList.filter(isElectricalInProgressSite).length;
     const inProgressCivilSites = inProgressSites - inProgressElectricalSites;
     const surveySites = kpiScopeSites.filter((s) => getSiteClassification(s) === 'جاري المعاينة').length;
     const permitsSites = kpiScopeSites.filter((s) => getSiteClassification(s) === 'جاري تصريح').length;
