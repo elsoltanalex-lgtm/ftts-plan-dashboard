@@ -52,6 +52,12 @@ export function formatSupabaseSaveError(error: any, siteCode?: string): string {
   if (lower.includes('exceed_egress_quota') || lower.includes('spend caps') || lower.includes('project is restricted')) {
     return 'تعذر الحفظ في قاعدة البيانات السحابية: مشروع Supabase (srqkxzgaijcagseesvej) موقوف حالياً بسبب تجاوز حصة نقل البيانات (exceed_egress_quota). يرجى رفع الحد / إزالة Spend Cap أو ترقية الباقة من لوحة Supabase لاستعادة القراءة والكتابة.';
   }
+  if (code === 'PGRST205' || lower.includes('could not find the table') || lower.includes('schema cache')) {
+    return 'تعذر الحفظ في قاعدة البيانات السحابية: الجداول لم تُنشأ بعد في مشروع Supabase (srqkxzgaijcagseesvej) — يرجى تشغيل ملف supabase_schema.sql مرة واحدة في SQL Editor لاستعادة الجداول وتحديث Schema Cache.';
+  }
+  if (lower.includes('bucket not found') || code === 'NoSuchBucket') {
+    return 'تعذر رفع المرفق: حاوية التخزين (Storage Bucket: site-attachments) غير منشأة بعد في مشروع Supabase (srqkxzgaijcagseesvej) — يرجى تشغيل supabase_schema.sql لإنشائها تلقائياً.';
+  }
   if (code === '23505' || lower.includes('duplicate key') || lower.includes('unique constraint')) {
     return siteCode
       ? `تعذر تسجيل الموقع بسبب تكرار الكود (${siteCode}) في قاعدة البيانات`
