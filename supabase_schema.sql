@@ -279,9 +279,11 @@ CREATE POLICY "Allow public read etaha_records" ON public.etaha_records FOR SELE
 DROP POLICY IF EXISTS "Allow public insert etaha_records" ON public.etaha_records;
 CREATE POLICY "Allow public insert etaha_records" ON public.etaha_records FOR INSERT WITH CHECK (true);
 
-DROP POLICY IF EXISTS "Allow public update etaha_records" ON public.etaha_records FOR UPDATE USING (true);
+DROP POLICY IF EXISTS "Allow public update etaha_records" ON public.etaha_records;
+CREATE POLICY "Allow public update etaha_records" ON public.etaha_records FOR UPDATE USING (true);
 
-DROP POLICY IF EXISTS "Allow public delete etaha_records" ON public.etaha_records FOR DELETE USING (true);
+DROP POLICY IF EXISTS "Allow public delete etaha_records" ON public.etaha_records;
+CREATE POLICY "Allow public delete etaha_records" ON public.etaha_records FOR DELETE USING (true);
 
 -- ==============================================================================
 -- 4B. DIGITAL TRANSFORMATION TABLE (public.tahawol_records)
