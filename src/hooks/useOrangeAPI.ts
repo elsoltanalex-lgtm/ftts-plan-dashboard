@@ -573,9 +573,11 @@ export function useOrangeAPI() {
 
       const docUrl = String(record.documentUrl || (record as any).attachmentUrl || '').trim();
       const isInlineDataUrl = docUrl.startsWith('data:');
-      const recordUuid =
+      const existingRowUuid =
         (record._id && isUUID(record._id) ? record._id : null) ||
-        (oldRec?._id && isUUID(oldRec._id) ? oldRec._id : null) ||
+        (oldRec?._id && isUUID(oldRec._id) ? oldRec._id : null);
+      const recordUuid =
+        existingRowUuid ||
         (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : undefined);
@@ -669,14 +671,41 @@ export function useOrangeAPI() {
 
       const buildCloudPayload = (dataObj: OrangeRecord, physicalSiteCode: string, table: string): Record<string, any> => {
         if (table === 'orange_records' || table === 'orange') {
+          const resolvedStatus = toNullableText(dataObj['التصنيف'] || dataObj['التصنيف (مدني)']) || 'جاري المعاينة';
           const p: Record<string, any> = {
             site_code: physicalSiteCode,
             site_name: toNullableText(extractOrangeSiteName(dataObj)),
+            'site code': physicalSiteCode,
+            'Site code': physicalSiteCode,
+            ' Site code': physicalSiteCode,
             sector: toNullableText(dataObj['رئاسة قطاعات التنفيذ'] || dataObj['قطاع التنفيذ']),
             execution_sector: toNullableText(dataObj['قطاع التنفيذ']),
             governorate: toNullableText(dataObj['المحافظه']),
             central: toNullableText(dataObj['سنترال الربط']),
-            status: toNullableText(dataObj['التصنيف'] || dataObj['التصنيف (مدني)']) || 'جاري المعاينة',
+            general_admin: toNullableText(
+              dataObj['الادارة العامة لتنفيذ الشبكات'] ||
+                (dataObj as any)['الادارة العامه'] ||
+                (dataObj as any).general_admin
+            ),
+            competent_admin: toNullableText(
+              dataObj['ادارة التنفيذ الفرعية'] ||
+                (dataObj as any)['الاداره المختصه'] ||
+                (dataObj as any).competent_admin
+            ),
+            status: resolvedStatus,
+            classification: resolvedStatus,
+            'التصنيف': resolvedStatus,
+            'الملاحظات': toNullableText(dataObj['الملاحظات']),
+            'مسئولية التنفيذ': toNullableText(dataObj['مسئولية التنفيذ']),
+            'مستند الموقف': toNullableText((dataObj as any)['مستند الموقف'] || dataObj['المستند']),
+            special_target: Boolean(
+              dataObj.specialTarget ??
+                dataObj.special_target ??
+                (dataObj as any)['specialTarget'] ??
+                (dataObj as any)['special_target'] ??
+                dataObj['سبيشال تارجت'] ??
+                false
+            ),
             data: dataObj,
             updated_at: now,
           };
@@ -711,22 +740,25 @@ export function useOrangeAPI() {
 
       // Persist directly into Supabase (`orange_records` if created, otherwise `we_records` with company='Orange')
       let cloudSaved = false;
-      let confirmedRowId: string | undefined = recordUuid;
+      let confirmedRowId: string | undefined = existingRowUuid || recordUuid;
       let lastCloudError: any = null;
       const physicalCodesToTry = [code, `ORG-${code}`];
       const originalPhysicalCodes = isRenamingCode ? [originalCodeRaw, `ORG-${originalCodeRaw}`] : [];
 
       clientLoop: for (const client of supabaseClients) {
+        if (getClientQuotaRestriction(client)) continue;
         for (const table of ORANGE_TABLE_CANDIDATES) {
+          if (isTableKnownMissing(client, table)) continue;
           // If renaming Site Code, update the existing row in place first (by UUID or original site_code)
           if (isRenamingCode) {
             const renamePayload = buildCloudPayload(cloudDataPrimary, code, table);
+            const { id: _omitRenameId, ...renameUpdatePayload } = renamePayload;
             try {
-              if (recordUuid) {
+              if (existingRowUuid) {
                 const { data: uuidRenameData, error: uuidRenameErr } = await client
                   .from(table)
-                  .update(renamePayload)
-                  .eq('id', recordUuid)
+                  .update(renameUpdatePayload)
+                  .eq('id', existingRowUuid)
                   .select('id, site_code');
                 if (!uuidRenameErr && uuidRenameData && uuidRenameData.length > 0) {
                   cloudSaved = true;
@@ -741,6 +773,7 @@ export function useOrangeAPI() {
                   break clientLoop;
                 }
                 if (uuidRenameErr?.code === 'PGRST205') {
+                  markTableMissing(client, table);
                   lastCloudError = uuidRenameErr;
                   continue;
                 }
@@ -749,7 +782,7 @@ export function useOrangeAPI() {
               for (const origPhys of originalPhysicalCodes) {
                 let renameQuery = client
                   .from(table)
-                  .update(renamePayload)
+                  .update(renameUpdatePayload)
                   .eq('site_code', origPhys);
                 if (table === 'we_records') {
                   renameQuery = renameQuery.eq('data->>company', 'Orange');
@@ -768,6 +801,7 @@ export function useOrangeAPI() {
                   break clientLoop;
                 }
                 if (origRenameErr?.code === 'PGRST205') {
+                  markTableMissing(client, table);
                   lastCloudError = origRenameErr;
                   break;
                 }
@@ -777,13 +811,46 @@ export function useOrangeAPI() {
             }
           }
 
+          // A. Try UPDATE by exact verified Supabase UUID first when editing an existing row
+          let tableNotFound = false;
+          if (existingRowUuid) {
+            const primaryPayload = buildCloudPayload(cloudDataPrimary, code, table);
+            const { id: _omitId, ...updateByUuidPayload } = primaryPayload;
+            try {
+              let uuidQuery = client
+                .from(table)
+                .update(updateByUuidPayload)
+                .eq('id', existingRowUuid);
+              if (table === 'we_records') {
+                uuidQuery = uuidQuery.eq('data->>company', 'Orange');
+              }
+              const { data: uuidData, error: uuidErr } = await uuidQuery.select('id, site_code');
+              if (!uuidErr && uuidData && uuidData.length > 0) {
+                cloudSaved = true;
+                confirmedRowId = uuidData[0]?.id || confirmedRowId;
+                break clientLoop;
+              }
+              if (uuidErr?.code === 'PGRST205') {
+                markTableMissing(client, table);
+                lastCloudError = uuidErr;
+                continue;
+              }
+              if (uuidErr) {
+                lastCloudError = uuidErr;
+              }
+            } catch (err: any) {
+              lastCloudError = err;
+            }
+          }
+
           for (const physicalCode of physicalCodesToTry) {
             const safePayload = buildCloudPayload(cloudDataPrimary, physicalCode, table);
+            const { id: _omitId, ...updateOnlyPayload } = safePayload;
             try {
-              // A. Direct UPDATE scoped to Orange so we never overwrite a WE/Vodafone row
+              // B. Direct UPDATE scoped to Orange so we never overwrite a WE/Vodafone row
               let updateQuery = client
                 .from(table)
-                .update(safePayload)
+                .update(updateOnlyPayload)
                 .eq('site_code', physicalCode);
               if (table === 'we_records') {
                 updateQuery = updateQuery.eq('data->>company', 'Orange');
@@ -796,62 +863,68 @@ export function useOrangeAPI() {
                 break clientLoop;
               }
               if (updateErr?.code === 'PGRST205') {
+                markTableMissing(client, table);
                 lastCloudError = updateErr;
+                tableNotFound = true;
                 break;
               }
-
-              // B. Try UPDATE by exact UUID if this record already had a UUID
-              if (recordUuid) {
-                const { data: uuidData, error: uuidErr } = await client
-                  .from(table)
-                  .update(safePayload)
-                  .eq('id', recordUuid)
-                  .select('id, site_code');
-                if (!uuidErr && uuidData && uuidData.length > 0) {
-                  cloudSaved = true;
-                  confirmedRowId = uuidData[0]?.id || confirmedRowId;
-                  break clientLoop;
-                }
-              }
-
-              // C. UPSERT new row and require returned row confirmation
-              const insertPayload: Record<string, any> = {
-                ...safePayload,
-                created_at: enriched._createdAt || now,
-              };
-
-              let { data: insertData, error: insertErr } = await client
-                .from(table)
-                .upsert([insertPayload], { onConflict: 'id' })
-                .select('id, site_code');
-
-              // Retry with metadata-only payload if large inline Base64 caused a payload error
-              if (insertErr && isInlineDataUrl && insertErr.code !== 'PGRST205' && insertErr.code !== '23505') {
-                const retryPayload = {
-                  ...buildCloudPayload(cloudDataMetadataOnly, physicalCode, table),
-                  created_at: enriched._createdAt || now,
-                };
-                const retryRes = await client
-                  .from(table)
-                  .upsert([retryPayload], { onConflict: 'id' })
-                  .select('id, site_code');
-                insertData = retryRes.data;
-                insertErr = retryRes.error;
-              }
-
-              if (!insertErr && insertData && insertData.length > 0) {
-                cloudSaved = true;
-                confirmedRowId = insertData[0]?.id || confirmedRowId;
-                break clientLoop;
-              }
-
-              if (insertErr) {
-                lastCloudError = insertErr;
-                if (insertErr.code === 'PGRST205') break;
-                if (insertErr.code === '23505') continue; // Try ORG-${code} next
+              if (updateErr) {
+                lastCloudError = updateErr;
               }
             } catch (err: any) {
               lastCloudError = err;
+            }
+          }
+
+          if (tableNotFound) continue;
+
+          // C. UPSERT new row ONLY when creating a new row without an existing Supabase UUID
+          if (!existingRowUuid) {
+            for (const physicalCode of physicalCodesToTry) {
+              const safePayload = buildCloudPayload(cloudDataPrimary, physicalCode, table);
+              try {
+                const insertPayload: Record<string, any> = {
+                  ...safePayload,
+                  created_at: enriched._createdAt || now,
+                };
+
+                let { data: insertData, error: insertErr } = await client
+                  .from(table)
+                  .upsert([insertPayload], { onConflict: 'id' })
+                  .select('id, site_code');
+
+                // Retry with metadata-only payload if large inline Base64 caused a payload error
+                if (insertErr && isInlineDataUrl && insertErr.code !== 'PGRST205' && insertErr.code !== '23505') {
+                  const retryPayload = {
+                    ...buildCloudPayload(cloudDataMetadataOnly, physicalCode, table),
+                    created_at: enriched._createdAt || now,
+                  };
+                  const retryRes = await client
+                    .from(table)
+                    .upsert([retryPayload], { onConflict: 'id' })
+                    .select('id, site_code');
+                  insertData = retryRes.data;
+                  insertErr = retryRes.error;
+                }
+
+                if (!insertErr && insertData && insertData.length > 0) {
+                  cloudSaved = true;
+                  confirmedRowId = insertData[0]?.id || confirmedRowId;
+                  break clientLoop;
+                }
+
+                if (insertErr) {
+                  if (isQuotaError(insertErr)) markClientQuotaRestricted(client, insertErr);
+                  lastCloudError = insertErr;
+                  if (insertErr.code === 'PGRST205') {
+                    markTableMissing(client, table);
+                    break;
+                  }
+                  if (insertErr.code === '23505') continue; // Try ORG-${code} next
+                }
+              } catch (err: any) {
+                lastCloudError = err;
+              }
             }
           }
         }
@@ -872,7 +945,7 @@ export function useOrangeAPI() {
         };
       }
 
-      // Sync confirmed UUID back into local cache & state
+      // Sync confirmed UUID & session timestamp
       if (confirmedRowId && isUUID(confirmedRowId)) {
         const synced = updated.map((r) =>
           normalizeOrangeCodeKey(extractOrangeSiteCode(r)) === codeKey ? { ...r, _id: confirmedRowId } : r
@@ -880,6 +953,7 @@ export function useOrangeAPI() {
         saveStoredOrangeRecords(synced);
         setOrangeRecords(synced);
       }
+      markSessionSynced('orange_records');
 
       logActivity({
         actionType: oldRec ? 'تعديل موقع' : 'إضافة موقع',

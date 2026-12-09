@@ -97,6 +97,9 @@ export function normalizeVodafoneStalledLabel(val: unknown): string {
   ) {
     return 'متعذر';
   }
+  if (trimmed === 'جاري التصاريح') {
+    return 'جاري تصاريح';
+  }
   return trimmed;
 }
 
@@ -115,12 +118,18 @@ export function normalizeVodafoneRecord(raw: any): VodafoneRecord {
     unwrappedNested = cleanNested;
   }
 
+  const hasPostgresRowMetadata =
+    'id' in topWithoutData ||
+    'updated_at' in topWithoutData ||
+    'created_at' in topWithoutData;
+
   const isSupabaseRowWrapper =
     Boolean(unwrappedNested) &&
-    !('التصنيف' in topWithoutData) &&
-    !('classification' in topWithoutData) &&
-    !('general_status' in topWithoutData) &&
-    !('_lastModifiedAt' in topWithoutData);
+    ((hasPostgresRowMetadata && !('_lastModifiedAt' in topWithoutData)) ||
+      (!('التصنيف' in topWithoutData) &&
+        !('classification' in topWithoutData) &&
+        !('general_status' in topWithoutData) &&
+        !('_lastModifiedAt' in topWithoutData)));
 
   const base: Record<string, any> = isSupabaseRowWrapper
     ? { ...topWithoutData, ...unwrappedNested }
@@ -152,7 +161,19 @@ export function normalizeVodafoneRecord(raw: any): VodafoneRecord {
   const central = String(base['سنترال الربط'] ?? base.central ?? base.exchange ?? '').trim();
   const governorate = String(base['المحافظه'] ?? base['المحافظة'] ?? base.governorate ?? '').trim();
   const status = normalizeVodafoneStalledLabel(
-    base['التصنيف'] ?? base.general_status ?? base.status ?? base.classification ?? base['Site Status'] ?? ''
+    (isSupabaseRowWrapper && unwrappedNested
+      ? unwrappedNested['التصنيف'] ||
+      unwrappedNested.general_status ||
+      unwrappedNested.status ||
+      unwrappedNested.classification ||
+      unwrappedNested['Site Status']
+      : '') ||
+    base['التصنيف'] ||
+    base.general_status ||
+    base.status ||
+    base.classification ||
+    base['Site Status'] ||
+    ''
   );
 
   const rawId =
@@ -183,19 +204,19 @@ export function normalizeVodafoneRecord(raw: any): VodafoneRecord {
     ...(governorate ? { 'المحافظه': governorate, governorate } : {}),
     ...(status
       ? {
-          'التصنيف': status,
-          general_status: status,
-          status,
-          classification: status,
-          'Site Status': status,
-          ...(isExplicitCompleted
-            ? {
-                'التصنيف (مدني)': status,
-                'التصنيف (كهربي)': status,
-                'المرحله الكهربيه': status,
-              }
-            : {}),
-        }
+        'التصنيف': status,
+        general_status: status,
+        status,
+        classification: status,
+        'Site Status': status,
+        ...(isExplicitCompleted
+          ? {
+            'التصنيف (مدني)': status,
+            'التصنيف (كهربي)': status,
+            'المرحله الكهربيه': status,
+          }
+          : {}),
+      }
       : {}),
   };
 }
