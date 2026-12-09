@@ -19,7 +19,13 @@ import {
 } from 'lucide-react';
 import type { FilterState, SiteRecord } from '../types/dashboard';
 import { useAuth } from '../context/AuthContext';
-import { getCanonicalSiteSector, toCanonicalSector, normalizeSectorName } from '../utils/sectorPermissions';
+import {
+  toCanonicalSector,
+  normalizeSectorName,
+  getFilterSiteSector,
+  doesSiteMatchFilterSector,
+  normalizeArabicSectorKey,
+} from '../utils/sectorPermissions';
 import {
   normalizeEtahaInternalPath,
   normalizeEtahaDeliveryStatus,
@@ -51,6 +57,7 @@ interface MultiFilterDropdownProps {
   onChange: (val: string[]) => void;
   sitesData: SiteRecord[];
   filterKey: keyof SiteRecord;
+  activeScope?: string;
   disabled?: boolean;
   lockedNote?: string;
 }
@@ -65,6 +72,7 @@ const MultiFilterDropdown: React.FC<MultiFilterDropdownProps> = ({
   onChange,
   sitesData,
   filterKey,
+  activeScope,
   disabled = false,
   lockedNote,
 }) => {
@@ -98,10 +106,7 @@ const MultiFilterDropdown: React.FC<MultiFilterDropdownProps> = ({
     const normTarget = normalizeArabicText(target);
     return sitesData.filter((s) => {
       if (filterKey === 'sector') {
-        const isEtahaOrDtSite =
-          String(s.id || '').startsWith('ETAH-') || String(s.id || '').startsWith('DT-');
-        const siteSec = getCanonicalSiteSector(s, isEtahaOrDtSite);
-        return siteSec === target || normalizeArabicText(siteSec) === normTarget;
+        return doesSiteMatchFilterSector(s, target, activeScope);
       }
       if (filterKey === 'generalAdmin') {
         const val = String(s.generalAdmin || s.rawRecord?.['الادارة العامة المنفذة'] || s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] || s.rawRecord?.['الادارة العامة للتنفيذ'] || s.rawRecord?.['الادارة العامة للمنطقة'] || s.rawRecord?.['الإدارة العامة'] || s.rawRecord?.['الإدارة العامة للتنفيذ'] || '').replace(/\s+/g, ' ').trim();
@@ -410,7 +415,7 @@ export const Filters: React.FC<FiltersProps> = ({
     return count;
   }, [filters, isSectorLocked, isEtaha]);
 
-  // Level 1: Dynamic Sectors strictly from baseSites (deduplicated & normalized)
+  // Level 1: Dynamic Sectors strictly from baseSites (deduplicated & normalized consistently with counter)
   const dynamicSectors = useMemo(() => {
     if (isSectorLocked && userAllowedSectors[0]) {
       const sec = normalizeSectorName(toCanonicalSector(userAllowedSectors[0])) || userAllowedSectors[0];
@@ -425,42 +430,50 @@ export const Filters: React.FC<FiltersProps> = ({
         )
       ).sort((a, b) => a.localeCompare(b, 'ar'));
     }
-    return Array.from(
-      new Set(
-        baseSites
-          .map((s) => {
-            if (isEtaha) {
-              return String(s.executionSector || s.rawRecord?.['قطاع التنفيذ'] || s.sector || '').replace(/\s+/g, ' ').trim();
-            }
-            return getCanonicalSiteSector(s, isEtaha);
-          })
-          .filter((sec) => Boolean(sec) && sec !== 'غير محدد')
-      )
-    ).sort((a, b) => a.localeCompare(b, 'ar'));
-  }, [baseSites, isSectorLocked, hasAllSectorAccess, userAllowedSectors, isEtaha]);
+    const seenByNorm = new Map<string, string>();
+    for (const s of baseSites) {
+      const resolved = getFilterSiteSector(s, activeScope);
+      if (!resolved || resolved === 'غير محدد') continue;
+      const key = normalizeArabicSectorKey(resolved);
+      if (key && !seenByNorm.has(key)) {
+        seenByNorm.set(key, resolved);
+      }
+    }
+    return Array.from(seenByNorm.values()).sort((a, b) => a.localeCompare(b, 'ar'));
+  }, [baseSites, isSectorLocked, hasAllSectorAccess, userAllowedSectors, activeScope]);
 
   // Level 2: Scoped by chosen Sector(s) -> Feeds General Admin
   const sectorScopedSites = useMemo(() => {
     const activeSectors = toFilterArray(filters.sector).map((s) => String(s).replace(/\s+/g, ' ').trim());
     if (activeSectors.length > 0) {
-      return baseSites.filter((s) => {
-        const siteSec = getCanonicalSiteSector(s, isEtaha);
-        const normSec = normalizeArabicText(siteSec);
-        return activeSectors.some((as) => normalizeArabicText(as) === normSec || as === siteSec);
-      });
+      return baseSites.filter((s) =>
+        activeSectors.some((as) => doesSiteMatchFilterSector(s, as, activeScope))
+      );
     }
     return baseSites;
-  }, [baseSites, filters.sector, isEtaha]);
+  }, [baseSites, filters.sector, activeScope]);
 
   // Dynamic General Admins belonging strictly to chosen Sector(s)
   const dynamicGeneralAdmins = useMemo(() => {
-    return Array.from(
-      new Set(
-        sectorScopedSites
-          .map((s) => String(s.generalAdmin || s.rawRecord?.['الادارة العامة المنفذة'] || s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] || s.rawRecord?.['الادارة العامة للتنفيذ'] || s.rawRecord?.['الادارة العامة للمنطقة'] || '').replace(/\s+/g, ' ').trim())
-          .filter(Boolean)
+    const seenByNorm = new Map<string, string>();
+    for (const s of sectorScopedSites) {
+      const ga = String(
+        s.generalAdmin ||
+          s.rawRecord?.['الادارة العامة المنفذة'] ||
+          s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] ||
+          s.rawRecord?.['الادارة العامة للتنفيذ'] ||
+          s.rawRecord?.['الادارة العامة للمنطقة'] ||
+          ''
       )
-    ).sort((a, b) => a.localeCompare(b, 'ar'));
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!ga) continue;
+      const key = normalizeArabicText(ga);
+      if (key && !seenByNorm.has(key)) {
+        seenByNorm.set(key, ga);
+      }
+    }
+    return Array.from(seenByNorm.values()).sort((a, b) => a.localeCompare(b, 'ar'));
   }, [sectorScopedSites]);
 
   // Auto-reset General Admin if chosen sector changes and current general admin is not present in it
@@ -814,6 +827,7 @@ export const Filters: React.FC<FiltersProps> = ({
               onChange={(val) => !isSectorLocked && onChangeFilter('sector', val)}
               sitesData={baseSites}
               filterKey="sector"
+              activeScope={activeScope}
               disabled={isSectorLocked}
               lockedNote={`تم حجب باقي القطاعات - مقيد بقطاع ${user?.sector}`}
             />
@@ -943,6 +957,7 @@ export const Filters: React.FC<FiltersProps> = ({
               onChange={(val) => !isSectorLocked && onChangeFilter('sector', val)}
               sitesData={baseSites}
               filterKey="sector"
+              activeScope={activeScope}
               disabled={isSectorLocked}
               lockedNote={`تم حجب باقي القطاعات - مقيد بقطاع ${user?.sector}`}
             />

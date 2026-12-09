@@ -28,6 +28,64 @@ export const EXECUTION_SECTOR_OPTIONS = [
 export type CanonicalSector = typeof CANONICAL_SECTORS[number];
 
 /**
+ * Normalizes Arabic text for comparison:
+ * - Strips zero-width characters and extra whitespace
+ * - Unifies Alif (أ, إ, آ -> ا), Taa Marbuta (ة -> ه), Yaa (ى -> ي)
+ * - Unifies optional spacing around conjunction "و" (e.g. "إسكندرية والساحل" === "إسكندرية و الساحل")
+ */
+export function normalizeArabicSectorKey(text?: string | null): string {
+  if (!text) return '';
+  return String(text)
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/(\S)\s+و\s+(\S)/g, '$1 و$2')
+    .replace(/(\S)\s+و(\S)/g, '$1 و$2')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+/**
+ * Infers canonical execution sector from a General Administration name
+ * when a record's direct sector field is missing or unmapped.
+ */
+export function inferSectorFromGeneralAdmin(generalAdmin?: string | null): string {
+  const norm = normalizeArabicSectorKey(generalAdmin);
+  if (!norm) return '';
+
+  if (norm.includes('اسكندر') || norm.includes('ساحل') || norm.includes('مطروح')) {
+    return 'إسكندرية و الساحل';
+  }
+  if (
+    norm.includes('شرق الدلتا') ||
+    norm.includes('مدن القناه') ||
+    norm.includes('القناه') ||
+    norm.includes('سيناء') ||
+    norm.includes('سويس') ||
+    norm.includes('اسماعيل') ||
+    norm.includes('الشرقيه')
+  ) {
+    return 'قطاع الشرقية';
+  }
+  if (norm.includes('وسط الدلتا') || norm.includes('غرب الدلتا') || norm.includes('الغربيه')) {
+    return 'قطاع الغربية';
+  }
+  if (norm.includes('قاهره')) {
+    return 'القاهرة الكبرى';
+  }
+  if (norm.includes('جيزه') || norm.includes('اكتوبر')) {
+    return 'قطاع مناطق الجيزة وأكتوبر';
+  }
+  if (norm.includes('صعيد') || norm.includes('جنوب') || norm.includes('اسوان') || norm.includes('اسيوط') || norm.includes('سوهاج')) {
+    return 'المنطقة الجنوبية';
+  }
+  return '';
+}
+
+/**
  * Normalizes FTTS Sector (القطاع) display & storage names into single canonical labels:
  * 1. Alexandria & North Coast variants -> "إسكندرية و الساحل"
  * 2. Eastern Sector variants ("المنطقة الشرقية", "المنطقة الشرقية والغربية", "قطاع الشرقية") -> "قطاع الشرقية"
@@ -70,6 +128,8 @@ export function normalizeSectorName(sector?: string | null): string {
     norm === 'المنطقه الشرقيه والغربيه' ||
     norm === 'المنطقه الشرقيه و الغربيه' ||
     norm === 'تنفيذ شبكات المنطقه الشرقيه والغربيه' ||
+    norm === 'قطاع تنفيذ الشبكات الشرقيه' ||
+    norm === 'قطاع تنفيذ شبكات الشرقيه' ||
     norm === 'تنفيذ الشرقيه' ||
     norm === 'قطاع الشرقيه' ||
     norm === 'قطاعات المنطقه الشرقيه' ||
@@ -81,6 +141,8 @@ export function normalizeSectorName(sector?: string | null): string {
   // 3. Western Sector variants -> "قطاع الغربية"
   if (
     norm === 'قطاع الغربيه' ||
+    norm === 'قطاع تنفيذ شبكات الغربيه' ||
+    norm === 'قطاع تنفيذ الشبكات الغربيه' ||
     norm === 'تنفيذ الغربيه' ||
     norm === 'المنطقه الغربيه' ||
     norm === 'قطاعات المنطقه الغربيه' ||
@@ -174,6 +236,102 @@ export function getCanonicalSiteSector(site: any, isEtahaOrTahawol = false): str
 
   const normalized = normalizeSectorName(chosen);
   return normalized || chosen || 'غير محدد';
+}
+
+/**
+ * Single authoritative sector label resolver for Filter dropdown options, option counts,
+ * and active dashboard table filtering across FTTS, Availability (Etaha), and Digital Transformation (Tahawol).
+ * Ensures option labels, filter counts, and filtered table rows NEVER diverge.
+ */
+export function getFilterSiteSector(site: any, activeScope?: string): string {
+  if (!site || typeof site !== 'object') return 'غير محدد';
+  const raw = (site.rawRecord && typeof site.rawRecord === 'object' ? site.rawRecord : site) as Record<string, any>;
+  const idStr = String(site.id || '').trim().toUpperCase();
+  const isEtahaScope =
+    activeScope === 'ETAHA' ||
+    activeScope === 'AVAILABILITY' ||
+    idStr.startsWith('ETAH-');
+  const isTahawolScope =
+    activeScope === 'TAHAWOL' ||
+    idStr.startsWith('DT-');
+
+  const generalAdminRaw = String(
+    site.generalAdmin ||
+      raw['الادارة العامة المنفذة'] ||
+      raw['الادارة العامة لتنفيذ الشبكات'] ||
+      raw['الادارة العامة للتنفيذ'] ||
+      raw['الادارة العامة للمنطقة'] ||
+      raw['الإدارة العامة'] ||
+      raw['الإدارة العامة للتنفيذ'] ||
+      ''
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (isEtahaScope) {
+    const etahaSec = String(
+      site.executionSector ||
+        raw['قطاع التنفيذ'] ||
+        site.sector ||
+        raw['القطاعات'] ||
+        raw['رئاسة القطاعات'] ||
+        raw['رئاسة قطاعات التنفيذ'] ||
+        raw['القطاع'] ||
+        ''
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (etahaSec && etahaSec !== 'غير محدد') return etahaSec;
+    return inferSectorFromGeneralAdmin(generalAdminRaw) || 'غير محدد';
+  }
+
+  if (isTahawolScope) {
+    const dtSec = String(
+      site.executionSector ||
+        raw['قطاع التنفيذ'] ||
+        site.sector ||
+        raw['رئاسة القطاعات'] ||
+        raw['القطاعات'] ||
+        raw['القطاع'] ||
+        ''
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if ((site._preserveExactSector || raw._preserveExactSector) && dtSec) {
+      return dtSec;
+    }
+
+    if (dtSec && dtSec !== 'غير محدد') {
+      return normalizeSectorName(dtSec) || dtSec;
+    }
+    return inferSectorFromGeneralAdmin(generalAdminRaw) || 'غير محدد';
+  }
+
+  const resolved = getCanonicalSiteSector(site, false);
+  if (resolved && resolved !== 'غير محدد') return resolved;
+  return inferSectorFromGeneralAdmin(generalAdminRaw) || 'غير محدد';
+}
+
+export function doesSiteMatchFilterSector(
+  site: any,
+  targetSector: string,
+  activeScope?: string
+): boolean {
+  const targetClean = String(targetSector || '').replace(/\s+/g, ' ').trim();
+  if (!targetClean) return true;
+  const siteSec = getFilterSiteSector(site, activeScope);
+  if (siteSec === targetClean) return true;
+  if (normalizeArabicSectorKey(siteSec) === normalizeArabicSectorKey(targetClean)) {
+    return true;
+  }
+  const canonSite = normalizeSectorName(siteSec);
+  const canonTarget = normalizeSectorName(targetClean);
+  return Boolean(
+    canonSite &&
+      canonTarget &&
+      normalizeArabicSectorKey(canonSite) === normalizeArabicSectorKey(canonTarget)
+  );
 }
 
 /**

@@ -38,7 +38,7 @@ import {
   getUserAllowedSectors,
   toCanonicalSector,
   normalizeSectorName,
-  getCanonicalSiteSector,
+  doesSiteMatchFilterSector,
 } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { toFilterArray } from '../utils/filterUtils';
@@ -1060,12 +1060,9 @@ export const Dashboard: React.FC = () => {
 
       // 4. Sector Multi-Select Filter
       if (activeSectors.length > 0) {
-        const isEtahaOrTahawol = activeScope === 'ETAHA' || activeScope === 'AVAILABILITY' || activeScope === 'TAHAWOL';
-        const siteSec = getCanonicalSiteSector(site, isEtahaOrTahawol);
-        const normSiteSec = normalizeArabicText(siteSec);
-        const matchSector = activeSectors.some((sec) => {
-          return normalizeArabicText(sec) === normSiteSec || sec === siteSec;
-        });
+        const matchSector = activeSectors.some((sec) =>
+          doesSiteMatchFilterSector(site, sec, activeScope)
+        );
         if (!matchSector) return false;
       }
 
@@ -1269,12 +1266,9 @@ export const Dashboard: React.FC = () => {
       if (filters.expectedDate && site.expectedDate > filters.expectedDate) return false;
       // 3. Sector Multi-Select Filter
       if (activeSectors.length > 0) {
-        const isEtahaOrTahawol = activeScope === 'ETAHA' || activeScope === 'AVAILABILITY' || activeScope === 'TAHAWOL';
-        const siteSec = getCanonicalSiteSector(site, isEtahaOrTahawol);
-        const normSiteSec = normalizeArabicText(siteSec);
-        const matchSector = activeSectors.some((sec) => {
-          return normalizeArabicText(sec) === normSiteSec || sec === siteSec;
-        });
+        const matchSector = activeSectors.some((sec) =>
+          doesSiteMatchFilterSector(site, sec, activeScope)
+        );
         if (!matchSector) return false;
       }
       // 4. General Admin Multi-Select Filter
