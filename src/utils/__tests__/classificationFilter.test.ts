@@ -81,6 +81,33 @@ describe('Classification filter Arabic normalization, deduplication, and counts'
     expect(sites.filter((s) => doesSiteMatchClassificationFilter(s, cancelBucket!.value))).toHaveLength(2);
   });
 
+  it('excludes distorted WE fiber spellings ("تم التشغيل فيبر" / "فبر" / missing alif) and keeps only "تم التشغيل فايبر" with full combined count 42', () => {
+    const weFiberSites: SiteRecord[] = [
+      ...Array.from({ length: 13 }, (_, i) => makeSite(`WE-FA-${i + 1}`, 'WE', 'تم التشغيل فايبر')),
+      ...Array.from({ length: 26 }, (_, i) => makeSite(`WE-FI-${i + 1}`, 'WE', 'تم التشغيل فيبر')),
+      makeSite('WE-FI-27', 'WE', 'تم تشغيل فيبر'),
+      makeSite('WE-FI-28', 'WE', 'تم التشغيل فبر'),
+      makeSite('WE-FI-29', 'WE', 'تم التشغيل فائبر'),
+      makeSite('WE-OTHER', 'WE', 'معوقات'),
+    ];
+
+    const options = buildClassificationOptions(weFiberSites);
+    expect(options).toEqual(['تم التشغيل فايبر', 'معوقات']);
+    expect(options).not.toContain('تم التشغيل فيبر');
+    expect(options).not.toContain('تم التشغيل فبر');
+
+    const withCounts = buildClassificationOptionsWithCounts(weFiberSites);
+    const fiberOpt = withCounts.find((o) => o.value === 'تم التشغيل فايبر');
+    expect(fiberOpt).toEqual({
+      value: 'تم التشغيل فايبر',
+      key: 'تم التشغيل فايبر',
+      count: 42,
+    });
+
+    const filtered = weFiberSites.filter((s) => doesSiteMatchClassificationFilter(s, 'تم التشغيل فايبر'));
+    expect(filtered).toHaveLength(42);
+  });
+
   it('preserves Vodafone "متعذر", WE "جاري كهربي"/"جاري مدني", and Orange rollups without splitting counts', () => {
     const sites: SiteRecord[] = [
       makeSite('VDF-1', 'Vodafone', 'متعذر'),

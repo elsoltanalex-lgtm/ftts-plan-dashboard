@@ -37,8 +37,24 @@ export function normalizeArabicClassificationText(val?: unknown): string {
 }
 
 /**
+ * Detects "تم التشغيل فايبر" and its misspelled/distorted variants without the proper alif in "فايبر"
+ * (such as "تم التشغيل فيبر", "تم تشغيل فيبر", "تم التشغيل فبر", "تم التشغيل فائبر", etc.).
+ */
+export function isFiberOperationClassification(val?: unknown): boolean {
+  const norm = normalizeArabicClassificationText(val);
+  if (!norm) return false;
+  if (norm === 'فيبر' || norm === 'فايبر' || norm === 'مشغل') return true;
+  if (norm.includes('فايبر') || norm.includes('فيبر')) return true;
+  if ((norm.includes('تشغيل') || norm.includes('تم تشغيل')) && /ف[اأإآ\s]?[يئ]?بر/.test(norm)) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Canonical grouping key so spelling variants like "جاري تصاريح", "جارى تصاريح",
- * "جاري  تصاريح", and "جاري التصاريح" merge into a single bucket.
+ * "جاري  تصاريح", "جاري التصاريح", and "تم التشغيل فيبر" / "تم التشغيل فايبر"
+ * merge into a single bucket.
  */
 export function getClassificationGroupingKey(val?: unknown): string {
   const norm = normalizeArabicClassificationText(val);
@@ -46,11 +62,15 @@ export function getClassificationGroupingKey(val?: unknown): string {
   if (norm === 'جاري تصاريح' || norm === 'جاري التصاريح') {
     return 'جاري تصاريح';
   }
+  if (isFiberOperationClassification(norm)) {
+    return 'تم التشغيل فايبر';
+  }
   return norm;
 }
 
 const CANONICAL_DISPLAY_BY_KEY: Record<string, string> = {
   'جاري تصاريح': 'جاري تصاريح',
+  'تم التشغيل فايبر': 'تم التشغيل فايبر',
   'جاري المعاينه': 'جاري المعاينة',
   'جاري العمل كهربي': 'جاري العمل كهربي',
   'جاري العمل مدني': 'جاري العمل مدني',
@@ -100,6 +120,9 @@ export function resolveSiteFilterClassificationLabel(site: SiteRecord): string {
   }
 
   if (site.company === 'WE') {
+    if (isFiberOperationClassification(norm)) {
+      return 'تم التشغيل فايبر';
+    }
     if (norm === 'تم مدني' || norm.includes('تم مدني') || (norm.includes('مدن') && norm.startsWith('تم') && !norm.includes('انتهاء'))) {
       return 'جاري كهربي';
     }
@@ -204,5 +227,8 @@ export function doesSiteMatchClassificationFilter(
     );
   }
 
-  return resolvedKey === targetKey || rawKey === targetKey || siteCatKey === targetKey;
+  return (
+    resolvedKey === targetKey ||
+    (site.company !== 'Orange' && (rawKey === targetKey || siteCatKey === targetKey))
+  );
 }
