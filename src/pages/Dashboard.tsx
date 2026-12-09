@@ -43,6 +43,11 @@ import {
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { toFilterArray } from '../utils/filterUtils';
 import { matchesSiteSearchQuery } from '../utils/vodafoneNormalizer';
+import {
+  doesSiteMatchClassificationFilter,
+  getClassificationGroupingKey,
+  normalizeArabicClassificationText,
+} from '../utils/classificationFilter';
 import { getSiteCompetentAdmin } from '../data/siteAdminMapping';
 import { useWeRecords, useWeSiteCodes, exportToCSV, deleteRecord, deleteRecordsBulk } from '../hooks/useWeAPI';
 import { mergeWeBaselineAndCloudSites, isElectricalInProgressSite } from '../utils/weSiteMerge';
@@ -1046,6 +1051,10 @@ export const Dashboard: React.FC = () => {
             return siteCat === 'متعذر' || siteStatus === 'متعذرات' || siteStatus === 'متعذر' || siteCls === 'متعذرات' || siteCls === 'متعذر';
           }
           if (siteCat === fs || siteStatus === fs || siteCls === fs) return true;
+          const fsKey = getClassificationGroupingKey(fs);
+          if (fsKey && (getClassificationGroupingKey(siteCat) === fsKey || getClassificationGroupingKey(siteStatus) === fsKey || getClassificationGroupingKey(siteCls) === fsKey)) {
+            return true;
+          }
           if (fs === 'المكتمل' || fs === 'Completed') return isClassificationCompleted(siteCat);
           if (fs === 'متعذر / معوقات' || fs === 'Blocked / On Hold') return isClassificationBlocked(siteCat);
           return false;
@@ -1094,27 +1103,21 @@ export const Dashboard: React.FC = () => {
       // 8. Classification Multi-Select Filter
       if (activeClassifications.length > 0) {
         const siteCat = getSiteClassification(site);
-        const rawCls = String(site.classification || site.rawRecord?.['التصنيف'] || site.rawRecord?.['التصنيف (مدني)'] || '').trim();
-        const matchCls = activeClassifications.some((fc) => {
-          if (fc === 'جاري كهربي') {
-            return siteCat === 'جاري العمل' && isElectricalInProgressSite(site);
-          }
-          if (fc === 'جاري مدني') {
-            return siteCat === 'جاري العمل' && !isElectricalInProgressSite(site);
-          }
-          if (fc === 'متعذرات' || fc === 'متعذر') {
-            return siteCat === 'متعذر' || rawCls === 'متعذرات' || rawCls === 'متعذر';
-          }
-          return siteCat === fc || rawCls === fc;
-        });
+        const matchCls = activeClassifications.some((fc) =>
+          doesSiteMatchClassificationFilter(site, fc, siteCat)
+        );
         if (!matchCls) return false;
       }
 
       // 9. Obstacle Reason Multi-Select Filter
       if (activeObstacles.length > 0) {
-        const rawObs = String(site.obstacleReason || site.rawRecord?.['اسباب التعّذر'] || site.rawRecord?.['اسباب التعذر'] || site.rawRecord?.['نوع المعوق المدني'] || site.rawRecord?.['الملاحظات'] || '').trim();
+        const rawObs = String(site.obstacleReason || site.rawRecord?.['اسباب التعّذر'] || site.rawRecord?.['اسباب التعذر'] || site.rawRecord?.['نوع المعوق المدني'] || site.rawRecord?.['الملاحظات'] || '').replace(/\s+/g, ' ').trim();
         const obs = site.company === 'WE' ? normalizeWeObstacleReason(rawObs) : rawObs;
-        if (!activeObstacles.some((ao) => (site.company === 'WE' ? normalizeWeObstacleReason(ao) : ao) === obs)) return false;
+        const normObs = normalizeArabicClassificationText(obs);
+        if (!activeObstacles.some((ao) => {
+          const targetObs = site.company === 'WE' ? normalizeWeObstacleReason(ao) : ao;
+          return targetObs === obs || normalizeArabicClassificationText(targetObs) === normObs;
+        })) return false;
       }
 
       // 10. Quick Site Search Query (Normalized Site Code/Key, Site Name, Central, Sector, Notes)

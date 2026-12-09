@@ -37,6 +37,13 @@ import {
 } from '../data/dashboardData';
 import { toFilterArray } from '../utils/filterUtils';
 import { normalizeArabicText } from '../utils/etahaMetrics';
+import {
+  buildClassificationOptions,
+  cleanDisplayClassificationText,
+  doesSiteMatchClassificationFilter,
+  getClassificationGroupingKey,
+  normalizeArabicClassificationText,
+} from '../utils/classificationFilter';
 
 interface FiltersProps {
   filters: FilterState;
@@ -94,8 +101,10 @@ const MultiFilterDropdown: React.FC<MultiFilterDropdownProps> = ({
   const selectedList = useMemo(() => toFilterArray(value), [value]);
 
   const filteredOptions = useMemo(() => {
+    const normQuery = normalizeArabicClassificationText(searchTerm);
+    if (!normQuery) return options;
     return options.filter((opt) =>
-      opt.toLowerCase().includes(searchTerm.toLowerCase())
+      normalizeArabicClassificationText(opt).includes(normQuery)
     );
   }, [options, searchTerm]);
 
@@ -121,12 +130,13 @@ const MultiFilterDropdown: React.FC<MultiFilterDropdownProps> = ({
         return val === target || normalizeArabicText(val) === normTarget;
       }
       if (filterKey === 'classification') {
-        const val = String(s.classification || s.rawRecord?.['التصنيف'] || s.rawRecord?.['التصنيف (مدني)'] || '').trim();
-        return val === target || getSiteClassification(s) === target;
+        return doesSiteMatchClassificationFilter(s, target);
       }
       if (filterKey === 'obstacleReason') {
-        const val = String(s.obstacleReason || s.rawRecord?.['اسباب التعّذر'] || s.rawRecord?.['اسباب التعذر'] || s.rawRecord?.['نوع المعوق المدني'] || s.rawRecord?.['الملاحظات'] || '').trim();
-        return val === target;
+        const val = cleanDisplayClassificationText(
+          s.obstacleReason || s.rawRecord?.['اسباب التعّذر'] || s.rawRecord?.['اسباب التعذر'] || s.rawRecord?.['نوع المعوق المدني'] || s.rawRecord?.['الملاحظات'] || ''
+        );
+        return val === target || normalizeArabicClassificationText(val) === normalizeArabicClassificationText(target);
       }
       if (filterKey === 'externalPath') {
         const val = String(s.externalPath || s.rawRecord?.['المسار الخارجي'] || '').trim();
@@ -459,11 +469,11 @@ export const Filters: React.FC<FiltersProps> = ({
     for (const s of sectorScopedSites) {
       const ga = String(
         s.generalAdmin ||
-          s.rawRecord?.['الادارة العامة المنفذة'] ||
-          s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] ||
-          s.rawRecord?.['الادارة العامة للتنفيذ'] ||
-          s.rawRecord?.['الادارة العامة للمنطقة'] ||
-          ''
+        s.rawRecord?.['الادارة العامة المنفذة'] ||
+        s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] ||
+        s.rawRecord?.['الادارة العامة للتنفيذ'] ||
+        s.rawRecord?.['الادارة العامة للمنطقة'] ||
+        ''
       )
         .replace(/\s+/g, ' ')
         .trim();
@@ -500,15 +510,27 @@ export const Filters: React.FC<FiltersProps> = ({
     return sectorScopedSites;
   }, [sectorScopedSites, filters.generalAdmin]);
 
-  // Dynamic Competent Executing Admins (strictly from table, no hardcoded arrays)
+  // Dynamic Competent Executing Admins (deduplicated by normalized Arabic text)
   const dynamicCompetentAdmins = useMemo(() => {
-    return Array.from(
-      new Set(
-        deptScopedSites
-          .map((s) => String(s.competentAdmin || s.rawRecord?.['ادارة التنفيذ'] || s.rawRecord?.['ادارة التنفيذ الفرعية'] || s.rawRecord?.['إدارة التنفيذ المختصة'] || s.rawRecord?.['المنطقة'] || '').replace(/\s+/g, ' ').trim())
-          .filter(Boolean)
+    const seenByNorm = new Map<string, string>();
+    for (const s of deptScopedSites) {
+      const ca = String(
+        s.competentAdmin ||
+        s.rawRecord?.['ادارة التنفيذ'] ||
+        s.rawRecord?.['ادارة التنفيذ الفرعية'] ||
+        s.rawRecord?.['إدارة التنفيذ المختصة'] ||
+        s.rawRecord?.['المنطقة'] ||
+        ''
       )
-    ).sort((a, b) => a.localeCompare(b, 'ar'));
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (!ca) continue;
+      const key = normalizeArabicText(ca);
+      if (key && !seenByNorm.has(key)) {
+        seenByNorm.set(key, ca);
+      }
+    }
+    return Array.from(seenByNorm.values()).sort((a, b) => a.localeCompare(b, 'ar'));
   }, [deptScopedSites]);
 
   // Auto-reset Competent Admin if no longer valid
@@ -524,71 +546,37 @@ export const Filters: React.FC<FiltersProps> = ({
 
   // Level 4: Classification strictly from active Executing Department
   const competentScopedSites = useMemo(() => {
-    const activeCAs = toFilterArray(filters.competentAdmin).map((c) => String(c).trim());
+    const activeCAs = toFilterArray(filters.competentAdmin).map((c) => String(c).replace(/\s+/g, ' ').trim());
     if (activeCAs.length > 0) {
       return deptScopedSites.filter((s) => {
-        const ca = String(s.competentAdmin || s.rawRecord?.['ادارة التنفيذ الفرعية'] || s.rawRecord?.['إدارة التنفيذ المختصة'] || s.rawRecord?.['المنطقة'] || '').trim();
-        return activeCAs.includes(ca);
+        const ca = String(
+          s.competentAdmin ||
+          s.rawRecord?.['ادارة التنفيذ'] ||
+          s.rawRecord?.['ادارة التنفيذ الفرعية'] ||
+          s.rawRecord?.['إدارة التنفيذ المختصة'] ||
+          s.rawRecord?.['المنطقة'] ||
+          ''
+        )
+          .replace(/\s+/g, ' ')
+          .trim();
+        const normCa = normalizeArabicText(ca);
+        return activeCAs.some((aca) => normalizeArabicText(aca) === normCa || aca === ca);
       });
     }
     return deptScopedSites;
   }, [deptScopedSites, filters.competentAdmin]);
 
-  // Dynamic Classifications strictly from the active parent scope
+  // Dynamic Classifications strictly from the active parent scope (deduplicated via unified Arabic normalization)
   const dynamicClassifications = useMemo(() => {
-    return Array.from(
-      new Set(
-        competentScopedSites
-          .map((s) => {
-            const rawCls = String(s.classification || s.rawRecord?.['التصنيف'] || s.rawRecord?.['التصنيف (مدني)'] || '').trim();
-            // Vodafone uses "متعذر" as its sole canonical stalled label (eliminate "متعذرات" duplicate option)
-            if (s.company === 'Vodafone' && (rawCls === 'متعذرات' || rawCls === 'متعذر' || rawCls === 'تعذر')) {
-              return 'متعذر';
-            }
-            // WE retires "تم مدني" -> "جاري كهربي" and splits in-progress into "جاري مدني" & "جاري كهربي"
-            if (s.company === 'WE') {
-              const normWe = rawCls.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
-              if (normWe === 'تم مدني' || normWe.includes('تم مدني') || (normWe.includes('مدن') && normWe.startsWith('تم') && !normWe.includes('انتهاء'))) {
-                return 'جاري كهربي';
-              }
-              if (normWe === 'جاري العمل' || normWe === 'جاري خارجي' || normWe === 'جاري العمل مدني') {
-                return 'جاري مدني';
-              }
-              if (normWe === 'جاري العمل كهربي') {
-                return 'جاري كهربي';
-              }
-            }
-            // Orange removes "تم التشغيل" & "تم مدني", splits in-progress into "جاري كهربي" & "جاري مدني", and keeps "متعذرات" unified
-            if (s.company === 'Orange') {
-              const normOrg = rawCls.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
-              if (normOrg.includes('الانتهاء مدني') || normOrg === 'تم مدني' || normOrg.includes('تم مدني')) {
-                return 'جاري كهربي';
-              }
-              if (normOrg.includes('تشغيل') || normOrg.includes('فايبر') || normOrg.includes('فيبر') || normOrg.includes('انتهاء') || normOrg.includes('تسليم')) {
-                return 'تم الانتهاء';
-              }
-              if (normOrg === 'جاري العمل كهربي' || normOrg.includes('كهرب')) {
-                return 'جاري كهربي';
-              }
-              if (normOrg === 'جاري العمل مدني' || normOrg === 'جاري العمل') {
-                return 'جاري مدني';
-              }
-              if (normOrg === 'متعذر' || normOrg === 'متعذرات' || normOrg === 'تعذر') {
-                return 'متعذرات';
-              }
-            }
-            return rawCls;
-          })
-          .filter((c) => Boolean(c) && c !== 'غير محدد')
-      )
-    ).sort((a, b) => a.localeCompare(b, 'ar'));
+    return buildClassificationOptions(competentScopedSites);
   }, [competentScopedSites]);
 
   // Auto-reset Classification if no longer valid
   useEffect(() => {
     const current = toFilterArray(filters.classification);
     if (current.length > 0) {
-      const valid = current.filter((c) => dynamicClassifications.includes(c));
+      const validKeys = new Set(dynamicClassifications.map((dc) => getClassificationGroupingKey(dc)));
+      const valid = current.filter((c) => validKeys.has(getClassificationGroupingKey(c)));
       if (valid.length !== current.length) {
         onChangeFilter('classification', valid.length === 1 ? valid[0] : valid);
       }
@@ -597,36 +585,38 @@ export const Filters: React.FC<FiltersProps> = ({
 
   // Level 5: Delay Reasons (أسباب التعثر) strictly scoped by active Classification
   const classificationScopedSites = useMemo(() => {
-    const activeCls = toFilterArray(filters.classification).map((c) => String(c).trim());
+    const activeCls = toFilterArray(filters.classification).map((c) => cleanDisplayClassificationText(c));
     if (activeCls.length > 0) {
-      return competentScopedSites.filter((s) => {
-        const cls = String(s.classification || s.rawRecord?.['التصنيف'] || s.rawRecord?.['التصنيف (مدني)'] || '').trim();
-        const siteCat = getSiteClassification(s);
-        if (activeCls.includes('جاري كهربي') && siteCat === 'جاري العمل' && cls.includes('كهرب')) return true;
-        if (activeCls.includes('جاري مدني') && siteCat === 'جاري العمل' && !cls.includes('كهرب')) return true;
-        if ((activeCls.includes('متعذرات') || activeCls.includes('متعذر')) && (siteCat === 'متعذر' || cls === 'متعذر' || cls === 'متعذرات')) return true;
-        return activeCls.includes(cls) || activeCls.includes(siteCat);
-      });
+      return competentScopedSites.filter((s) =>
+        activeCls.some((fc) => doesSiteMatchClassificationFilter(s, fc))
+      );
     }
     return competentScopedSites;
   }, [competentScopedSites, filters.classification]);
 
-  // Dynamic Delay Reasons (أسباب التعثر) strictly from matching active records
+  // Dynamic Delay Reasons (أسباب التعثر) strictly from matching active records (deduplicated via Arabic normalization)
   const dynamicObstacleReasons = useMemo(() => {
-    return Array.from(
-      new Set(
-        classificationScopedSites
-          .map((s) => {
-            const raw = String(s.obstacleReason || s.rawRecord?.['اسباب التعّذر'] || s.rawRecord?.['اسباب التعذر'] || s.rawRecord?.['نوع المعوق المدني'] || s.rawRecord?.['الملاحظات'] || '').replace(/\s+/g, ' ').trim();
-            if (s.company === 'WE') {
-              const norm = raw.replace(/[\u064B-\u065F\u0670]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
-              if (norm === 'التصاريح' || norm === 'تصاريح') return 'تصاريح';
-            }
-            return raw;
-          })
-          .filter((r) => Boolean(r) && r !== 'لا يوجد تعذر' && r !== 'تم الانتهاء' && r !== 'لا يوجد')
-      )
-    ).sort((a, b) => a.localeCompare(b, 'ar'));
+    const seenByNorm = new Map<string, string>();
+    for (const s of classificationScopedSites) {
+      let raw = cleanDisplayClassificationText(
+        s.obstacleReason ||
+        s.rawRecord?.['اسباب التعّذر'] ||
+        s.rawRecord?.['اسباب التعذر'] ||
+        s.rawRecord?.['نوع المعوق المدني'] ||
+        s.rawRecord?.['الملاحظات'] ||
+        ''
+      );
+      if (!raw || raw === 'لا يوجد تعذر' || raw === 'تم الانتهاء' || raw === 'لا يوجد') continue;
+      if (s.company === 'WE') {
+        const norm = normalizeArabicClassificationText(raw);
+        if (norm === 'التصاريح' || norm === 'تصاريح') raw = 'تصاريح';
+      }
+      const key = normalizeArabicClassificationText(raw);
+      if (key && !seenByNorm.has(key)) {
+        seenByNorm.set(key, raw);
+      }
+    }
+    return Array.from(seenByNorm.values()).sort((a, b) => a.localeCompare(b, 'ar'));
   }, [classificationScopedSites]);
 
   // Auto-reset Obstacle Reason if no longer valid
