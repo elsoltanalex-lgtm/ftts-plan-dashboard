@@ -52,9 +52,9 @@ export const Header: React.FC<HeaderProps> = ({
   const { user, isAdmin, openLoginModal, openUserManagement, openAuditLog, logout } = useAuth();
 
   return (
-    <header className="pbi-header-banner text-white rounded-2xl shadow-xl p-4 sm:p-5 mb-5 border border-slate-700/60 transition-all">
+    <header className="pbi-header-banner text-white rounded-2xl shadow-xl p-4 sm:p-5 mb-5 border border-slate-700/60 transition-all overflow-hidden">
       {/* ── TOP SECTION: Brand, Scope Status & User Account Controls ── */}
-      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 pb-4 border-b border-white/10">
+      <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 lg:gap-4 pb-4 border-b border-white/10 min-w-0">
 
         {/* Title & Telecom Branding */}
         <div className="flex items-center gap-3.5 shrink-0">
@@ -102,7 +102,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* Center Optical-Fiber Branching Network (Full-Bleed Edge-to-Edge with Zero Side Gaps) */}
-        <div className="hidden md:flex flex-1 items-center justify-center mx-1 lg:mx-3 h-[84px] sm:h-[92px] max-w-[660px] min-w-[260px] pointer-events-none select-none">
+        <div className="hidden md:flex w-full lg:w-auto lg:flex-1 items-center justify-center mx-0 lg:mx-2 h-[80px] sm:h-[88px] max-w-[640px] lg:min-w-[160px] xl:min-w-[240px] pointer-events-none select-none overflow-hidden">
           <div className="w-full h-full bg-[#020714] border border-cyan-500/35 rounded-2xl shadow-[0_0_30px_rgba(6,182,212,0.22),inset_0_0_20px_rgba(1,4,14,0.95)] flex items-center justify-center overflow-hidden relative backdrop-blur-md">
             <svg
               viewBox="0 0 720 140"
@@ -428,13 +428,13 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {/* User Account & Security RBAC Cluster (Single Unified Bar - No Duplication) */}
-        <div className="flex items-center gap-2 flex-wrap self-stretch lg:self-auto justify-end">
+        <div className="flex items-center gap-2 flex-wrap w-full lg:w-auto max-w-full justify-end min-w-0">
           {user ? (
-            <div className="flex items-center gap-2.5 p-2 bg-slate-900/80 rounded-2xl border border-slate-700/80 shadow-inner shrink-0">
-              {/* Column 1: Identity on top, جدول الحسابات directly underneath */}
-              <div className="flex flex-col justify-between gap-1.5 min-w-[142px]">
+            <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-1.5 sm:p-2 bg-slate-900/80 rounded-2xl border border-slate-700/80 shadow-inner w-full sm:w-auto max-w-full min-w-0 overflow-hidden">
+              {/* Column 1: Identity on top, Admin controls directly underneath */}
+              <div className="flex flex-col justify-between gap-1.5 min-w-0 flex-1 sm:flex-initial">
                 {/* User Identity Info */}
-                <div className="flex items-center gap-2 px-1 h-[30px]">
+                <div className="flex items-center gap-2 px-1 min-h-[28px] min-w-0">
                   <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center text-white text-xs font-bold shadow shrink-0">
                     {user.role === 'admin' ? (
                       <ShieldCheck className="w-4 h-4 text-purple-200" />
@@ -444,8 +444,8 @@ export const Header: React.FC<HeaderProps> = ({
                       <Building2 className="w-4 h-4 text-emerald-200" />
                     )}
                   </div>
-                  <div className="text-right leading-tight whitespace-nowrap">
-                    <div className="text-xs font-bold text-white whitespace-nowrap">
+                  <div className="text-right leading-tight min-w-0">
+                    <div className="text-xs font-bold text-white truncate">
                       {user.displayName}
                     </div>
                     <div className="mt-0.5">
@@ -458,7 +458,7 @@ export const Header: React.FC<HeaderProps> = ({
                           👁️ مشاهد فقط (Viewer)
                         </span>
                       ) : (
-                        <span className="text-[10px] font-semibold text-emerald-300 bg-emerald-500/20 px-2 py-0.5 rounded-full border border-emerald-400/30 inline-flex items-center gap-1 whitespace-nowrap shadow-xs">
+                        <span className="text-[10px] font-semibold text-emerald-300 bg-emerald-500/20 px-2 py-0.5 rounded-full border border-emerald-400/30 inline-flex items-center gap-1 whitespace-nowrap shadow-xs max-w-full truncate">
                           ✏️ محرر (Editor){user.sector && user.sector !== 'ALL' ? ` • ${user.sector}` : ''}
                         </span>
                       )}
@@ -468,23 +468,23 @@ export const Header: React.FC<HeaderProps> = ({
 
                 {/* Admin-only User Management & Activity Log Buttons */}
                 {isAdmin && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
                     <button
                       onClick={openUserManagement}
                       id="btn-header-user-management"
-                      className="flex-1 h-[30px] px-2.5 bg-purple-600/35 hover:bg-purple-600/55 text-purple-100 rounded-lg text-[11px] font-bold border border-purple-400/50 transition shadow-xs cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap"
+                      className="flex-1 h-7 px-2 py-1 bg-purple-600/35 hover:bg-purple-600/55 text-purple-100 rounded-lg text-[11px] font-bold border border-purple-400/50 transition shadow-xs cursor-pointer inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap"
                       title="إدارة المستخدمين والصلاحيات وكلمات المرور (Admin Only)"
                     >
-                      <Users className="w-3.5 h-3.5 text-purple-200 shrink-0" />
+                      <Users className="w-3 h-3 text-purple-200 shrink-0" />
                       <span>إدارة المستخدمين</span>
                     </button>
                     <button
                       onClick={openAuditLog}
                       id="btn-header-audit-log"
-                      className="flex-1 h-[30px] px-2.5 bg-sky-600/35 hover:bg-sky-600/55 text-sky-100 rounded-lg text-[11px] font-bold border border-sky-400/50 transition shadow-xs cursor-pointer flex items-center justify-center gap-1 whitespace-nowrap"
+                      className="flex-1 h-7 px-2 py-1 bg-sky-600/35 hover:bg-sky-600/55 text-sky-100 rounded-lg text-[11px] font-bold border border-sky-400/50 transition shadow-xs cursor-pointer inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap"
                       title="سجل النشاط والجلسات والحضور (Admin Only)"
                     >
-                      <Activity className="w-3.5 h-3.5 text-sky-200 shrink-0" />
+                      <Activity className="w-3 h-3 text-sky-200 shrink-0" />
                       <span>سجل النشاط والجلسات</span>
                     </button>
                   </div>
@@ -492,43 +492,43 @@ export const Header: React.FC<HeaderProps> = ({
               </div>
 
               {/* Column 2: تبديل الحساب on top, تسجيل الخروج directly underneath */}
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-row sm:flex-col gap-1 shrink-0 w-full sm:w-auto">
                 <button
                   onClick={openLoginModal}
-                  className="w-28 sm:w-32 h-[30px] px-2.5 bg-blue-600/30 hover:bg-blue-600/50 text-sky-200 rounded-lg text-xs font-bold border border-blue-400/40 transition shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
+                  className="flex-1 sm:flex-initial h-7 px-2.5 py-1 bg-blue-600/30 hover:bg-blue-600/50 text-sky-200 rounded-lg text-[11px] sm:text-xs font-bold border border-blue-400/40 transition shadow-xs cursor-pointer inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap"
                   title="تبديل الحساب الحالي"
                 >
-                  <LogIn className="w-3.5 h-3.5 text-sky-300" />
+                  <LogIn className="w-3 h-3 text-sky-300 shrink-0" />
                   <span>تبديل الحساب</span>
                 </button>
 
                 <button
                   onClick={logout}
                   id="btn-header-logout"
-                  className="w-28 sm:w-32 h-[30px] px-2.5 text-xs font-bold text-rose-200 bg-rose-600/30 hover:bg-rose-600/50 rounded-lg border border-rose-400/40 transition shadow-xs cursor-pointer flex items-center justify-center gap-1.5"
+                  className="flex-1 sm:flex-initial h-7 px-2.5 py-1 text-[11px] sm:text-xs font-bold text-rose-200 bg-rose-600/30 hover:bg-rose-600/50 rounded-lg border border-rose-400/40 transition shadow-xs cursor-pointer inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap"
                   title="تسجيل الخروج من الحساب"
                 >
-                  <LogOut className="w-3.5 h-3.5 text-rose-300" />
+                  <LogOut className="w-3 h-3 text-rose-300 shrink-0" />
                   <span>تسجيل الخروج</span>
                 </button>
               </div>
             </div>
           ) : (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <button
                 onClick={openLoginModal}
-                className="w-28 sm:w-32 h-[32px] px-3 bg-slate-800/90 hover:bg-slate-700 text-amber-300 rounded-xl text-xs font-bold border border-amber-400/40 transition shadow-sm cursor-pointer flex items-center justify-center gap-1.5"
+                className="h-7 px-2.5 py-1 bg-slate-800/90 hover:bg-slate-700 text-amber-300 rounded-lg text-[11px] sm:text-xs font-bold border border-amber-400/40 transition shadow-sm cursor-pointer inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap"
                 title="عرض جدول حسابات وكلمات مرور القطاعات المعتمدة"
               >
-                <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                <KeyRound className="w-3 h-3 text-amber-400 shrink-0" />
                 <span>جدول الحسابات</span>
               </button>
               <button
                 onClick={openLoginModal}
                 id="btn-header-login"
-                className="w-28 sm:w-32 h-[32px] flex items-center justify-center gap-1.5 px-3.5 text-xs font-bold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-xl border border-blue-400/40 transition shadow-md cursor-pointer"
+                className="h-7 inline-flex items-center justify-center gap-1 px-2.5 py-1 text-[11px] sm:text-xs font-bold text-white bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-lg border border-blue-400/40 transition shadow-md cursor-pointer shrink-0 whitespace-nowrap"
               >
-                <LogIn className="w-3.5 h-3.5 text-sky-200" />
+                <LogIn className="w-3 h-3 text-sky-200 shrink-0" />
                 <span>تسجيل الدخول</span>
               </button>
             </div>
