@@ -1028,22 +1028,35 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
   };
 
   const handleSectorChange = (newSec: string) => {
-    setFormData((prev) => ({
-      ...prev,
-      'Exc sector': newSec,
-      'قطاع التنفيذ': newSec,
-      'Sectores': newSec,
-      'Sectore': newSec, // safe fallback for Supabase
-      'Exc Zone': 'تنفيذ شبكات ' + newSec, // safe fallback for Supabase
-      'Zone': newSec, // safe fallback for Supabase
-      // reset general and competent admins
-      'الادارة العامة لتنفيذ الشبكات': '',
-      'الادارة العامة للمنطقة': '',
-      'الادارة العامة': '',
-      'اداره التنفيذ المختصه': '',
-      'إدارة التنفيذ المختصة': '',
-      'ادارة التنفيذ الفرعية': '',
-    }));
+    setFormData((prev) => {
+      const curPres = String(prev['رئاسة قطاعات التنفيذ'] || prev['Exc Sectores'] || '').trim();
+      const isMultiPres =
+        curPres === 'المنطقة الشرقية والغربية' ||
+        curPres === 'القاهرة الكبرى والجيزة' ||
+        curPres === 'المنطقة الجنوبية';
+      return {
+        ...prev,
+        'Exc sector': newSec,
+        'قطاع التنفيذ': newSec,
+        'Sectores': newSec,
+        'Sectore': newSec,
+        ...(isMultiPres
+          ? {}
+          : {
+              'Exc Sectores': newSec,
+              'رئاسة قطاعات التنفيذ': newSec,
+            }),
+        'Exc Zone': 'تنفيذ شبكات ' + newSec,
+        'Zone': newSec,
+        // reset general and competent admins
+        'الادارة العامة لتنفيذ الشبكات': '',
+        'الادارة العامة للمنطقة': '',
+        'الادارة العامة': '',
+        'اداره التنفيذ المختصه': '',
+        'إدارة التنفيذ المختصة': '',
+        'ادارة التنفيذ الفرعية': '',
+      };
+    });
     setErrors((prev) => {
       const e = { ...prev };
       delete e['Exc sector'];
@@ -1476,8 +1489,9 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
           inMemorySite?.rawRecord?.['سبيشال تارجت'] ??
           false
         );
+        const { data: _stripRecordNested, ...cleanFetchedRec } = record as any;
         const initial: WeRecord = {
-          ...record,
+          ...cleanFetchedRec,
           specialTarget: isSpecial,
           special_target: isSpecial,
           'سبيشال تارجت': isSpecial,
@@ -1490,6 +1504,14 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
           'Exc sector': execSecVal,
           'Sectores': execSecVal,
           'Sectore': execSecVal,
+          ...(!cleanFetchedRec['رئاسة قطاعات التنفيذ'] ||
+          (!String(cleanFetchedRec['رئاسة قطاعات التنفيذ']).includes('الشرقية والغربية') &&
+            !String(cleanFetchedRec['رئاسة قطاعات التنفيذ']).includes('القاهرة الكبرى والجيزة'))
+            ? {
+                'رئاسة قطاعات التنفيذ': execSecVal,
+                'Exc Sectores': execSecVal,
+              }
+            : {}),
           'الادارة العامة لتنفيذ الشبكات': genAdminVal,
           'الادارة العامة للمنطقة': genAdminVal,
           'Exc Zone': genAdminVal,
@@ -1698,8 +1720,9 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
         false
       );
 
+      const { data: _stripInitNested, ...cleanInitRec } = initialRecord as any;
       const normRecord = {
-        ...initialRecord,
+        ...cleanInitRec,
         specialTarget: isSpecialInit,
         special_target: isSpecialInit,
         'سبيشال تارجت': isSpecialInit,
@@ -1712,6 +1735,14 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
         'Exc sector': execSecVal,
         'Sectores': execSecVal,
         'Sectore': execSecVal,
+        ...(!cleanInitRec['رئاسة قطاعات التنفيذ'] ||
+        (!String(cleanInitRec['رئاسة قطاعات التنفيذ']).includes('الشرقية والغربية') &&
+          !String(cleanInitRec['رئاسة قطاعات التنفيذ']).includes('القاهرة الكبرى والجيزة'))
+          ? {
+              'رئاسة قطاعات التنفيذ': execSecVal,
+              'Exc Sectores': execSecVal,
+            }
+          : {}),
         'الادارة العامة لتنفيذ الشبكات': genAdminVal,
         'الادارة العامة للمنطقة': genAdminVal,
         'Exc Zone': genAdminVal,
@@ -1919,7 +1950,7 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
           return;
         }
       }
-      const dataToSave = { ...formData };
+      const { data: _stripFormDataNested, ...dataToSave } = formData as any;
 
       // Ensure Special Target boolean is consistently populated
       const isSpecialToSave = Boolean(
@@ -1932,15 +1963,28 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
       dataToSave['سبيشال تارجت'] = isSpecialToSave;
 
       // Ensure consistent canonical aliases for sector, zone, and administrations
-      if (dataToSave['قطاع التنفيذ']) {
-        const canonExec = normalizeSectorName(String(dataToSave['قطاع التنفيذ']));
+      const canonExec = dataToSave['قطاع التنفيذ'] ? normalizeSectorName(String(dataToSave['قطاع التنفيذ'])) : '';
+      if (canonExec) {
         dataToSave['قطاع التنفيذ'] = canonExec;
         dataToSave['Exc sector'] = canonExec;
         dataToSave['Sectores'] = canonExec;
         dataToSave['Sectore'] = canonExec;
       }
-      if (dataToSave['رئاسة قطاعات التنفيذ']) {
-        dataToSave['رئاسة قطاعات التنفيذ'] = normalizeSectorName(String(dataToSave['رئاسة قطاعات التنفيذ']));
+      const rawPresToSave = String(dataToSave['رئاسة قطاعات التنفيذ'] || dataToSave['Exc Sectores'] || '').trim();
+      const isMultiPresToSave =
+        rawPresToSave === 'المنطقة الشرقية والغربية' ||
+        rawPresToSave === 'القاهرة الكبرى والجيزة' ||
+        rawPresToSave === 'المنطقة الجنوبية';
+      if (isMultiPresToSave) {
+        dataToSave['رئاسة قطاعات التنفيذ'] = rawPresToSave;
+        dataToSave['Exc Sectores'] = rawPresToSave;
+      } else if (canonExec) {
+        dataToSave['رئاسة قطاعات التنفيذ'] = canonExec;
+        dataToSave['Exc Sectores'] = canonExec;
+      } else if (rawPresToSave) {
+        const normPres = normalizeSectorName(rawPresToSave);
+        dataToSave['رئاسة قطاعات التنفيذ'] = normPres;
+        dataToSave['Exc Sectores'] = normPres;
       }
       if (dataToSave['قطاع المناطق']) {
         dataToSave['Zone'] = dataToSave['قطاع المناطق'];

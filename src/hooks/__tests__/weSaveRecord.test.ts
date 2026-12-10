@@ -105,8 +105,9 @@ vi.mock('../../utils/auditService', () => ({
   getActiveActor: () => ({ displayName: 'هشام نجم', username: 'h.negm' }),
 }));
 
-import { saveRecord, loadStoredWeRecords } from '../useWeAPI';
+import { saveRecord, loadStoredWeRecords, normalizeRecord } from '../useWeAPI';
 import { formatSupabaseSaveError } from '../../utils/siteValidation';
+import { getCanonicalSiteSector } from '../../utils/sectorPermissions';
 
 const memStorage = new Map<string, string>();
 if (typeof globalThis.localStorage === 'undefined') {
@@ -240,5 +241,77 @@ describe('WE saveRecord flow ("تم الانتهاء" + proof attachment + cloud
     });
     expect(msg).toContain('exceed_egress_quota');
     expect(msg).toContain('srqkxzgaijcagseesvej');
+  });
+
+  it('unifies WE execution sector across normalizeRecord, getCanonicalSiteSector, and saveRecord even when legacy Exc Sectores or nested data is stale', async () => {
+    const rowWithStalePresidency = {
+      id: '66b17ae4-e997-45c3-ac81-5d2998d20f17',
+      site_code: 'LDELW24914',
+      'Exc Sectores': 'قطاع الشرقية',
+      Sectores: 'قطاع الغربية',
+      'Exc sector': 'قطاع الغربية',
+      Sectore: 'قطاع الغربية',
+      data: {
+        'site code': 'LDELW24914',
+        'قطاع التنفيذ': 'قطاع الغربية',
+        'Exc sector': 'قطاع الغربية',
+        Sectores: 'قطاع الغربية',
+        'رئاسة قطاعات التنفيذ': 'قطاع الشرقية',
+        'Exc Sectores': 'قطاع الشرقية',
+        data: {
+          'قطاع التنفيذ': 'قطاع الشرقية',
+          'Exc sector': 'قطاع الشرقية',
+        },
+      },
+    };
+
+    const normalized = normalizeRecord(rowWithStalePresidency);
+    expect(normalized['قطاع التنفيذ']).toBe('قطاع الغربية');
+    expect(normalized['Exc sector']).toBe('قطاع الغربية');
+    expect(normalized['رئاسة قطاعات التنفيذ']).toBe('قطاع الغربية');
+    expect(normalized['Exc Sectores']).toBe('قطاع الغربية');
+    expect((normalized as any).data).toBeUndefined();
+    expect(getCanonicalSiteSector(normalized)).toBe('قطاع الغربية');
+
+    let savedPayload: Record<string, any> | null = null;
+    mockState.primaryHandler = async (table, op, { payload }) => {
+      if (table !== 'we_records') return { data: null, error: { code: 'PGRST205', message: 'missing' } };
+      if (op === 'update') {
+        savedPayload = payload;
+        return {
+          data: [
+            {
+              id: '66b17ae4-e997-45c3-ac81-5d2998d20f17',
+              ...payload,
+            },
+          ],
+          error: null,
+        };
+      }
+      return { data: [], error: null };
+    };
+
+    const saveRes = await saveRecord(
+      {
+        _id: '66b17ae4-e997-45c3-ac81-5d2998d20f17',
+        'site code': 'LDELW24914',
+        'قطاع التنفيذ': 'قطاع الغربية',
+        'Exc sector': 'قطاع الغربية',
+        'رئاسة قطاعات التنفيذ': 'قطاع الشرقية',
+        'Exc Sectores': 'قطاع الشرقية',
+        'التصنيف': 'جاري تصاريح',
+        data: { 'قطاع التنفيذ': 'قطاع الشرقية' },
+      } as any,
+      true,
+      true
+    );
+
+    expect(saveRes.success).toBe(true);
+    expect(savedPayload?.['Exc sector']).toBe('قطاع الغربية');
+    expect(savedPayload?.['Exc Sectores']).toBe('قطاع الغربية');
+    expect(savedPayload?.Sectores).toBe('قطاع الغربية');
+    expect(savedPayload?.Sectore).toBe('قطاع الغربية');
+    expect(savedPayload?.data?.['رئاسة قطاعات التنفيذ']).toBe('قطاع الغربية');
+    expect(savedPayload?.data?.data).toBeUndefined();
   });
 });

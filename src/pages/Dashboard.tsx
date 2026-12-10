@@ -199,17 +199,23 @@ function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
   const company: 'WE' | 'Vodafone' | 'Orange' = 'WE';
 
   const central = String(r['سنترال الربط'] || r['السنترال'] || r['قطاع المناطق'] || 'سنترال رئيسي').trim();
-  const rawSectore = String(
-    r['رئاسة قطاعات التنفيذ'] ||
-    r['Sectore'] ||
-    r['Sectores'] ||
-    r['Exc sector'] ||
-    r['Exc Sectores'] ||
+  const rawExecSectorVal = String(
     r['قطاع التنفيذ'] ||
+    r['Exc sector'] ||
+    r['Sectores'] ||
+    r['Sectore'] ||
     (r as any)['القطاع'] ||
+    ''
+  ).trim();
+  const rawPresidencyFallback = String(
+    r['رئاسة قطاعات التنفيذ'] ||
+    r['Exc Sectores'] ||
     r['Zone'] ||
     ''
   ).trim();
+  const rawSectore = (rawExecSectorVal && rawExecSectorVal !== 'غير محدد')
+    ? rawExecSectorVal
+    : rawPresidencyFallback;
   const preserveExactSector = Boolean((r as any)._preserveExactSector);
   const sector = (preserveExactSector ? rawSectore : normalizeSectorName(rawSectore)) || 'غير محدد';
 
@@ -261,8 +267,8 @@ function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
     notes: String(r['الملاحظات'] || r['اسباب التعّذر'] || r['اسباب التعذر'] || r['الجهة المطلوب الدعم منها'] || '').trim(),
     subSector: String(r['قطاع المناطق'] || '').trim(),
     executionSector: preserveExactSector
-      ? String(r['قطاع التنفيذ'] || rawSectore || '').trim()
-      : normalizeSectorName(String(r['قطاع التنفيذ'] || '').trim()),
+      ? String(rawExecSectorVal || sector).trim()
+      : normalizeSectorName(String(rawExecSectorVal || sector).trim()),
     address: String(r['Address'] || '').trim(),
     responsibility: String(r['مسئولية التنفيذ'] || 'WE').trim(),
     lat: r['NLatitude'] || '',
@@ -272,9 +278,32 @@ function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
     documentName: r['المستند'] || '',
     specialTarget: isWeSpecialTarget(r),
     special_target: isWeSpecialTarget(r),
-    rawRecord: isRetiredCivilDone
-      ? { ...r, 'التصنيف': 'جاري كهربي', classification: 'جاري كهربي' }
-      : (rawTasneef ? { ...r, 'التصنيف': rawTasneef, classification: rawTasneef } : r),
+    rawRecord: (() => {
+      const { data: _stripRawNestedData, ...cleanRawRecord } = r as any;
+      const syncedRaw = {
+        ...cleanRawRecord,
+        ...(sector && sector !== 'غير محدد'
+          ? {
+              'قطاع التنفيذ': sector,
+              'Exc sector': sector,
+              Sectores: sector,
+              Sectore: sector,
+              ...(!cleanRawRecord['رئاسة قطاعات التنفيذ'] ||
+              (!String(cleanRawRecord['رئاسة قطاعات التنفيذ']).includes('الشرقية والغربية') &&
+                !String(cleanRawRecord['رئاسة قطاعات التنفيذ']).includes('القاهرة الكبرى والجيزة'))
+                ? { 'رئاسة قطاعات التنفيذ': sector, 'Exc Sectores': sector }
+                : {}),
+            }
+          : {}),
+      };
+      if (isRetiredCivilDone) {
+        return { ...syncedRaw, 'التصنيف': 'جاري كهربي', classification: 'جاري كهربي' };
+      }
+      if (rawTasneef) {
+        return { ...syncedRaw, 'التصنيف': rawTasneef, classification: rawTasneef };
+      }
+      return syncedRaw;
+    })(),
   };
 }
 

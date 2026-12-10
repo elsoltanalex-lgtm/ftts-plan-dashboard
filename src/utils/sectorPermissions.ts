@@ -196,37 +196,28 @@ export function getCanonicalSiteSector(site: any, isEtahaOrTahawol = false): str
     site.executionSector ||
       raw['قطاع التنفيذ'] ||
       raw['Exc sector'] ||
-      raw['Exc Sectores'] ||
+      raw['Sectores'] ||
+      raw['Sectore'] ||
       ''
   )
     .replace(/\s+/g, ' ')
     .trim();
 
   const rawMain = String(
-    site.sector ||
-      raw['رئاسة قطاعات التنفيذ'] ||
+    raw['رئاسة قطاعات التنفيذ'] ||
+      raw['Exc Sectores'] ||
       raw['رئاسة القطاعات '] ||
       raw['رئاسة القطاعات'] ||
       raw['القطاعات'] ||
+      site.sector ||
       raw['القطاع'] ||
-      raw['Sectore'] ||
-      raw['Sectores'] ||
       ''
   )
     .replace(/\s+/g, ' ')
     .trim();
 
-  const mainNorm = rawMain
-    .replace(/[أإآ]/g, 'ا')
-    .replace(/ة/g, 'ه')
-    .replace(/ى/g, 'ي')
-    .toLowerCase();
-
-  const isCombinedParentHeader =
-    mainNorm.includes('الشرقيه والغربيه') || mainNorm.includes('الشرقيه و الغربيه');
-
   const chosen =
-    (site.company === 'Orange' || isCombinedParentHeader) && rawExec && rawExec !== 'غير محدد'
+    rawExec && rawExec !== 'غير محدد'
       ? rawExec
       : rawMain || rawExec;
 
