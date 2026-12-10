@@ -8,6 +8,12 @@ import type { SiteRecord } from '../types/dashboard';
 import { useAuth } from '../context/AuthContext';
 import { uploadAttachment, awaitUploadWithGrace, type UploadAttachmentResult } from '../lib/supabase';
 import {
+  AVAILABILITY_FILE_ACCEPT,
+  getSiteProofDocument,
+  openProofDocumentInNewTab,
+  validateAvailabilityAttachmentFile,
+} from '../utils/proofDocument';
+import {
   findDuplicateInLocalSites,
   checkDuplicateSiteInSupabase,
   type DuplicateSiteInfo,
@@ -45,6 +51,7 @@ import {
   XCircle,
   ArrowRight,
   Filter,
+  ExternalLink,
 } from 'lucide-react';
 import {
   generateEtahaBulkImportTemplate,
@@ -225,6 +232,7 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
   const [attachmentWarning, setAttachmentWarning] = useState('');
 
   // Bulk Excel Mode State
@@ -858,10 +866,20 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
     }
   };
 
-  // Document file upload handler
+  // Document file upload handler (supports both PDF and images cleanly)
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    const validation = validateAvailabilityAttachmentFile(file);
+    if (!validation.valid) {
+      const msg = validation.error || 'صيغة الملف غير مدعومة — يرجى اختيار ملف PDF أو صورة.';
+      setAttachmentWarning(`⚠️ ${msg}`);
+      setErrors((prev) => ({ ...prev, المستند: msg }));
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
     const fileName = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
     setFormData((prev) => ({
       ...prev,
@@ -875,10 +893,12 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       return next;
     });
     setAttachmentWarning('');
+    setUploadingDoc(true);
 
     // Non-blocking Drive/cloud upload — site save in Supabase never aborts on attachment failure
     uploadPromiseRef.current = uploadAttachment(file, 'documents')
       .then((res) => {
+        setUploadingDoc(false);
         if (res.success && res.url) {
           setAttachmentWarning('');
           setFormData((prev) => ({
@@ -897,6 +917,7 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         return res;
       })
       .catch((err: any) => {
+        setUploadingDoc(false);
         const msg = err?.message || 'تعذر رفع مستند الإثبات إلى Google Drive.';
         setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${msg}) — يمكنك حفظ بيانات المشروع ولن يتأثر الحفظ في Supabase.`);
         setErrors((prev) => ({ ...prev, المستند: msg }));
@@ -906,6 +927,7 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
 
   const handleRemoveDocument = () => {
     uploadPromiseRef.current = null;
+    setUploadingDoc(false);
     setAttachmentWarning('');
     setFormData((prev) => ({
       ...prev,
@@ -2048,17 +2070,15 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                     {/* حقول شرطية عند اختيار "متعذرات" أو "معوقات" في بيان المسار الخارجي */}
                     {(isExternalRouteUnfeasible(externalRoute) || isExternalRouteObstacle(externalRoute)) && (
                       <div
-                        className={`md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl border animate-in fade-in duration-150 ${
-                          isExternalRouteUnfeasible(externalRoute)
+                        className={`md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl border animate-in fade-in duration-150 ${isExternalRouteUnfeasible(externalRoute)
                             ? 'bg-rose-50/75 border-rose-200'
                             : 'bg-amber-50/75 border-amber-200'
-                        }`}
+                          }`}
                       >
                         <div>
                           <label
-                            className={`block text-xs font-bold mb-1 ${
-                              isExternalRouteUnfeasible(externalRoute) ? 'text-rose-800' : 'text-amber-800'
-                            }`}
+                            className={`block text-xs font-bold mb-1 ${isExternalRouteUnfeasible(externalRoute) ? 'text-rose-800' : 'text-amber-800'
+                              }`}
                           >
                             {isExternalRouteUnfeasible(externalRoute)
                               ? 'سبب / تصنيف التعذر (المسار الخارجي)'
@@ -2067,11 +2087,10 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                           <select
                             value={String(formData['تصنيف سبب المسار الخارجي'] || formData.external_reason_category || '')}
                             onChange={(e) => handleInputChange('تصنيف سبب المسار الخارجي', e.target.value)}
-                            className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${
-                              isExternalRouteUnfeasible(externalRoute)
+                            className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${isExternalRouteUnfeasible(externalRoute)
                                 ? 'border-rose-300 text-rose-900 focus:ring-rose-500/20'
                                 : 'border-amber-300 text-amber-900 focus:ring-amber-500/20'
-                            }`}
+                              }`}
                           >
                             <option value="">-- اختر السبب / التصنيف --</option>
                             {(isExternalRouteUnfeasible(externalRoute)
@@ -2087,20 +2106,18 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
 
                         <div>
                           <label
-                            className={`block text-xs font-bold mb-1 ${
-                              isExternalRouteUnfeasible(externalRoute) ? 'text-rose-800' : 'text-amber-800'
-                            }`}
+                            className={`block text-xs font-bold mb-1 ${isExternalRouteUnfeasible(externalRoute) ? 'text-rose-800' : 'text-amber-800'
+                              }`}
                           >
                             الجهة المطلوب الدعم منها
                           </label>
                           <select
                             value={String(formData['الجهة المطلوب الدعم منها'] || formData.support_entity || '')}
                             onChange={(e) => handleInputChange('الجهة المطلوب الدعم منها', e.target.value)}
-                            className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${
-                              isExternalRouteUnfeasible(externalRoute)
+                            className={`w-full px-3 py-2 bg-white border rounded-xl text-xs font-bold focus:outline-none focus:ring-2 cursor-pointer ${isExternalRouteUnfeasible(externalRoute)
                                 ? 'border-rose-300 text-rose-900 focus:ring-rose-500/20'
                                 : 'border-amber-300 text-amber-900 focus:ring-amber-500/20'
-                            }`}
+                              }`}
                           >
                             <option value="">-- اختر الجهة المطلوب الدعم منها --</option>
                             {SUPPORT_ENTITY_OPTIONS.map((opt) => (
@@ -2261,21 +2278,42 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                               إرفاق مستند أو شهادة إثبات الانتهاء والتسليم <span className="text-rose-500">* (إلزامي)</span>
                             </label>
 
-                            {formData.المستند ? (
-                              <div className="flex items-center justify-between p-3 bg-white border border-emerald-300 rounded-xl text-xs">
-                                <div className="flex items-center gap-2 text-emerald-800 font-bold">
-                                  <FileCheck className="w-5 h-5 text-emerald-600 shrink-0" />
-                                  <span className="truncate max-w-xs">{formData.المستند}</span>
+                            {formData.المستند ? (() => {
+                              const attachedProof = getSiteProofDocument(formData);
+                              return (
+                                <div className="flex items-center justify-between gap-2 flex-wrap p-3 bg-white border border-emerald-300 rounded-xl text-xs">
+                                  <div className="flex items-center gap-2 text-emerald-800 font-bold min-w-0">
+                                    <FileCheck className="w-5 h-5 text-emerald-600 shrink-0" />
+                                    <span className="truncate max-w-xs">{formData.المستند}</span>
+                                    {uploadingDoc && (
+                                      <span className="text-[11px] text-amber-700 font-semibold whitespace-nowrap">
+                                        (جارِ الرفع...)
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="flex items-center gap-2 shrink-0">
+                                    {attachedProof && (
+                                      <button
+                                        type="button"
+                                        onClick={() => openProofDocumentInNewTab(attachedProof)}
+                                        className="text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 font-bold px-2.5 py-1 rounded-lg transition cursor-pointer inline-flex items-center gap-1"
+                                        title={`فتح / معاينة ${attachedProof.isPdf ? 'ملف PDF' : 'الصورة'}`}
+                                      >
+                                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                                        <span>{attachedProof.isPdf ? 'معاينة / فتح PDF' : 'معاينة / فتح الصورة'}</span>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={handleRemoveDocument}
+                                      className="text-rose-600 font-bold hover:underline cursor-pointer px-2 py-1 hover:bg-rose-50 rounded-lg transition"
+                                    >
+                                      إزالة المستند
+                                    </button>
+                                  </div>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={handleRemoveDocument}
-                                  className="text-rose-600 font-bold hover:underline cursor-pointer px-2 py-1 hover:bg-rose-50 rounded-lg transition"
-                                >
-                                  إزالة المستند
-                                </button>
-                              </div>
-                            ) : (
+                              );
+                            })() : (
                               <div
                                 onClick={() => fileInputRef.current?.click()}
                                 className={`border-2 border-dashed p-4 rounded-xl text-center cursor-pointer transition bg-white ${errors.المستند ? 'border-rose-400 bg-rose-50/50' : 'border-emerald-300 hover:border-emerald-500'
@@ -2284,7 +2322,7 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                                 <input
                                   ref={fileInputRef}
                                   type="file"
-                                  accept=".pdf,.png,.jpg,.jpeg,.xlsx,.docx"
+                                  accept={AVAILABILITY_FILE_ACCEPT}
                                   onChange={handleFileUpload}
                                   className="hidden"
                                 />
@@ -2293,9 +2331,12 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                                   انقر هنا لاختيار ورفع مستند إثبات التسليم (PDF أو صورة)
                                 </p>
                                 <p className="text-[11px] text-slate-400 mt-0.5">
-                                  يدعم ملفات PDF والصور ومستندات Word/Excel (حتى 15 ميجابايت)
+                                  يدعم ملفات PDF والصور (PNG, JPG, JPEG, WEBP) حتى 15 ميجابايت
                                 </p>
                               </div>
+                            )}
+                            {attachmentWarning && (
+                              <p className="text-xs text-amber-700 mt-1.5 font-semibold">{attachmentWarning}</p>
                             )}
 
                             {errors.المستند && (

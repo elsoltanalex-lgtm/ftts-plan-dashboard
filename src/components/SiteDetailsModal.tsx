@@ -27,7 +27,7 @@ import {
 import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
 import { getLastModifiedInfoForSite } from '../utils/auditService';
-import { getSiteProofDocument, getSiteDocumentMetadataOnly, type ProofDocumentInfo } from '../utils/proofDocument';
+import { getSiteProofDocument, getSiteDocumentMetadataOnly, openProofDocumentInNewTab, type ProofDocumentInfo } from '../utils/proofDocument';
 import { ProofDocumentModal } from './ProofDocumentModal';
 import { isRecordInSector } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
@@ -972,6 +972,36 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                     )}
                                     <div><strong className="text-slate-600">ملحوظة عدم الانتهاء:</strong> {raw['ملحوظه في حاله عدم الانتهاء'] || 'لا يوجد'}</div>
                                     <div><strong className="text-slate-600">مدير الإدارة:</strong> {raw['اسم ورقم تليفون مدير الادارة'] || 'غير مسجل'}</div>
+                                    {(() => {
+                                      const etahaProof = getSiteProofDocument(site);
+                                      if (!etahaProof) return null;
+                                      return (
+                                        <div className="pt-1 flex items-center gap-1.5 flex-wrap">
+                                          <strong className="text-slate-600">المرفق:</strong>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setPreviewDoc({
+                                                doc: etahaProof,
+                                                siteCode: String(site.siteCode || ''),
+                                                siteName: String(site.siteName || ''),
+                                              })
+                                            }
+                                            className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                                          >
+                                            <FileCheck2 className="w-3 h-3 shrink-0" />
+                                            <span>{etahaProof.isPdf ? 'معاينة PDF' : 'معاينة الصورة'}</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => openProofDocumentInNewTab(etahaProof)}
+                                            className="px-2 py-0.5 bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200 rounded text-[11px] font-bold cursor-pointer"
+                                          >
+                                            فتح في تبويب جديد
+                                          </button>
+                                        </div>
+                                      );
+                                    })()}
                                   </div>
                                 </div>
                               </div>

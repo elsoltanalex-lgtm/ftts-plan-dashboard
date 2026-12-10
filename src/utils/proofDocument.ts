@@ -330,3 +330,53 @@ export function downloadProofDocument(doc: ProofDocumentInfo): void {
     setTimeout(() => URL.revokeObjectURL(href), 10_000);
   }
 }
+
+export const AVAILABILITY_FILE_ACCEPT = '.pdf,application/pdf,image/*';
+export const MAX_AVAILABILITY_FILE_BYTES = 15 * 1024 * 1024;
+
+export interface AvailabilityFileValidationResult {
+  valid: boolean;
+  kind?: 'pdf' | 'image';
+  error?: string;
+}
+
+/**
+ * Validates that an uploaded Availability (الإتاحة) attachment is a PDF (`application/pdf` / `.pdf`)
+ * or an image (`image/*` such as PNG, JPG/JPEG, WEBP, GIF, BMP, SVG, HEIC/HEIF) within 15 MB.
+ */
+export function validateAvailabilityAttachmentFile(file: {
+  name: string;
+  type?: string;
+  size?: number;
+}): AvailabilityFileValidationResult {
+  if (!file || !file.name) {
+    return { valid: false, error: 'لم يتم اختيار ملف صالح.' };
+  }
+  const mime = String(file.type || '').trim().toLowerCase();
+  const name = String(file.name || '').trim();
+  const size = typeof file.size === 'number' ? file.size : 0;
+
+  const isPdf = mime === 'application/pdf' || /\.pdf$/i.test(name);
+  const isImage =
+    mime.startsWith('image/') ||
+    /\.(png|jpe?g|webp|gif|bmp|svg|heic|heif|tif|tiff)$/i.test(name);
+
+  if (!isPdf && !isImage) {
+    return {
+      valid: false,
+      error: `صيغة الملف (${file.name}) غير مدعومة في الإتاحة. يُسمح فقط بملفات PDF والصور (PNG, JPG, WEBP).`,
+    };
+  }
+
+  if (size > MAX_AVAILABILITY_FILE_BYTES) {
+    return {
+      valid: false,
+      error: `حجم الملف (${(size / (1024 * 1024)).toFixed(1)} MB) يتجاوز الحد الأقصى المسموح به (15 MB).`,
+    };
+  }
+
+  return {
+    valid: true,
+    kind: isPdf ? 'pdf' : 'image',
+  };
+}
