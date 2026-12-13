@@ -11,6 +11,14 @@ import React, { useState, useEffect, useMemo } from 'react';
 import type { SiteRecord } from '../types/dashboard';
 import { getSiteClassification } from '../data/dashboardData';
 import {
+  computeVodafoneStageCounts,
+  buildVodafoneBarSegments,
+  normalizeVodafoneArabicText,
+  VODAFONE_STAGE_ORDER,
+  type VodafoneStageCounts,
+  type VodafoneStageKey,
+} from '../utils/vodafoneExecutiveMetrics';
+import {
   Target,
   CheckCircle2,
   Award,
@@ -43,6 +51,7 @@ export interface WeExecutiveReportViewProps {
   onSelectSector?: (sector: string) => void;
   onOpenDetailsModal?: (status?: string, sector?: string) => void;
   selectedSector?: string | string[];
+  companyVariant?: 'orange' | 'vodafone' | 'we' | 'etaha' | 'default';
 }
 
 export type ExecutiveCategoryKey =
@@ -264,6 +273,7 @@ export interface ExecutiveRowMetrics {
   inProgressRate: number;
   permitsRate: number;
   blockedRate: number;
+  vdfCounts: VodafoneStageCounts;
   sites: SiteRecord[];
 }
 
@@ -281,10 +291,20 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
   onSelectSector,
   onOpenDetailsModal,
   selectedSector,
+  companyVariant,
 }) => {
+  const isVodafoneReport = useMemo(() => {
+    if (companyVariant === 'vodafone') return true;
+    return (
+      sites.length > 0 &&
+      sites.every((s) => String(s?.company || '').trim().toLowerCase().includes('voda'))
+    );
+  }, [companyVariant, sites]);
+
   // Navigation & View Mode State:
   // Default to General Administrations (الإدارات العامة) matching the report image
   const [activeTab, setActiveTab] = useState<OrganizationalTabKey>('generalAdmins');
+  const [hoveredSegment, setHoveredSegment] = useState<{ rowId: string; key: VodafoneStageKey } | null>(null);
 
   // Hierarchical Drill-down States:
   const [drilledSector, setDrilledSector] = useState<string | null>(null);
@@ -344,32 +364,45 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
     const sectorMap = new Map<
       string,
       {
+        displayName: string;
         sites: SiteRecord[];
-        adminMap: Map<string, { sites: SiteRecord[]; compMap: Map<string, SiteRecord[]> }>;
+        adminMap: Map<
+          string,
+          {
+            displayName: string;
+            sites: SiteRecord[];
+            compMap: Map<string, { displayName: string; sites: SiteRecord[] }>;
+          }
+        >;
       }
     >();
 
     sites.forEach((site) => {
-      const sec = String(site.sector || 'غير محدد').trim();
-      const admin = String(site.generalAdmin || 'الإدارة العامة المختصة').trim();
-      const comp = String(site.competentAdmin || 'إدارة التنفيذ المختصة').trim();
+      const secDisplay = String(site.sector || 'غير محدد').replace(/\s+/g, ' ').trim() || 'غير محدد';
+      const adminDisplay = String(site.generalAdmin || 'الإدارة العامة المختصة').replace(/\s+/g, ' ').trim() || 'الإدارة العامة المختصة';
+      const compDisplay = String(site.competentAdmin || 'إدارة التنفيذ المختصة').replace(/\s+/g, ' ').trim() || 'إدارة التنفيذ المختصة';
 
-      if (!sectorMap.has(sec)) {
-        sectorMap.set(sec, { sites: [], adminMap: new Map() });
+      // Normalize Arabic hierarchy keys for Vodafone so minor spelling/hamza/whitespace variants never split a row
+      const secKey = isVodafoneReport ? normalizeVodafoneArabicText(secDisplay) || secDisplay : secDisplay;
+      const adminKey = isVodafoneReport ? normalizeVodafoneArabicText(adminDisplay) || adminDisplay : adminDisplay;
+      const compKey = isVodafoneReport ? normalizeVodafoneArabicText(compDisplay) || compDisplay : compDisplay;
+
+      if (!sectorMap.has(secKey)) {
+        sectorMap.set(secKey, { displayName: secDisplay, sites: [], adminMap: new Map() });
       }
-      const secObj = sectorMap.get(sec)!;
+      const secObj = sectorMap.get(secKey)!;
       secObj.sites.push(site);
 
-      if (!secObj.adminMap.has(admin)) {
-        secObj.adminMap.set(admin, { sites: [], compMap: new Map() });
+      if (!secObj.adminMap.has(adminKey)) {
+        secObj.adminMap.set(adminKey, { displayName: adminDisplay, sites: [], compMap: new Map() });
       }
-      const admObj = secObj.adminMap.get(admin)!;
+      const admObj = secObj.adminMap.get(adminKey)!;
       admObj.sites.push(site);
 
-      if (!admObj.compMap.has(comp)) {
-        admObj.compMap.set(comp, []);
+      if (!admObj.compMap.has(compKey)) {
+        admObj.compMap.set(compKey, { displayName: compDisplay, sites: [] });
       }
-      admObj.compMap.get(comp)!.push(site);
+      admObj.compMap.get(compKey)!.sites.push(site);
     });
 
     const computeRow = (
@@ -379,6 +412,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
       rowSites: SiteRecord[],
       parentName?: string
     ): ExecutiveRowMetrics => {
+      const vdfCounts = computeVodafoneStageCounts(rowSites);
       let withCert = 0;
       let byRegion = 0;
       let noCert = 0;
@@ -398,7 +432,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
       });
 
       const target = rowSites.length;
-      const executed = withCert + byRegion + noCert;
+      const executed = isVodafoneReport ? vdfCounts.completed : withCert + byRegion + noCert;
       const remaining = target - executed;
       const achievementRate = target > 0 ? Number(((executed / target) * 100).toFixed(1)) : 0;
       const inProgressRate = target > 0 ? Number(((inProgress / target) * 100).toFixed(1)) : 0;
@@ -423,6 +457,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
         inProgressRate,
         permitsRate,
         blockedRate,
+        vdfCounts,
         sites: rowSites,
       };
     };
@@ -431,13 +466,15 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
     const flatGenAdmins: ExecutiveRowMetrics[] = [];
     const flatSpecAdmins: ExecutiveRowMetrics[] = [];
 
-    sectorMap.forEach((val, secName) => {
-      const secMetrics = computeRow(`sec_${secName}`, secName, 'sector', val.sites);
+    sectorMap.forEach((val, secKey) => {
+      const secName = val.displayName;
+      const secMetrics = computeRow(`sec_${secKey}`, secName, 'sector', val.sites);
       const admins: AdminRowMetrics[] = [];
 
-      val.adminMap.forEach((admVal, adminName) => {
+      val.adminMap.forEach((admVal, admKey) => {
+        const adminName = admVal.displayName;
         const admMetrics = computeRow(
-          `adm_${secName}_${adminName}`,
+          `adm_${secKey}_${admKey}`,
           adminName,
           'generalAdmin',
           admVal.sites,
@@ -447,12 +484,12 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
 
         const compRows: ExecutiveRowMetrics[] = [];
 
-        admVal.compMap.forEach((compSites, compName) => {
+        admVal.compMap.forEach((compVal, compKey) => {
           const compMetric = computeRow(
-            `comp_${secName}_${adminName}_${compName}`,
-            compName,
+            `comp_${secKey}_${admKey}_${compKey}`,
+            compVal.displayName,
             'specializedAdmin',
-            compSites,
+            compVal.sites,
             adminName
           );
           compRows.push(compMetric);
@@ -485,10 +522,26 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
       allGeneralAdmins: flatGenAdmins,
       allSpecializedAdmins: flatSpecAdmins,
     };
-  }, [sites]);
+  }, [sites, isVodafoneReport]);
+
+  // Auto-expand Vodafone sectors cleanly when switching to العرض الهرمي الشامل
+  useEffect(() => {
+    if (isVodafoneReport && activeTab === 'hierarchicalTree' && sectorMetricsList.length > 0) {
+      setExpandedSectors((prev) => {
+        const hasAnyCurrent = sectorMetricsList.some((s) => Boolean(prev[s.sector]));
+        if (hasAnyCurrent) return prev;
+        const next: Record<string, boolean> = { ...prev };
+        sectorMetricsList.forEach((s) => {
+          next[s.sector] = true;
+        });
+        return next;
+      });
+    }
+  }, [isVodafoneReport, activeTab, sectorMetricsList]);
 
   // Overall National / Scoped Totals
   const totals = useMemo(() => {
+    const vdfCounts = computeVodafoneStageCounts(sites);
     let target = 0;
     let withCert = 0;
     let byRegion = 0;
@@ -509,7 +562,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
       else inProgress++;
     });
 
-    const executed = withCert + byRegion + noCert;
+    const executed = isVodafoneReport ? vdfCounts.completed : withCert + byRegion + noCert;
     const remaining = target - executed;
     const achievementRate = target > 0 ? Number(((executed / target) * 100).toFixed(1)) : 0;
     const inProgressRate = target > 0 ? Number(((inProgress / target) * 100).toFixed(1)) : 0;
@@ -530,8 +583,9 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
       inProgressRate,
       permitsRate,
       blockedRate,
+      vdfCounts,
     };
-  }, [sites]);
+  }, [sites, isVodafoneReport]);
 
   // Filtered rows matching search & drill-down criteria
   const displayedRows = useMemo(() => {
@@ -604,57 +658,100 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
 
   // Export CSV Handler
   const handleExportCsv = () => {
-    const headers = [
-      'اسم القطاع / الإدارة',
-      'التبعية / القطاع الأب',
-      'المستوى التنظيمي',
-      'إجمالي التارجت',
-      'المحقق الإجمالي',
-      'نسبة الإنجاز %',
-      'مسلّم بشهادة PAT',
-      'منفذ طرف المنطقة',
-      'منفذ بدون شهادة',
-      'المتبقي الإجمالي',
-      'جاري العمل',
-      'جاري التصاريح',
-      'المتعذرات والمعوقات',
-    ];
+    const headers = isVodafoneReport
+      ? [
+          'اسم القطاع / الإدارة',
+          'التبعية / القطاع الأب',
+          'المستوى التنظيمي',
+          'إجمالي المواقع',
+          'نسبة الإنجاز %',
+          'ما تم الانتهاء',
+          'جاري مدني (شامل التصاريح)',
+          'جاري كهربي',
+          'جاري معاينة',
+          'المتعذرات والمعوقات',
+        ]
+      : [
+          'اسم القطاع / الإدارة',
+          'التبعية / القطاع الأب',
+          'المستوى التنظيمي',
+          'إجمالي التارجت',
+          'المحقق الإجمالي',
+          'نسبة الإنجاز %',
+          'مسلّم بشهادة PAT',
+          'منفذ طرف المنطقة',
+          'منفذ بدون شهادة',
+          'المتبقي الإجمالي',
+          'جاري العمل',
+          'جاري التصاريح',
+          'المتعذرات والمعوقات',
+        ];
 
     const rows: string[][] = [];
 
     allGeneralAdmins.forEach((a) => {
-      rows.push([
-        `"${a.name}"`,
-        `"${a.parentName || 'الجمهورية'}"`,
-        '"إدارة عامة"',
-        String(a.target),
-        String(a.executed),
-        `${a.achievementRate}%`,
-        String(a.withCert),
-        String(a.byRegion),
-        String(a.noCert),
-        String(a.remaining),
-        String(a.inProgress),
-        String(a.permits),
-        String(a.blocked),
-      ]);
+      if (isVodafoneReport) {
+        rows.push([
+          `"${a.name}"`,
+          `"${a.parentName || 'الكل'}"`,
+          '"إدارة عامة"',
+          String(a.target),
+          `${a.achievementRate}%`,
+          String(a.vdfCounts.completed),
+          String(a.vdfCounts.civil),
+          String(a.vdfCounts.electrical),
+          String(a.vdfCounts.survey),
+          String(a.vdfCounts.blocked),
+        ]);
+      } else {
+        rows.push([
+          `"${a.name}"`,
+          `"${a.parentName || 'الجمهورية'}"`,
+          '"إدارة عامة"',
+          String(a.target),
+          String(a.executed),
+          `${a.achievementRate}%`,
+          String(a.withCert),
+          String(a.byRegion),
+          String(a.noCert),
+          String(a.remaining),
+          String(a.inProgress),
+          String(a.permits),
+          String(a.blocked),
+        ]);
+      }
     });
 
-    rows.push([
-      '"الإجمالي الكلي للجمهورية"',
-      '"المصرية للاتصالات WE"',
-      '"الإجمالي القومي"',
-      String(totals.target),
-      String(totals.executed),
-      `${totals.achievementRate}%`,
-      String(totals.withCert),
-      String(totals.byRegion),
-      String(totals.noCert),
-      String(totals.remaining),
-      String(totals.inProgress),
-      String(totals.permits),
-      String(totals.blocked),
-    ]);
+    if (isVodafoneReport) {
+      rows.push([
+        '"الإجمالي الكلي لفودافون"',
+        '"Vodafone FTTS"',
+        '"الإجمالي العام"',
+        String(totals.target),
+        `${totals.achievementRate}%`,
+        String(totals.vdfCounts.completed),
+        String(totals.vdfCounts.civil),
+        String(totals.vdfCounts.electrical),
+        String(totals.vdfCounts.survey),
+        String(totals.vdfCounts.blocked),
+      ]);
+    } else {
+      rows.push([
+        '"الإجمالي الكلي للجمهورية"',
+        '"المصرية للاتصالات WE"',
+        '"الإجمالي القومي"',
+        String(totals.target),
+        String(totals.executed),
+        `${totals.achievementRate}%`,
+        String(totals.withCert),
+        String(totals.byRegion),
+        String(totals.noCert),
+        String(totals.remaining),
+        String(totals.inProgress),
+        String(totals.permits),
+        String(totals.blocked),
+      ]);
+    }
 
     const csvContent =
       '\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
@@ -663,7 +760,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `WE_Executive_Rollout_Report_${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `${isVodafoneReport ? 'Vodafone' : 'WE'}_Executive_Rollout_Report_${new Date().toISOString().slice(0, 10)}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -733,141 +830,246 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
           </div>
         </div>
 
-        {/* 2. Center: Dual / Multi-Segment Color Bar with floating target pin */}
-        <div className="flex-1 min-w-[260px] relative px-1 sm:px-2">
-          {/* Floating Target Marker Pin */}
-          <div className="flex justify-center mb-1">
-            <span className="bg-[#3730a3] text-white text-[10px] font-bold px-2 py-0.5 rounded-md shadow-2xs flex items-center gap-1 font-mono">
-              <span>مستهدف:</span>
-              <span>{targetMarkerVal}</span>
-            </span>
-          </div>
+        {/* 2. Center: Stacked Horizontal Progress Bar */}
+        {isVodafoneReport ? (() => {
+          const vdfSegments = buildVodafoneBarSegments(row.vdfCounts);
+          const activeHover =
+            hoveredSegment && hoveredSegment.rowId === row.id
+              ? vdfSegments.find((seg) => seg.key === hoveredSegment.key) || null
+              : null;
 
-          {/* The Multi-Segment Bar */}
-          <div className="h-7 sm:h-8 w-full bg-slate-100 rounded-md overflow-hidden flex relative shadow-inner border border-slate-300 select-none">
-            {/* Segment 1: مسلّم بشهادة (Dark Green #15803d) */}
-            {withCertWidth > 0 && (
+          return (
+            <div className="flex-1 min-w-[260px] relative px-1 sm:px-2">
+              {/* Interactive Hover Tooltip Badge */}
+              {activeHover && (
+                <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 z-20 whitespace-nowrap bg-slate-900/95 text-white text-[11px] font-bold px-3 py-1 rounded-full shadow-lg border border-slate-700 flex items-center gap-2">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: activeHover.hex }}
+                  />
+                  <span>{activeHover.labelAr}:</span>
+                  <span className="font-mono font-black text-sky-300">
+                    {activeHover.count} موقع
+                  </span>
+                  <span className="font-mono text-[10px] text-slate-300">
+                    ({activeHover.widthPercent.toFixed(1)}%)
+                  </span>
+                </div>
+              )}
+
+              {/* Stacked Horizontal RTL Progress Bar (Rightmost: Completed -> Civil -> Electrical -> Survey -> Leftmost: Blocked) */}
               <div
-                style={{ width: `${withCertWidth}%` }}
-                className="bg-[#15803d] hover:bg-green-700 h-full flex items-center justify-center text-white font-mono font-black text-xs sm:text-sm transition-all cursor-pointer overflow-hidden"
-                title={`مسلّم بشهادة معتمدة: ${row.withCert}`}
-                onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم الانتهاء', row.name)}
+                dir="rtl"
+                className="h-7 sm:h-8 w-full bg-slate-100 rounded-full overflow-hidden flex relative shadow-inner border border-slate-300/90 select-none"
+                onMouseLeave={() =>
+                  setHoveredSegment((prev) => (prev?.rowId === row.id ? null : prev))
+                }
               >
-                {withCertWidth >= 6 ? row.withCert : null}
+                {vdfSegments.map((seg, segIdx) => {
+                  if (seg.count <= 0 || seg.widthPercent <= 0) return null;
+                  const pctDisplay = seg.widthPercent.toFixed(1);
+                  return (
+                    <div
+                      key={seg.key}
+                      style={{
+                        width: `${seg.widthPercent}%`,
+                        backgroundColor: seg.hex,
+                      }}
+                      className={`h-full flex items-center justify-center ${seg.textOnBar} font-mono font-black text-xs sm:text-sm transition-all duration-200 cursor-pointer overflow-hidden hover:brightness-110 ${
+                        segIdx > 0 ? 'border-r border-white/30' : ''
+                      }`}
+                      title={`${seg.labelAr} (${seg.labelEn}): ${seg.count} موقع (${pctDisplay}%)`}
+                      onMouseEnter={() => setHoveredSegment({ rowId: row.id, key: seg.key })}
+                      onClick={() => onOpenDetailsModal && onOpenDetailsModal(seg.filterStatus, row.name)}
+                    >
+                      {seg.widthPercent >= 5.5 ? seg.count : null}
+                    </div>
+                  );
+                })}
               </div>
-            )}
 
-            {/* Segment 2: طرف المنطقة (Medium Green #10b981) */}
-            {byRegionWidth > 0 && (
-              <div
-                style={{ width: `${byRegionWidth}%` }}
-                className="bg-[#10b981] hover:bg-emerald-500 h-full flex items-center justify-center text-white font-mono font-black text-xs sm:text-sm transition-all cursor-pointer overflow-hidden border-r border-white/20"
-                title={`منفذ طرف المنطقة: ${row.byRegion}`}
-                onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم التشغيل فايبر', row.name)}
-              >
-                {byRegionWidth >= 6 ? row.byRegion : null}
+              {/* Exact Sum Breakdown Subtext (100% matches row.target) */}
+              <div className="text-slate-600 text-[11px] font-mono mt-1.5 text-center font-medium truncate">
+                تم الانتهاء: {row.vdfCounts.completed} • جاري مدني (وتصاريح): {row.vdfCounts.civil} • جاري كهربي: {row.vdfCounts.electrical} • جاري معاينة: {row.vdfCounts.survey} • معوقات/متعذر: {row.vdfCounts.blocked}
               </div>
-            )}
+            </div>
+          );
+        })() : (
+          <div className="flex-1 min-w-[260px] relative px-1 sm:px-2">
+            {/* Floating Target Marker Pin */}
+            <div className="flex justify-center mb-1">
+              <span className="bg-[#3730a3] text-white text-[10px] font-bold px-2 py-0.5 rounded-md shadow-2xs flex items-center gap-1 font-mono">
+                <span>مستهدف:</span>
+                <span>{targetMarkerVal}</span>
+              </span>
+            </div>
 
-            {/* Segment 3: بدون شهادة (Mint Green #34d399) */}
-            {noCertWidth > 0 && (
-              <div
-                style={{ width: `${noCertWidth}%` }}
-                className="bg-[#34d399] hover:bg-teal-400 h-full flex items-center justify-center text-emerald-950 font-mono font-bold text-xs transition-all cursor-pointer overflow-hidden border-r border-white/20"
-                title={`منفذ بدون شهادة: ${row.noCert}`}
-                onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم مدني', row.name)}
-              >
-                {noCertWidth >= 5 ? row.noCert : null}
-              </div>
-            )}
+            {/* The Multi-Segment Bar */}
+            <div className="h-7 sm:h-8 w-full bg-slate-100 rounded-md overflow-hidden flex relative shadow-inner border border-slate-300 select-none">
+              {/* Segment 1: مسلّم بشهادة (Dark Green #15803d) */}
+              {withCertWidth > 0 && (
+                <div
+                  style={{ width: `${withCertWidth}%` }}
+                  className="bg-[#15803d] hover:bg-green-700 h-full flex items-center justify-center text-white font-mono font-black text-xs sm:text-sm transition-all cursor-pointer overflow-hidden"
+                  title={`مسلّم بشهادة معتمدة: ${row.withCert}`}
+                  onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم الانتهاء', row.name)}
+                >
+                  {withCertWidth >= 6 ? row.withCert : null}
+                </div>
+              )}
 
-            {/* Segment 4: متبقي: جاري العمل (Dark Crimson Red #be123c) */}
-            {inProgressWidth > 0 && (
-              <div
-                style={{ width: `${inProgressWidth}%` }}
-                className="bg-[#be123c] hover:bg-rose-700 h-full flex items-center justify-center text-white font-mono font-black text-xs sm:text-sm transition-all cursor-pointer overflow-hidden border-r border-white/20"
-                title={`متبقي جاري العمل: ${row.inProgress}`}
-                onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري العمل', row.name)}
-              >
-                {inProgressWidth >= 6 ? row.inProgress : null}
-              </div>
-            )}
+              {/* Segment 2: طرف المنطقة (Medium Green #10b981) */}
+              {byRegionWidth > 0 && (
+                <div
+                  style={{ width: `${byRegionWidth}%` }}
+                  className="bg-[#10b981] hover:bg-emerald-500 h-full flex items-center justify-center text-white font-mono font-black text-xs sm:text-sm transition-all cursor-pointer overflow-hidden border-r border-white/20"
+                  title={`منفذ طرف المنطقة: ${row.byRegion}`}
+                  onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم التشغيل فايبر', row.name)}
+                >
+                  {byRegionWidth >= 6 ? row.byRegion : null}
+                </div>
+              )}
 
-            {/* Segment 5: متبقي: جاري التصاريح (Light Coral Red #f87171) */}
-            {permitsWidth > 0 && (
-              <div
-                style={{ width: `${permitsWidth}%` }}
-                className="bg-[#f87171] hover:bg-rose-400 h-full flex items-center justify-center text-white font-mono font-black text-xs sm:text-sm transition-all cursor-pointer overflow-hidden border-r border-white/20"
-                title={`متبقي جاري التصاريح والمعوقات: ${permitsAll}`}
-                onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري تصريح', row.name)}
-              >
-                {permitsWidth >= 5 ? permitsAll : null}
-              </div>
-            )}
+              {/* Segment 3: بدون شهادة (Mint Green #34d399) */}
+              {noCertWidth > 0 && (
+                <div
+                  style={{ width: `${noCertWidth}%` }}
+                  className="bg-[#34d399] hover:bg-teal-400 h-full flex items-center justify-center text-emerald-950 font-mono font-bold text-xs transition-all cursor-pointer overflow-hidden border-r border-white/20"
+                  title={`منفذ بدون شهادة: ${row.noCert}`}
+                  onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم مدني', row.name)}
+                >
+                  {noCertWidth >= 5 ? row.noCert : null}
+                </div>
+              )}
+
+              {/* Segment 4: متبقي: جاري العمل (Dark Crimson Red #be123c) */}
+              {inProgressWidth > 0 && (
+                <div
+                  style={{ width: `${inProgressWidth}%` }}
+                  className="bg-[#be123c] hover:bg-rose-700 h-full flex items-center justify-center text-white font-mono font-black text-xs sm:text-sm transition-all cursor-pointer overflow-hidden border-r border-white/20"
+                  title={`متبقي جاري العمل: ${row.inProgress}`}
+                  onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري العمل', row.name)}
+                >
+                  {inProgressWidth >= 6 ? row.inProgress : null}
+                </div>
+              )}
+
+              {/* Segment 5: متبقي: جاري التصاريح (Light Coral Red #f87171) */}
+              {permitsWidth > 0 && (
+                <div
+                  style={{ width: `${permitsWidth}%` }}
+                  className="bg-[#f87171] hover:bg-rose-400 h-full flex items-center justify-center text-white font-mono font-black text-xs sm:text-sm transition-all cursor-pointer overflow-hidden border-r border-white/20"
+                  title={`متبقي جاري التصاريح والمعوقات: ${permitsAll}`}
+                  onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري تصريح', row.name)}
+                >
+                  {permitsWidth >= 5 ? permitsAll : null}
+                </div>
+              )}
+            </div>
+
+            {/* Subtext below the bar */}
+            <div className="text-slate-600 text-[11px] font-mono mt-1 text-center font-medium truncate">
+              المنفذ: {executed} (بشهادة: {row.withCert} • منطقه: {row.byRegion} • بدون شهادة: {row.noCert}) | المتبقي: {remaining} (جاري العمل: {row.inProgress} • جاري التصاريح: {permitsAll})
+            </div>
           </div>
+        )}
 
-          {/* Subtext below the bar */}
-          <div className="text-slate-600 text-[11px] font-mono mt-1 text-center font-medium truncate">
-            المنفذ: {executed} (بشهادة: {row.withCert} • منطقه: {row.byRegion} • بدون شهادة: {row.noCert}) | المتبقي: {remaining} (جاري العمل: {row.inProgress} • جاري التصاريح: {permitsAll})
+        {/* 3. Left: Metric Boxes */}
+        {isVodafoneReport ? (
+          <div className="flex-shrink-0 flex items-center justify-end gap-1 sm:gap-1.5 self-center">
+            <div
+              className="bg-emerald-50 border border-emerald-300 text-emerald-700 font-mono font-black text-xs sm:text-sm w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center shadow-2xs cursor-pointer hover:scale-105 transition-transform"
+              title={`ما تم الانتهاء: ${row.vdfCounts.completed}`}
+              onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم الانتهاء', row.name)}
+            >
+              {row.vdfCounts.completed}
+            </div>
+            <div
+              className="bg-sky-50 border border-sky-300 text-sky-700 font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+              title={`جاري مدني (شامل جاري تصاريح): ${row.vdfCounts.civil}`}
+              onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري مدني', row.name)}
+            >
+              {row.vdfCounts.civil}
+            </div>
+            <div
+              className="bg-amber-50 border border-amber-300 text-amber-800 font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+              title={`جاري كهربي: ${row.vdfCounts.electrical}`}
+              onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري كهربي', row.name)}
+            >
+              {row.vdfCounts.electrical}
+            </div>
+            <div
+              className="bg-orange-50 border border-orange-300 text-orange-700 font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+              title={`جاري معاينة: ${row.vdfCounts.survey}`}
+              onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري المعاينة', row.name)}
+            >
+              {row.vdfCounts.survey}
+            </div>
+            <div
+              className="bg-red-50 border border-red-300 text-red-700 font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+              title={`المتعذرات والمعوقات: ${row.vdfCounts.blocked}`}
+              onClick={() => onOpenDetailsModal && onOpenDetailsModal('معوقات', row.name)}
+            >
+              {row.vdfCounts.blocked}
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="flex-shrink-0 flex items-center justify-end gap-1 sm:gap-1.5 self-center">
+            {/* إجمالي المنفذ */}
+            <div
+              className="bg-[#dcfce7] border border-emerald-300 text-[#15803d] font-mono font-black text-xs sm:text-sm w-11 sm:w-12 h-8 rounded-lg flex items-center justify-center shadow-2xs cursor-pointer hover:scale-105 transition-transform"
+              title={`إجمالي المنفذ: ${executed}`}
+              onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم الانتهاء', row.name)}
+            >
+              {executed}
+            </div>
 
-        {/* 3. Left: The 6 Horizontal Metric Boxes */}
-        <div className="flex-shrink-0 flex items-center justify-end gap-1 sm:gap-1.5 self-center">
-          {/* إجمالي المنفذ */}
-          <div
-            className="bg-[#dcfce7] border border-emerald-300 text-[#15803d] font-mono font-black text-xs sm:text-sm w-11 sm:w-12 h-8 rounded-lg flex items-center justify-center shadow-2xs cursor-pointer hover:scale-105 transition-transform"
-            title={`إجمالي المنفذ: ${executed}`}
-            onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم الانتهاء', row.name)}
-          >
-            {executed}
-          </div>
+            {/* بشهادة */}
+            <div
+              className="bg-[#f0fdf4] border border-green-200 text-[#166534] font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+              title={`مسلّم بشهادة: ${row.withCert}`}
+              onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم الانتهاء', row.name)}
+            >
+              {row.withCert}
+            </div>
 
-          {/* بشهادة */}
-          <div
-            className="bg-[#f0fdf4] border border-green-200 text-[#166534] font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
-            title={`مسلّم بشهادة: ${row.withCert}`}
-            onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم الانتهاء', row.name)}
-          >
-            {row.withCert}
-          </div>
+            {/* طرف المنطقة */}
+            <div
+              className="bg-[#f0fdf4] border border-green-200 text-[#166534] font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+              title={`طرف المنطقة: ${row.byRegion}`}
+              onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم التشغيل فايبر', row.name)}
+            >
+              {row.byRegion}
+            </div>
 
-          {/* طرف المنطقة */}
-          <div
-            className="bg-[#f0fdf4] border border-green-200 text-[#166534] font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
-            title={`طرف المنطقة: ${row.byRegion}`}
-            onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم التشغيل فايبر', row.name)}
-          >
-            {row.byRegion}
-          </div>
+            {/* بدون شهادة */}
+            <div
+              className="bg-[#f0fdf4] border border-green-200 text-[#166534] font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+              title={`بدون شهادة: ${row.noCert}`}
+              onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم مدني', row.name)}
+            >
+              {row.noCert}
+            </div>
 
-          {/* بدون شهادة */}
-          <div
-            className="bg-[#f0fdf4] border border-green-200 text-[#166534] font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
-            title={`بدون شهادة: ${row.noCert}`}
-            onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم مدني', row.name)}
-          >
-            {row.noCert}
-          </div>
+            {/* جاري العمل */}
+            <div
+              className="bg-[#ffe4e6] border border-rose-200 text-[#be123c] font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+              title={`جاري العمل: ${row.inProgress}`}
+              onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري العمل', row.name)}
+            >
+              {row.inProgress}
+            </div>
 
-          {/* جاري العمل */}
-          <div
-            className="bg-[#ffe4e6] border border-rose-200 text-[#be123c] font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
-            title={`جاري العمل: ${row.inProgress}`}
-            onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري العمل', row.name)}
-          >
-            {row.inProgress}
+            {/* جاري التصاريح */}
+            <div
+              className="bg-[#fff1f2] border border-rose-200 text-[#e11d48] font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+              title={`جاري التصاريح: ${permitsAll}`}
+              onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري تصريح', row.name)}
+            >
+              {permitsAll}
+            </div>
           </div>
-
-          {/* جاري التصاريح */}
-          <div
-            className="bg-[#fff1f2] border border-rose-200 text-[#e11d48] font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
-            title={`جاري التصاريح: ${permitsAll}`}
-            onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري تصريح', row.name)}
-          >
-            {permitsAll}
-          </div>
-        </div>
+        )}
       </div>
     );
   };
@@ -876,154 +1078,276 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
     <div className="space-y-4 sm:space-y-5 animate-in fade-in duration-200 select-text" dir="rtl">
 
       {/* =========================================================================
-          1. EXACT TOP EXECUTIVE HEADER (الهيدر التنفيذي المعتمد لشركة WE)
+          1. EXACT TOP EXECUTIVE HEADER
           ========================================================================= */}
-      <div className="p-4 sm:p-5 bg-gradient-to-r from-[#1c1242] via-[#2d1b64] to-[#1c1242] text-white rounded-2xl shadow-md border border-purple-900/60 relative overflow-hidden">
-        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            {/* White Circular WE Logo */}
-            <div className="w-11 h-11 rounded-full bg-white flex items-center justify-center shadow-md flex-shrink-0">
-              <span className="text-[#2d1b64] font-black text-xl tracking-tighter">we</span>
+      {isVodafoneReport ? (
+        <div className="p-4 sm:p-5 bg-gradient-to-r from-[#2c0912] via-[#7f1d1d] to-[#1e1b4b] text-white rounded-2xl shadow-md border border-rose-900/60 relative overflow-hidden">
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-full bg-white flex items-center justify-center shadow-md flex-shrink-0">
+                <span className="text-red-600 font-black text-base tracking-tighter">VF</span>
+              </div>
+              <div>
+                <span className="text-[10px] tracking-widest uppercase font-mono font-bold text-rose-200 block">
+                  VODAFONE FTTS • EXECUTIVE & HIERARCHICAL PROGRESS REPORT
+                </span>
+                <h2 className="text-base sm:text-2xl font-black text-white tracking-tight mt-0.5">
+                  بيان الموقف التنفيذي والتوزيع الهرمي لحالات مواقع فودافون (Vodafone)
+                </h2>
+              </div>
             </div>
-            <div>
-              <span className="text-[10px] tracking-widest uppercase font-mono font-bold text-purple-300 block">
-                TELECOM EGYPT • VISUAL MONITORING EXECUTIVE TARGET REPORT
+
+            <div className="text-left text-xs text-rose-100 font-mono">
+              <span className="px-3 py-1 rounded-full bg-white/10 border border-white/20 font-bold">
+                مجموع الحالات الخمس = {totals.vdfCounts.total.toLocaleString()} موقع (100%)
               </span>
-              <h2 className="text-base sm:text-2xl font-black text-white tracking-tight mt-0.5">
-                بيان التارجت وموقف التنفيذ والشهادات والمتبقي للإدارات العامة
-              </h2>
             </div>
           </div>
 
-          <div className="text-left text-xs text-purple-200 font-mono">
-            <span className="px-3 py-1 rounded-full bg-white/10 border border-white/20 font-bold">
-              تاريخ التقرير: 16 نوفمبر 2026 | موعد الاستحقاق: 30 نوفمبر 2026
-            </span>
+          <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-100">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-white">المؤشر الأفقي (RTL):</span>
+              <span>تم الانتهاء ← جاري مدني (شامل تصاريح) ← جاري كهربي ← جاري معاينة ← المتعذرات والمعوقات</span>
+            </div>
+            <div className="flex items-center gap-2 font-mono text-[11px]">
+              <span className="bg-white/15 px-2 py-0.5 rounded border border-white/25 text-white">
+                {allGeneralAdmins.length} إدارات عامة
+              </span>
+              <span className="bg-emerald-500/25 px-2 py-0.5 rounded border border-emerald-400/40 text-emerald-200 font-bold">
+                نسبة الإنجاز: {totals.achievementRate}%
+              </span>
+            </div>
           </div>
         </div>
+      ) : (
+        <div className="p-4 sm:p-5 bg-gradient-to-r from-[#1c1242] via-[#2d1b64] to-[#1c1242] text-white rounded-2xl shadow-md border border-purple-900/60 relative overflow-hidden">
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              {/* White Circular WE Logo */}
+              <div className="w-11 h-11 rounded-full bg-white flex items-center justify-center shadow-md flex-shrink-0">
+                <span className="text-[#2d1b64] font-black text-xl tracking-tighter">we</span>
+              </div>
+              <div>
+                <span className="text-[10px] tracking-widest uppercase font-mono font-bold text-purple-300 block">
+                  TELECOM EGYPT • VISUAL MONITORING EXECUTIVE TARGET REPORT
+                </span>
+                <h2 className="text-base sm:text-2xl font-black text-white tracking-tight mt-0.5">
+                  بيان التارجت وموقف التنفيذ والشهادات والمتبقي للإدارات العامة
+                </h2>
+              </div>
+            </div>
 
-        {/* Subtitle bar */}
-        <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-purple-200">
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-white">العرض:</span>
-            <span>الإدارة العامة للتنفيذ — النطاق: جميع الملفات (الرصد المرئي + الإشارة + أقسام الشرطة)</span>
+            <div className="text-left text-xs text-purple-200 font-mono">
+              <span className="px-3 py-1 rounded-full bg-white/10 border border-white/20 font-bold">
+                تاريخ التقرير: 16 نوفمبر 2026 | موعد الاستحقاق: 30 نوفمبر 2026
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-2 font-mono text-[11px]">
-            <span className="bg-purple-500/20 px-2 py-0.5 rounded border border-purple-400/30 text-purple-200">
-              {allGeneralAdmins.length} إدارات عامة
-            </span>
-            <span className="bg-emerald-500/20 px-2 py-0.5 rounded border border-emerald-400/30 text-emerald-300 font-bold">
-              نسبة الإنجاز: {totals.achievementRate}%
-            </span>
+
+          {/* Subtitle bar */}
+          <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-purple-200">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-white">العرض:</span>
+              <span>الإدارة العامة للتنفيذ — النطاق: جميع الملفات (الرصد المرئي + الإشارة + أقسام الشرطة)</span>
+            </div>
+            <div className="flex items-center gap-2 font-mono text-[11px]">
+              <span className="bg-purple-500/20 px-2 py-0.5 rounded border border-purple-400/30 text-purple-200">
+                {allGeneralAdmins.length} إدارات عامة
+              </span>
+              <span className="bg-emerald-500/20 px-2 py-0.5 rounded border border-emerald-400/30 text-emerald-300 font-bold">
+                نسبة الإنجاز: {totals.achievementRate}%
+              </span>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* =========================================================================
-          2. EXACT 7 TOP COLORED SUMMARY BOXES (شريط المربعات الإجمالية الملونة بالأعلى)
+          2. TOP COLORED SUMMARY BOXES
           ========================================================================= */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 sm:gap-3">
-        {/* Card 1: إجمالي التارجت */}
-        <div className="bg-white rounded-xl shadow-xs border border-slate-200 border-t-4 border-t-slate-800 p-3 sm:p-3.5 flex flex-col justify-between text-right">
-          <span className="text-xs font-bold text-slate-800">إجمالي التارجت</span>
-          <span className="font-mono text-2xl sm:text-3xl font-black text-slate-900 my-1 block">
-            {(Number(totals?.target) || 0).toLocaleString()}
-          </span>
-          <span className="text-[10px] text-slate-400">إجمالي المواقع المستهدفة</span>
-        </div>
+      {isVodafoneReport ? (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+          <div className="bg-white rounded-xl shadow-xs border border-slate-200 border-t-4 border-t-slate-800 p-3 sm:p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-slate-800">إجمالي مواقع فودافون</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-slate-900 my-1 block">
+              {totals.vdfCounts.total.toLocaleString()}
+            </span>
+            <span className="text-[10px] text-slate-500 font-mono">100.0% من النطاق</span>
+          </div>
 
-        {/* Card 2: إجمالي المحقق (المنفذ) */}
-        <div className="bg-[#f0fdfa] rounded-xl shadow-xs border border-teal-200 border-t-4 border-t-teal-600 p-3 sm:p-3.5 flex flex-col justify-between text-right">
-          <span className="text-xs font-bold text-teal-800">إجمالي المحقق (المنفذ)</span>
-          <span className="font-mono text-2xl sm:text-3xl font-black text-teal-700 my-1 block">
-            {(Number(totals?.executed) || 0).toLocaleString()}
-          </span>
-          <span className="text-[10px] font-bold text-teal-700">بنسبة إنجاز {totals?.achievementRate ?? 0}% من التارجت</span>
-        </div>
+          <div className="bg-emerald-50/70 rounded-xl shadow-xs border border-emerald-200 border-t-4 p-3 sm:p-3.5 flex flex-col justify-between text-right" style={{ borderTopColor: '#10B981' }}>
+            <span className="text-xs font-bold text-emerald-900">ما تم الانتهاء</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-emerald-700 my-1 block">
+              {totals.vdfCounts.completed.toLocaleString()}
+            </span>
+            <span className="text-[10px] font-bold text-emerald-700 font-mono">
+              {totals.vdfCounts.total > 0 ? ((totals.vdfCounts.completed / totals.vdfCounts.total) * 100).toFixed(1) : '0.0'}% من الإجمالي
+            </span>
+          </div>
 
-        {/* Card 3: مسلّم بشهادة معتمدة */}
-        <div className="bg-[#f0fdf4] rounded-xl shadow-xs border border-green-200 border-t-4 border-t-green-600 p-3 sm:p-3.5 flex flex-col justify-between text-right">
-          <span className="text-xs font-bold text-green-800">مسلّم بشهادة معتمدة</span>
-          <span className="font-mono text-2xl sm:text-3xl font-black text-green-700 my-1 block">
-            {(Number(totals?.withCert) || 0).toLocaleString()}
-          </span>
-          <span className="text-[10px] text-green-700">
-            {totals.executed > 0 ? ((totals.withCert / totals.executed) * 100).toFixed(1) : 0}% من إجمالي المنفذ
-          </span>
-        </div>
+          <div className="bg-sky-50/70 rounded-xl shadow-xs border border-sky-200 border-t-4 p-3 sm:p-3.5 flex flex-col justify-between text-right" style={{ borderTopColor: '#0EA5E9' }}>
+            <span className="text-xs font-bold text-sky-900">جاري مدني</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-sky-700 my-1 block">
+              {totals.vdfCounts.civil.toLocaleString()}
+            </span>
+            <span className="text-[10px] font-bold text-sky-700 font-mono">
+              {totals.vdfCounts.total > 0 ? ((totals.vdfCounts.civil / totals.vdfCounts.total) * 100).toFixed(1) : '0.0'}% (شامل التصاريح)
+            </span>
+          </div>
 
-        {/* Card 4: منفذ طرف المنطقة */}
-        <div className="bg-[#ecfdf5] rounded-xl shadow-xs border border-emerald-200 border-t-4 border-t-emerald-500 p-3 sm:p-3.5 flex flex-col justify-between text-right">
-          <span className="text-xs font-bold text-emerald-800">منفذ طرف المنطقة</span>
-          <span className="font-mono text-2xl sm:text-3xl font-black text-emerald-700 my-1 block">
-            {(Number(totals?.byRegion) || 0).toLocaleString()}
-          </span>
-          <span className="text-[10px] text-emerald-700">
-            {totals.executed > 0 ? ((totals.byRegion / totals.executed) * 100).toFixed(1) : 0}% من إجمالي المنفذ
-          </span>
-        </div>
+          <div className="bg-amber-50/70 rounded-xl shadow-xs border border-amber-200 border-t-4 p-3 sm:p-3.5 flex flex-col justify-between text-right" style={{ borderTopColor: '#F59E0B' }}>
+            <span className="text-xs font-bold text-amber-900">جاري كهربي</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-amber-700 my-1 block">
+              {totals.vdfCounts.electrical.toLocaleString()}
+            </span>
+            <span className="text-[10px] font-bold text-amber-700 font-mono">
+              {totals.vdfCounts.total > 0 ? ((totals.vdfCounts.electrical / totals.vdfCounts.total) * 100).toFixed(1) : '0.0'}% من الإجمالي
+            </span>
+          </div>
 
-        {/* Card 5: منفذ بدون شهادة */}
-        <div className="bg-[#f0fdf4] rounded-xl shadow-xs border border-emerald-200 border-t-4 border-t-emerald-400 p-3 sm:p-3.5 flex flex-col justify-between text-right">
-          <span className="text-xs font-bold text-emerald-800">منفذ بدون شهادة</span>
-          <span className="font-mono text-2xl sm:text-3xl font-black text-emerald-700 my-1 block">
-            {(Number(totals?.noCert) || 0).toLocaleString()}
-          </span>
-          <span className="text-[10px] text-emerald-700">
-            {totals.executed > 0 ? ((totals.noCert / totals.executed) * 100).toFixed(1) : 0}% من إجمالي المنفذ
-          </span>
-        </div>
+          <div className="bg-orange-50/70 rounded-xl shadow-xs border border-orange-200 border-t-4 p-3 sm:p-3.5 flex flex-col justify-between text-right" style={{ borderTopColor: '#F97316' }}>
+            <span className="text-xs font-bold text-orange-900">جاري معاينة</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-orange-700 my-1 block">
+              {totals.vdfCounts.survey.toLocaleString()}
+            </span>
+            <span className="text-[10px] font-bold text-orange-700 font-mono">
+              {totals.vdfCounts.total > 0 ? ((totals.vdfCounts.survey / totals.vdfCounts.total) * 100).toFixed(1) : '0.0'}% من الإجمالي
+            </span>
+          </div>
 
-        {/* Card 6: متبقي: جاري العمل */}
-        <div className="bg-[#fff1f2] rounded-xl shadow-xs border border-rose-200 border-t-4 border-t-rose-700 p-3 sm:p-3.5 flex flex-col justify-between text-right">
-          <span className="text-xs font-bold text-rose-800">متبقي: جاري العمل</span>
-          <span className="font-mono text-2xl sm:text-3xl font-black text-rose-700 my-1 block">
-            {(Number(totals?.inProgress) || 0).toLocaleString()}
-          </span>
-          <span className="text-[10px] text-rose-700">من إجمالي المتبقي ({totals?.remaining ?? 0})</span>
+          <div className="bg-red-50/70 rounded-xl shadow-xs border border-red-200 border-t-4 p-3 sm:p-3.5 flex flex-col justify-between text-right" style={{ borderTopColor: '#EF4444' }}>
+            <span className="text-xs font-bold text-red-900">المتعذرات والمعوقات</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-red-700 my-1 block">
+              {totals.vdfCounts.blocked.toLocaleString()}
+            </span>
+            <span className="text-[10px] font-bold text-red-700 font-mono">
+              {totals.vdfCounts.total > 0 ? ((totals.vdfCounts.blocked / totals.vdfCounts.total) * 100).toFixed(1) : '0.0'}% من الإجمالي
+            </span>
+          </div>
         </div>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 sm:gap-3">
+          {/* Card 1: إجمالي التارجت */}
+          <div className="bg-white rounded-xl shadow-xs border border-slate-200 border-t-4 border-t-slate-800 p-3 sm:p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-slate-800">إجمالي التارجت</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-slate-900 my-1 block">
+              {(Number(totals?.target) || 0).toLocaleString()}
+            </span>
+            <span className="text-[10px] text-slate-400">إجمالي المواقع المستهدفة</span>
+          </div>
 
-        {/* Card 7: متبقي: جاري التصاريح */}
-        <div className="bg-[#fff1f2] rounded-xl shadow-xs border border-rose-200 border-t-4 border-t-rose-500 p-3 sm:p-3.5 flex flex-col justify-between text-right">
-          <span className="text-xs font-bold text-rose-800">متبقي: جاري التصاريح</span>
-          <span className="font-mono text-2xl sm:text-3xl font-black text-rose-600 my-1 block">
-            {((Number(totals?.permits) || 0) + (Number(totals?.blocked) || 0)).toLocaleString()}
-          </span>
-          <span className="text-[10px] text-rose-600">
-            المطلوب يومياً: {Math.max(1, Math.round((totals.permits + totals.blocked) / 14))} موقع
-          </span>
+          {/* Card 2: إجمالي المحقق (المنفذ) */}
+          <div className="bg-[#f0fdfa] rounded-xl shadow-xs border border-teal-200 border-t-4 border-t-teal-600 p-3 sm:p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-teal-800">إجمالي المحقق (المنفذ)</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-teal-700 my-1 block">
+              {(Number(totals?.executed) || 0).toLocaleString()}
+            </span>
+            <span className="text-[10px] font-bold text-teal-700">بنسبة إنجاز {totals?.achievementRate ?? 0}% من التارجت</span>
+          </div>
+
+          {/* Card 3: مسلّم بشهادة معتمدة */}
+          <div className="bg-[#f0fdf4] rounded-xl shadow-xs border border-green-200 border-t-4 border-t-green-600 p-3 sm:p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-green-800">مسلّم بشهادة معتمدة</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-green-700 my-1 block">
+              {(Number(totals?.withCert) || 0).toLocaleString()}
+            </span>
+            <span className="text-[10px] text-green-700">
+              {totals.executed > 0 ? ((totals.withCert / totals.executed) * 100).toFixed(1) : 0}% من إجمالي المنفذ
+            </span>
+          </div>
+
+          {/* Card 4: منفذ طرف المنطقة */}
+          <div className="bg-[#ecfdf5] rounded-xl shadow-xs border border-emerald-200 border-t-4 border-t-emerald-500 p-3 sm:p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-emerald-800">منفذ طرف المنطقة</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-emerald-700 my-1 block">
+              {(Number(totals?.byRegion) || 0).toLocaleString()}
+            </span>
+            <span className="text-[10px] text-emerald-700">
+              {totals.executed > 0 ? ((totals.byRegion / totals.executed) * 100).toFixed(1) : 0}% من إجمالي المنفذ
+            </span>
+          </div>
+
+          {/* Card 5: منفذ بدون شهادة */}
+          <div className="bg-[#f0fdf4] rounded-xl shadow-xs border border-emerald-200 border-t-4 border-t-emerald-400 p-3 sm:p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-emerald-800">منفذ بدون شهادة</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-emerald-700 my-1 block">
+              {(Number(totals?.noCert) || 0).toLocaleString()}
+            </span>
+            <span className="text-[10px] text-emerald-700">
+              {totals.executed > 0 ? ((totals.noCert / totals.executed) * 100).toFixed(1) : 0}% من إجمالي المنفذ
+            </span>
+          </div>
+
+          {/* Card 6: متبقي: جاري العمل */}
+          <div className="bg-[#fff1f2] rounded-xl shadow-xs border border-rose-200 border-t-4 border-t-rose-700 p-3 sm:p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-rose-800">متبقي: جاري العمل</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-rose-700 my-1 block">
+              {(Number(totals?.inProgress) || 0).toLocaleString()}
+            </span>
+            <span className="text-[10px] text-rose-700">من إجمالي المتبقي ({totals?.remaining ?? 0})</span>
+          </div>
+
+          {/* Card 7: متبقي: جاري التصاريح */}
+          <div className="bg-[#fff1f2] rounded-xl shadow-xs border border-rose-200 border-t-4 border-t-rose-500 p-3 sm:p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-rose-800">متبقي: جاري التصاريح</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-rose-600 my-1 block">
+              {((Number(totals?.permits) || 0) + (Number(totals?.blocked) || 0)).toLocaleString()}
+            </span>
+            <span className="text-[10px] text-rose-600">
+              المطلوب يومياً: {Math.max(1, Math.round((totals.permits + totals.blocked) / 14))} موقع
+            </span>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* =========================================================================
           3. EXACT LEGEND ROW
           ========================================================================= */}
-      <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-6 text-xs text-slate-700 font-bold bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs">
-        <span className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full bg-[#15803d]"></span>
-          <span>مسلّم بشهادة ({totals.withCert})</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full bg-[#10b981]"></span>
-          <span>منفذ طرف المنطقة ({totals.byRegion})</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full bg-[#34d399]"></span>
-          <span>منفذ بدون شهادة ({totals.noCert})</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full bg-[#be123c]"></span>
-          <span>متبقي: جاري العمل ({totals.inProgress})</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="w-3 h-3 rounded-full bg-[#f87171]"></span>
-          <span>متبقي: جاري التصاريح ({totals.permits + totals.blocked})</span>
-        </span>
-        <span className="flex items-center gap-1.5 bg-indigo-50 text-indigo-900 border border-indigo-200 px-2.5 py-0.5 rounded-full font-mono text-[11px]">
-          <span className="w-2.5 h-2.5 rounded-full bg-[#4f46e5]"></span>
-          <span>المستهدف بنهاية اليوم ({Math.min(totals.target, Math.round(totals.executed * 1.05))})</span>
-        </span>
-      </div>
+      {isVodafoneReport ? (
+        <div dir="rtl" className="flex flex-wrap items-center justify-center gap-3 sm:gap-5 text-xs text-slate-700 font-bold bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs">
+          {VODAFONE_STAGE_ORDER.map((stage) => {
+            const cnt = totals.vdfCounts[stage.key];
+            const pct = totals.vdfCounts.total > 0 ? ((cnt / totals.vdfCounts.total) * 100).toFixed(1) : '0.0';
+            return (
+              <span key={stage.key} className="flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: stage.hex }}></span>
+                <span>{stage.labelAr}</span>
+                <span className="font-mono text-slate-500">({cnt} • {pct}%)</span>
+              </span>
+            );
+          })}
+          <span className="flex items-center gap-1.5 bg-slate-100 text-slate-800 border border-slate-200 px-2.5 py-0.5 rounded-full font-mono text-[11px]">
+            <span>الإجمالي: {totals.vdfCounts.total} (100%)</span>
+          </span>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-6 text-xs text-slate-700 font-bold bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs">
+          <span className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-full bg-[#15803d]"></span>
+            <span>مسلّم بشهادة ({totals.withCert})</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-full bg-[#10b981]"></span>
+            <span>منفذ طرف المنطقة ({totals.byRegion})</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-full bg-[#34d399]"></span>
+            <span>منفذ بدون شهادة ({totals.noCert})</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-full bg-[#be123c]"></span>
+            <span>متبقي: جاري العمل ({totals.inProgress})</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-full bg-[#f87171]"></span>
+            <span>متبقي: جاري التصاريح ({totals.permits + totals.blocked})</span>
+          </span>
+          <span className="flex items-center gap-1.5 bg-indigo-50 text-indigo-900 border border-indigo-200 px-2.5 py-0.5 rounded-full font-mono text-[11px]">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#4f46e5]"></span>
+            <span>المستهدف بنهاية اليوم ({Math.min(totals.target, Math.round(totals.executed * 1.05))})</span>
+          </span>
+        </div>
+      )}
 
       {/* =========================================================================
           4. ORGANIZATIONAL LEVEL TABS & TOOLBAR
@@ -1154,17 +1478,27 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
         </div>
       )}
 
-      {/* Header labels for the 6 boxes aligned with rows */}
+      {/* Header labels for the metric boxes aligned with rows */}
       <div className="hidden xl:flex items-center justify-between px-5 text-xs font-extrabold text-slate-500 select-none">
         <span>الإدارة العامة للتنفيذ / القطاع والمستهدفات</span>
-        <div className="flex items-center gap-1 sm:gap-1.5 text-center font-bold">
-          <span className="w-11 sm:w-12 text-emerald-800">إجمالي المنفذ</span>
-          <span className="w-10 sm:w-11 text-green-800">بشهادة</span>
-          <span className="w-10 sm:w-11 text-teal-800">طرف المنطقة</span>
-          <span className="w-10 sm:w-11 text-sky-800">بدون شهادة</span>
-          <span className="w-10 sm:w-11 text-rose-800">جاري العمل</span>
-          <span className="w-10 sm:w-11 text-red-800">جاري التصاريح</span>
-        </div>
+        {isVodafoneReport ? (
+          <div className="flex items-center gap-1 sm:gap-1.5 text-center font-bold">
+            <span className="w-10 sm:w-11 text-emerald-700">منتهي</span>
+            <span className="w-10 sm:w-11 text-sky-700">مدني</span>
+            <span className="w-10 sm:w-11 text-amber-700">كهربي</span>
+            <span className="w-10 sm:w-11 text-orange-700">معاينة</span>
+            <span className="w-10 sm:w-11 text-red-700">معوقات</span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1 sm:gap-1.5 text-center font-bold">
+            <span className="w-11 sm:w-12 text-emerald-800">إجمالي المنفذ</span>
+            <span className="w-10 sm:w-11 text-green-800">بشهادة</span>
+            <span className="w-10 sm:w-11 text-teal-800">طرف المنطقة</span>
+            <span className="w-10 sm:w-11 text-sky-800">بدون شهادة</span>
+            <span className="w-10 sm:w-11 text-rose-800">جاري العمل</span>
+            <span className="w-10 sm:w-11 text-red-800">جاري التصاريح</span>
+          </div>
+        )}
       </div>
 
       {/* =========================================================================
@@ -1249,42 +1583,70 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
           <h3 className="font-extrabold text-sm sm:text-base text-white">
             الإجمالي الكلي ({allGeneralAdmins.length} إدارات عامة)
           </h3>
-          <p className="text-slate-300 text-xs mt-0.5 font-mono">
-            التارجت: {totals.target} موقع — المنفذ: {totals.executed} ({totals.achievementRate}%) — المتبقي: {totals.remaining} موقع
-          </p>
+          {isVodafoneReport ? (
+            <p className="text-slate-300 text-xs mt-0.5 font-mono">
+              الإجمالي: {totals.vdfCounts.total} موقع — ما تم الانتهاء: {totals.vdfCounts.completed} ({totals.achievementRate}%) — المتبقي: {totals.remaining} موقع
+            </p>
+          ) : (
+            <p className="text-slate-300 text-xs mt-0.5 font-mono">
+              التارجت: {totals.target} موقع — المنفذ: {totals.executed} ({totals.achievementRate}%) — المتبقي: {totals.remaining} موقع
+            </p>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 text-xs font-mono font-bold">
-          <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-3 py-1.5 rounded-xl">
-            المنفذ: {totals.executed}
-          </span>
-          <span className="bg-white/10 px-2.5 py-1.5 rounded-xl text-slate-200">
-            بشهادة: {totals.withCert}
-          </span>
-          <span className="bg-white/10 px-2.5 py-1.5 rounded-xl text-slate-200">
-            طرف المنطقة: {totals.byRegion}
-          </span>
-          <span className="bg-white/10 px-2.5 py-1.5 rounded-xl text-slate-200">
-            بدون شهادة: {totals.noCert}
-          </span>
-          <span className="bg-rose-500/20 text-rose-300 border border-rose-400/30 px-2.5 py-1.5 rounded-xl">
-            جاري العمل: {totals.inProgress}
-          </span>
-          <span className="bg-rose-500/20 text-rose-300 border border-rose-400/30 px-2.5 py-1.5 rounded-xl">
-            جاري التصاريح: {totals.permits + totals.blocked}
-          </span>
-        </div>
+        {isVodafoneReport ? (
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 text-xs font-mono font-bold">
+            <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-3 py-1.5 rounded-xl">
+              تم الانتهاء: {totals.vdfCounts.completed}
+            </span>
+            <span className="bg-sky-500/20 text-sky-300 border border-sky-400/30 px-2.5 py-1.5 rounded-xl">
+              جاري مدني: {totals.vdfCounts.civil}
+            </span>
+            <span className="bg-amber-500/20 text-amber-300 border border-amber-400/30 px-2.5 py-1.5 rounded-xl">
+              جاري كهربي: {totals.vdfCounts.electrical}
+            </span>
+            <span className="bg-orange-500/20 text-orange-300 border border-orange-400/30 px-2.5 py-1.5 rounded-xl">
+              جاري معاينة: {totals.vdfCounts.survey}
+            </span>
+            <span className="bg-red-500/20 text-red-300 border border-red-400/30 px-2.5 py-1.5 rounded-xl">
+              المتعذرات والمعوقات: {totals.vdfCounts.blocked}
+            </span>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 text-xs font-mono font-bold">
+            <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-3 py-1.5 rounded-xl">
+              المنفذ: {totals.executed}
+            </span>
+            <span className="bg-white/10 px-2.5 py-1.5 rounded-xl text-slate-200">
+              بشهادة: {totals.withCert}
+            </span>
+            <span className="bg-white/10 px-2.5 py-1.5 rounded-xl text-slate-200">
+              طرف المنطقة: {totals.byRegion}
+            </span>
+            <span className="bg-white/10 px-2.5 py-1.5 rounded-xl text-slate-200">
+              بدون شهادة: {totals.noCert}
+            </span>
+            <span className="bg-rose-500/20 text-rose-300 border border-rose-400/30 px-2.5 py-1.5 rounded-xl">
+              جاري العمل: {totals.inProgress}
+            </span>
+            <span className="bg-rose-500/20 text-rose-300 border border-rose-400/30 px-2.5 py-1.5 rounded-xl">
+              جاري التصاريح: {totals.permits + totals.blocked}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* =========================================================================
-          7. FOOTER NOTE matching bottom of the image
+          7. FOOTER NOTE
           ========================================================================= */}
       <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500 font-medium select-none">
         <span className="text-right">
-          ملاحظة: المنفذ مقسم لـ 3 درجات أخضر (بشهادة / طرف المنطقة / بدون شهادة)، والمتبقي مقسم لدرجتين أحمر (أحمر داكن: جاري العمل أولاً، يليه أحمر فاتح: جاري التصاريح).
+          {isVodafoneReport
+            ? 'ملاحظة: يبدأ الشريط من اليمين بما تم الانتهاء (زمردي)، يليه جاري مدني شامل التصاريح (أزرق سماوي)، ثم جاري كهربي (كهرماني)، ثم جاري معاينة (برتقالي)، وفي أقصى اليسار المتعذرات والمعوقات (أحمر) بمجموع 100%.'
+            : 'ملاحظة: المنفذ مقسم لـ 3 درجات أخضر (بشهادة / طرف المنطقة / بدون شهادة)، والمتبقي مقسم لدرجتين أحمر (أحمر داكن: جاري العمل أولاً، يليه أحمر فاتح: جاري التصاريح).'}
         </span>
         <span className="text-left font-mono text-slate-400">
-          Verified Data • WE Visual Monitoring Dashboard
+          {isVodafoneReport ? 'Verified Data • Vodafone FTTS Progress Dashboard' : 'Verified Data • WE Visual Monitoring Dashboard'}
         </span>
       </div>
 

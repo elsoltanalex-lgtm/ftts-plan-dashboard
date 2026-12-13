@@ -2910,6 +2910,17 @@ export const Dashboard: React.FC = () => {
                   onSelectSector={(sec) => handleFilterChange('sector', sec)}
                   onOpenDetailsModal={handleOpenDetails}
                   selectedSector={filters.sector}
+                  companyVariant={
+                    filters.company === 'Orange'
+                      ? 'orange'
+                      : filters.company === 'Vodafone'
+                        ? 'vodafone'
+                        : activeScope === 'ETAHA'
+                          ? 'etaha'
+                          : filters.company === 'All' || !filters.company
+                            ? 'default'
+                            : 'we'
+                  }
                 />
               )}
             </div>
