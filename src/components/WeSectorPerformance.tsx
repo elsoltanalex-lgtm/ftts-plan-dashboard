@@ -130,10 +130,10 @@ export const WeSectorPerformance: React.FC<WeSectorPerformanceProps> = ({
     return weSites.filter((s) => isRecordInSector(activeSector, s));
   }, [weSites, activeSector]);
 
-  // Week-by-week performance history (Week 1 to current week ~41)
+  // Week-by-week performance history (Week 1 to current calendar week)
   const weeklyHistory = useMemo(() => {
-    return computeSectorWeeklyHistory(currentSectorSites, metrics.weeksPassed);
-  }, [currentSectorSites, metrics.weeksPassed]);
+    return computeSectorWeeklyHistory(currentSectorSites, metrics.weeksPassed, metrics.currentYear);
+  }, [currentSectorSites, metrics.weeksPassed, metrics.currentYear]);
 
   // Last 5 weeks data for Requirement 9
   const last5Weeks = useMemo(() => {

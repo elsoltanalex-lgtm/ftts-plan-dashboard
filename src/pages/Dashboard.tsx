@@ -41,7 +41,7 @@ import {
   doesSiteMatchFilterSector,
 } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
-import { toFilterArray } from '../utils/filterUtils';
+import { toFilterArray, resolveExpectedDateIso } from '../utils/filterUtils';
 import { matchesSiteSearchQuery } from '../utils/vodafoneNormalizer';
 import {
   doesSiteMatchClassificationFilter,
@@ -1092,8 +1092,9 @@ export const Dashboard: React.FC = () => {
       }
 
       // 3. Expected Date Filter
-      if (filters.expectedDate && site.expectedDate > filters.expectedDate) {
-        return false;
+      if (filters.expectedDate) {
+        const expIso = resolveExpectedDateIso(site);
+        if (!expIso || expIso > filters.expectedDate) return false;
       }
 
       // 4. Sector Multi-Select Filter
@@ -1295,7 +1296,10 @@ export const Dashboard: React.FC = () => {
         }
       }
       // 2. Expected Date Filter
-      if (filters.expectedDate && site.expectedDate > filters.expectedDate) return false;
+      if (filters.expectedDate) {
+        const expIso = resolveExpectedDateIso(site);
+        if (!expIso || expIso > filters.expectedDate) return false;
+      }
       // 3. Sector Multi-Select Filter
       if (activeSectors.length > 0) {
         const matchSector = activeSectors.some((sec) =>

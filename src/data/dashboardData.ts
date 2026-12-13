@@ -326,16 +326,25 @@ export function normalizeToCanonicalClassification(raw: string): string {
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي');
 
+  // Negative guard: explicitly incomplete/blocked phrases must never classify as completed
+  const isNegatedCompletion =
+    s.includes('لم يتم') ||
+    s.includes('لم ينته') ||
+    s.includes('لم تسلم') ||
+    s.includes('لم يسلم') ||
+    s.includes('غير مسلم') ||
+    s.includes('غير منته');
+
   // 1. تم التشغيل فايبر
-  if (s.includes('تشغيل') || s.includes('فيبر') || s.includes('فايبر') || s === 'مشغل') {
+  if (!isNegatedCompletion && (s.includes('تشغيل') || s.includes('فيبر') || s.includes('فايبر') || s === 'مشغل')) {
     return 'تم التشغيل فايبر';
   }
   // 2. تم مدني
-  if (s === 'تم مدني' || s.includes('تم مدني') || (s.includes('مدن') && s.startsWith('تم') && !s.includes('انتهاء'))) {
+  if (!isNegatedCompletion && (s === 'تم مدني' || s.includes('تم مدني') || (s.includes('مدن') && s.startsWith('تم') && !s.includes('انتهاء')))) {
     return 'تم مدني';
   }
   // 3. تم الانتهاء / تم التسليم
-  if (s.includes('انتهاء') || s.includes('تسليم') || s.includes('مكتمل') || s === 'تم الانتهاء' || s === 'تم التسليم') {
+  if (!isNegatedCompletion && (s.includes('انتهاء') || s.includes('تسليم') || s.includes('مكتمل') || s === 'تم الانتهاء' || s === 'تم التسليم')) {
     return 'تم الانتهاء';
   }
   // 4. معوقات

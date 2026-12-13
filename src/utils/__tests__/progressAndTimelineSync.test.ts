@@ -1,0 +1,283 @@
+import { describe, it, expect } from 'vitest';
+import type { SiteRecord } from '../../types/dashboard';
+import {
+  getIsoWeekRangeUtcMs,
+  getWeekNumber,
+  buildAvailabilityWeekSlots,
+  computeAvailabilityWeeklyStats,
+} from '../availabilityTimeline';
+import {
+  resolveSiteDeliveryDateInfo,
+  parseDeliveryDateMs,
+  getOperatorWeeklyRollout,
+  computeOperatorDeliveryWindowsForWeek,
+  computeOperatorLiveDeliveryWindows,
+  isFttsCompletedOrFiberActive,
+} from '../../data/operatorWeeklyRolloutData';
+import { resolveExpectedDateIso, isExpectedDateOverdue } from '../filterUtils';
+import { normalizeToCanonicalClassification } from '../../data/dashboardData';
+import { calculateWeSectorMetrics, computeSectorWeeklyHistory } from '../weSectorMetrics';
+
+function makeFttsSite(
+  company: 'WE' | 'Vodafone' | 'Orange',
+  siteCode: string,
+  classification: string,
+  extra: Partial<SiteRecord> = {},
+  extraRaw: Record<string, any> = {}
+): SiteRecord {
+  return {
+    id: `${company}-${siteCode}`,
+    siteCode,
+    siteName: `Site ${siteCode}`,
+    company,
+    status: classification as any,
+    classification,
+    linksCount: 1,
+    sector: 'قطاع الغربية',
+    generalAdmin: 'الإدارة العامة لتنفيذ شبكات غرب الدلتا',
+    competentAdmin: 'ادارة التنفيذ',
+    central: 'طنطا',
+    obstacleReason: '',
+    expectedDate: '2026-12-31',
+    progressPercent: 100,
+    ...extra,
+    rawRecord: {
+      'التصنيف': classification,
+      ...extraRaw,
+    },
+  };
+}
+
+function makeAvailabilitySite(
+  code: string,
+  paymentAndStartDate: string,
+  deliveryStatus: string,
+  classification: string,
+  deliveryDate = '',
+  extraRaw: Record<string, any> = {}
+): SiteRecord {
+  return {
+    id: `ETAH-${code}`,
+    siteCode: code,
+    siteName: `Client - ${code}`,
+    company: 'Availability',
+    status: (classification || deliveryStatus || 'جاري تصاريح') as any,
+    classification: classification || deliveryStatus,
+    deliveryStatus,
+    deliveryDate,
+    paymentAndStartDate,
+    linksCount: 1,
+    sector: 'قطاع تنفيذ شبكات الغربية',
+    generalAdmin: 'تنفيذ شبكات وسط الدلتا',
+    competentAdmin: 'الغربية الأولى',
+    central: 'طنطا',
+    obstacleReason: '',
+    expectedDate: '2026-12-31',
+    progressPercent: deliveryStatus === 'تم التسليم' ? 100 : 40,
+    rawRecord: {
+      Code: code,
+      'تاريخ السداد والبدء في التنفيذ': paymentAndStartDate,
+      'موقف التسليم': deliveryStatus,
+      'التصنيف': classification,
+      'تاريخ التسليم': deliveryDate,
+      ...extraRaw,
+    },
+  };
+}
+
+describe('Progress, Weekly Track & Commitment Synchronization across Availability & FTTS Operators', () => {
+  it('aligns ISO weeks accurately on Dec 13, 2026 (W50 = Dec 7-13) and extends seamlessly into 2027', () => {
+    const dec13 = new Date(2026, 11, 13, 14, 0, 0);
+    const info = getWeekNumber(dec13);
+    expect(info).toEqual({ year: 2026, week: 50 });
+
+    const w50Range = getIsoWeekRangeUtcMs(50, 2026);
+    expect(w50Range.startMs).toBe(Date.UTC(2026, 11, 7));
+    expect(w50Range.endMs).toBe(Date.UTC(2026, 11, 13));
+
+    const slots2026 = buildAvailabilityWeekSlots(dec13);
+    expect(slots2026).toHaveLength(50);
+    expect(slots2026[slots2026.length - 1].dateRange).toBe('Dec 7 - 13, 2026');
+
+    const jan5_2027 = new Date(2027, 0, 5, 12, 0, 0);
+    const slots2027 = buildAvailabilityWeekSlots(jan5_2027);
+    expect(slots2027.length).toBeGreaterThan(52);
+    expect(slots2027[slots2027.length - 1].isoYear).toBe(2027);
+    expect(slots2027[slots2027.length - 1].isoWeek).toBe(1);
+  });
+
+  it('parses DD/MM/YYYY Availability dates without MM/DD inversion and keeps 1:1 count/site parity', () => {
+    const dec13 = new Date(2026, 11, 13, 14, 0, 0);
+    // 05/11/2026 is Nov 5 (Week 45) -> SLA expires Feb 5, 2027 -> must NOT be overdue on Dec 13!
+    const recentNovSite = makeAvailabilitySite(
+      'ET-NOV-05',
+      '05/11/2026',
+      'لم يتم',
+      'جاري تصاريح'
+    );
+    // 01/08/2026 is Aug 1 (Week 31) -> SLA expired Nov 1 -> overdue on Dec 13
+    const expiredAugSite = makeAvailabilitySite(
+      'ET-AUG-01',
+      '01/08/2026',
+      'لم يتم',
+      'معوقات'
+    );
+    // Delivered via "تم الانتهاء والتسليم" classification even if deliveryStatus says جاري تصاريح
+    const deliveredClsSite = makeAvailabilitySite(
+      'ET-DEL-CLS',
+      '24/08/2026',
+      'جاري تصاريح',
+      'تم الانتهاء والتسليم',
+      '03/12/2026'
+    );
+    // Site without paymentAndStartDate (recently added cloud row)
+    const missingPaySite = makeAvailabilitySite(
+      'ET-NO-PAY',
+      '',
+      'لم يتم',
+      'جاري تصاريح'
+    );
+
+    const stats = computeAvailabilityWeeklyStats(
+      [recentNovSite, expiredAugSite, deliveredClsSite, missingPaySite],
+      dec13
+    );
+
+    expect(stats.totalSites).toBe(4);
+    expect(stats.totalAchieved).toBe(1);
+    expect(stats.deliveredAllSites.map((s) => s.siteCode)).toEqual(['ET-DEL-CLS']);
+    expect(stats.totalOverdue).toBe(1);
+    expect(stats.weeklyPoints[stats.weeklyPoints.length - 1].overdueSites.map((s) => s.siteCode)).toEqual([
+      'ET-AUG-01',
+    ]);
+    // 05/11/2026 is within SLA (Nov 5 -> Feb 5), ET-NO-PAY has no payment date yet
+    expect(stats.totalWithinSla).toBe(stats.withinSlaSites.length);
+    expect(stats.withinSlaSites.map((s) => s.siteCode)).toEqual(['ET-NOV-05']);
+    // Week 45 target count includes all 3 dated sites, not future dates; Aug+Nov are <= W45
+    const w45 = stats.weeklyPoints[44];
+    expect(w45.week).toBe(45);
+    expect(w45.targetSites.map((s) => s.siteCode)).toContain('ET-NOV-05');
+    // W49 should contain ET-DEL-CLS delivered on 03/12/2026
+    const w49 = stats.weeklyPoints[48];
+    expect(w49.achievedThisWeek).toBe(1);
+  });
+
+  it('ignores untouched Dec-8 Supabase migration timestamps while honoring post-migration edits across WE, Vodafone, Orange', () => {
+    const dec13 = new Date(2026, 11, 13, 14, 0, 0);
+
+    const migratedVdf = makeFttsSite(
+      'Vodafone',
+      'VDF-MIG-1',
+      'تم التسليم',
+      { createdAt: '2026-12-08T18:22:05.459Z', updatedAt: '2026-12-08T18:22:05.459Z' },
+      { _createdAt: '2026-12-08T18:22:05.459Z', _updatedAt: '2026-12-08T18:22:05.459Z' }
+    );
+    const liveOrangeDec13 = makeFttsSite(
+      'Orange',
+      'ORG-LIVE-13',
+      'تم الانتهاء',
+      { createdAt: '2026-12-08T18:22:05.460Z', updatedAt: '2026-12-13T12:24:36.352Z' },
+      {
+        'تاكيد التسليم للمنطقه': 'تم التسليم',
+        _createdAt: '2026-12-08T18:22:05.460Z',
+        _updatedAt: '2026-12-13T12:24:36.352Z',
+        _lastModifiedAt: '2026-12-13T12:24:36.352Z',
+        _lastModifiedBy: 'محمد اشرف',
+      }
+    );
+    const liveWeDec10 = makeFttsSite(
+      'WE',
+      'WE-LIVE-10',
+      'تم التشغيل فيبر',
+      { createdAt: '2026-12-08T18:22:05.451Z', updatedAt: '2026-12-10T13:21:10.614Z' },
+      {
+        _createdAt: '2026-12-08T18:22:05.451Z',
+        _updatedAt: '2026-12-10T13:21:10.614Z',
+        _lastModifiedAt: '2026-12-10T13:21:10.614Z',
+      }
+    );
+    const orangeManualDelivery = makeFttsSite(
+      'Orange',
+      'ORG-MAN-NOV',
+      'تم التسليم',
+      { deliveryDate: '2026-11-18', updatedAt: '2026-12-13T12:00:00Z' },
+      { 'تاريخ التسليم': '2026-11-18' }
+    );
+
+    expect(parseDeliveryDateMs(migratedVdf)).toBeNull();
+    expect(resolveSiteDeliveryDateInfo(liveOrangeDec13).iso).toBe('2026-12-13');
+    expect(resolveSiteDeliveryDateInfo(liveWeDec10).iso).toBe('2026-12-10');
+    expect(resolveSiteDeliveryDateInfo(orangeManualDelivery).iso).toBe('2026-11-18');
+
+    const allSites = [migratedVdf, liveOrangeDec13, liveWeDec10, orangeManualDelivery];
+
+    // Window checks work identically for WE, Vodafone, Orange, and All Operators
+    const w2DecAll = computeOperatorDeliveryWindowsForWeek(allSites, 'W2-Dec-2026', 'All', dec13);
+    expect(w2DecAll.thisWeek.count).toBe(2); // ORG-LIVE-13 + WE-LIVE-10 (migratedVdf excluded, ORG-MAN-NOV in Nov)
+    expect(w2DecAll.last5Weeks.count).toBe(3);
+
+    const w2DecOrange = computeOperatorDeliveryWindowsForWeek(allSites, 'W2-Dec-2026', 'Orange', dec13);
+    expect(w2DecOrange.thisWeek.sites.map((s) => s.siteCode)).toEqual(['ORG-LIVE-13']);
+    expect(w2DecOrange.last5Weeks.sites.map((s) => s.siteCode)).toEqual([
+      'ORG-LIVE-13',
+      'ORG-MAN-NOV',
+    ]);
+
+    const w3NovOrange = computeOperatorDeliveryWindowsForWeek(allSites, 'W3-Nov-2026', 'Orange', dec13);
+    expect(w3NovOrange.thisWeek.sites.map((s) => s.siteCode)).toEqual(['ORG-MAN-NOV']);
+
+    const w2DecVdf = computeOperatorDeliveryWindowsForWeek(allSites, 'W2-Dec-2026', 'Vodafone', dec13);
+    expect(w2DecVdf.thisWeek.count).toBe(0);
+
+    const liveVdf = computeOperatorLiveDeliveryWindows([migratedVdf], 'Vodafone', dec13);
+    expect(liveVdf.thisWeek.count).toBe(0);
+
+    // Filtered empty array returns 0 instead of falling back to 2208 baseline sites
+    const emptyRollout = getOperatorWeeklyRollout('All', undefined, [], dec13);
+    expect(emptyRollout.latestWeek.totalSites).toBe(0);
+    expect(emptyRollout.latestWeek.targetRate).toBe(0);
+    expect(emptyRollout.latestWeek.delivered).toBe(0);
+  });
+
+  it('guards negated completion statuses and resolves weekly expectedDate tokens across operators', () => {
+    expect(normalizeToCanonicalClassification('لم يتم التسليم')).not.toBe('تم الانتهاء');
+    expect(normalizeToCanonicalClassification('تم الانتهاء كهربي')).toBe('تم الانتهاء');
+    expect(isFttsCompletedOrFiberActive(makeFttsSite('Vodafone', 'V1', 'تم التسليم'))).toBe(true);
+    expect(isFttsCompletedOrFiberActive(makeFttsSite('Vodafone', 'V2', 'لم يتم التسليم'))).toBe(false);
+
+    expect(resolveExpectedDateIso({ expectedDate: 'W3. Dec.' })).toBe('2026-12-21');
+    expect(resolveExpectedDateIso({ expectedDate: 'W4. Nov.' })).toBe('2026-11-30');
+    expect(resolveExpectedDateIso({ expectedDate: '2026/12/01' })).toBe('2026-12-01');
+    expect(resolveExpectedDateIso({ expectedDate: 'Waiting 1st. Visit' })).toBe('');
+    expect(isExpectedDateOverdue('W4. Nov.')).toBe(true);
+  });
+
+  it('computes WE sector weekly metrics dynamically up to elapsed weeks without Dec-8 migration inflation', () => {
+    const dec13 = new Date(2026, 11, 13, 14, 0, 0);
+    const weSites: SiteRecord[] = [
+      makeFttsSite(
+        'WE',
+        'W-MIG-1',
+        'تم الانتهاء',
+        { sector: 'قطاع الغربية', createdAt: '2026-12-08T18:22:05Z', updatedAt: '2026-12-08T18:22:05Z' },
+        { _createdAt: '2026-12-08T18:22:05Z', _updatedAt: '2026-12-08T18:22:05Z' }
+      ),
+      makeFttsSite(
+        'WE',
+        'W-REAL-1',
+        'تم التشغيل فايبر',
+        { sector: 'قطاع الغربية', deliveryDate: '2026-12-10' },
+        { 'تاريخ التسليم': '2026-12-10' }
+      ),
+    ];
+
+    const metrics = calculateWeSectorMetrics(weSites, { referenceDate: dec13 });
+    // Dec 8 untouched migration row should not inflate lastWeekCompleted; only W-REAL-1 qualifies
+    expect(metrics.overallLastWeekCompleted).toBe(1);
+    expect(metrics.weeksPassed).toBeGreaterThanOrEqual(49);
+
+    const history = computeSectorWeeklyHistory(weSites, metrics.weeksPassed, metrics.currentYear);
+    expect(history).toHaveLength(metrics.weeksPassed);
+    expect(history[history.length - 1].cumulativeCompleted).toBe(2);
+  });
+});

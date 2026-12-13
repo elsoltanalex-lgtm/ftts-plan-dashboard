@@ -113,8 +113,13 @@ export function parseToDateInputValue(val: any): string {
     if (!trimmed) return '';
     // If it's already YYYY-MM-DD
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    // If it's YYYY/MM/DD
+    const ymdSlash = trimmed.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+    if (ymdSlash) {
+      return `${ymdSlash[1]}-${ymdSlash[2].padStart(2, '0')}-${ymdSlash[3].padStart(2, '0')}`;
+    }
     // If it's ISO like 2024-12-30T...
-    if (trimmed.includes('T')) return trimmed.split('T')[0];
+    if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) return trimmed.split('T')[0];
     // If it's pure digits like "45656"
     const num = Number(trimmed);
     if (!isNaN(num) && num > 30000 && num < 70000) {
@@ -128,12 +133,73 @@ export function parseToDateInputValue(val: any): string {
     }
     // Try native Date parsing
     const d = new Date(trimmed);
-    if (!isNaN(d.getTime())) return d.toISOString().split('T')[0];
+    if (!isNaN(d.getTime())) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
     return trimmed;
   }
   if (val instanceof Date && !isNaN(val.getTime())) {
-    return val.toISOString().split('T')[0];
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const day = String(val.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
   }
+  return '';
+}
+
+const MONTH_NAME_TO_NUM: Record<string, number> = {
+  jan: 1, january: 1,
+  feb: 2, february: 2,
+  mar: 3, march: 3,
+  apr: 4, april: 4,
+  may: 5,
+  jun: 6, june: 6,
+  jul: 7, july: 7,
+  aug: 8, august: 8,
+  sep: 9, sept: 9, september: 9,
+  oct: 10, october: 10,
+  nov: 11, november: 11,
+  dec: 12, december: 12,
+};
+
+/**
+ * Resolves any site expected completion date (including ISO strings, DD/MM/YYYY,
+ * Excel serial numbers, and weekly tokens like "W3. Dec." / "W4-Nov") to YYYY-MM-DD.
+ * Returns "" for unscheduled placeholders such as "Waiting 1st. Visit" or "Pending Org".
+ */
+export function resolveExpectedDateIso(siteOrVal: any, fallbackYear = 2026): string {
+  const rawVal =
+    siteOrVal && typeof siteOrVal === 'object' && !(siteOrVal instanceof Date)
+      ? (siteOrVal.expectedDate ||
+          siteOrVal.rawRecord?.['التاريخ المتوقع للانتهاء'] ||
+          siteOrVal.rawRecord?.['تاريخ الانتهاء المتوقع'] ||
+          siteOrVal.rawRecord?.['تاريخ الانتهاء'] ||
+          (siteOrVal.rawRecord?.['خطة'] ? `${siteOrVal.rawRecord['خطة']}-12-31` : ''))
+      : siteOrVal;
+
+  if (rawVal === undefined || rawVal === null || rawVal === '') return '';
+
+  const parsed = parseToDateInputValue(rawVal);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(parsed)) {
+    return parsed;
+  }
+
+  const str = String(rawVal).trim();
+  const weekMatch = str.match(/w\s*([1-4])\s*[.\-\s/]*([a-z]{3,9})(?:\s*[.\-\s/]*(\d{4}))?/i);
+  if (weekMatch) {
+    const wNum = Number(weekMatch[1]);
+    const monthNum = MONTH_NAME_TO_NUM[weekMatch[2].toLowerCase()];
+    const yearNum = weekMatch[3] ? Number(weekMatch[3]) : fallbackYear;
+    if (monthNum && yearNum >= 2020 && yearNum <= 2100) {
+      const daysInMonth = new Date(Date.UTC(yearNum, monthNum, 0)).getUTCDate();
+      const endDay = wNum === 1 ? 7 : wNum === 2 ? 14 : wNum === 3 ? 21 : daysInMonth;
+      return `${yearNum}-${String(monthNum).padStart(2, '0')}-${String(endDay).padStart(2, '0')}`;
+    }
+  }
+
   return '';
 }
 
@@ -160,7 +226,7 @@ export function isExpectedDateOverdue(val: unknown): boolean {
     }
   }
 
-  const normalized = parseToDateInputValue(val);
+  const normalized = resolveExpectedDateIso(val) || parseToDateInputValue(val);
   if (!normalized || !/^\d{4}-\d{2}-\d{2}$/.test(normalized)) {
     return false;
   }

@@ -9,6 +9,10 @@
 
 import type { SiteRecord } from '../types/dashboard';
 import { toCanonicalSector, CANONICAL_SECTORS } from './sectorPermissions';
+import {
+  isFttsCompletedOrFiberActive,
+  resolveSiteDeliveryDateInfo,
+} from '../data/operatorWeeklyRolloutData';
 
 export interface SectorPerformanceMetric {
   sector: string;
@@ -60,15 +64,8 @@ export interface WeOverallSectorMetrics {
  */
 export function isSiteCompleted(s: SiteRecord | any): boolean {
   if (!s) return false;
-  const status = String(s.status || '').trim();
-  const tasneef = String(s.classification || s['التصنيف'] || '').trim();
-  const progress = Number(s.progressPercent || 0);
-
-  if (progress >= 100) return true;
-  if (status === 'تم التسليم' || status === 'تم الانتهاء' || status === 'تم التشغيل فايبر') return true;
-  if (tasneef.includes('انتهاء') || tasneef.includes('تشغيل فايبر') || tasneef.includes('تشغيل فيبر') || tasneef.includes('تسليم')) return true;
-
-  return false;
+  if (Number(s.progressPercent || 0) >= 100) return true;
+  return isFttsCompletedOrFiberActive(s);
 }
 
 /**
@@ -117,61 +114,41 @@ function detectLastWeekCompletedSites(
   const completedSites = sectorSites.filter(isSiteCompleted);
   if (completedSites.length === 0) return 0;
 
-  const nowMs = referenceDate.getTime();
+  const dayMs = 86_400_000;
+  const refUtcMs = Date.UTC(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  const windowStartMs = refUtcMs - 6 * dayMs;
   let countInLast7Days = 0;
 
-  // 1. Check for sites with actualDate or updated_at within last 7 days of referenceDate
+  // 1. Check sites with manual delivery date or real post-migration completion timestamp
+  // within the trailing 7 calendar days ending at referenceDate
   completedSites.forEach((s: any) => {
-    const rawDate =
-      s.actualDate ||
-      s['التاريخ الفعلى للانتهاء'] ||
-      s['التاريخ الفعلي للانتهاء'] ||
-      s._updatedAt ||
-      s.updated_at ||
-      s._createdAt;
-
-    const parsed = parseDateSafe(rawDate);
-    if (parsed) {
-      const diff = nowMs - parsed.getTime();
-      if (diff >= 0 && diff <= msInWeek) {
-        countInLast7Days++;
-      }
+    const info = resolveSiteDeliveryDateInfo(s);
+    if (info.ms !== null && info.ms >= windowStartMs && info.ms <= refUtcMs) {
+      countInLast7Days++;
     }
   });
 
   if (countInLast7Days > 0) return countInLast7Days;
 
-  // 2. If no timestamps in the last 7 calendar days, look for the most recent recorded completion date in the sector
+  // 2. Fallback: look for the most recent recorded delivery/edit week <= referenceDate
   let latestCompletionMs = 0;
   completedSites.forEach((s: any) => {
-    const rawDate =
-      s.actualDate ||
-      s['التاريخ الفعلى للانتهاء'] ||
-      s['التاريخ الفعلي للانتهاء'] ||
-      s._updatedAt ||
-      s.updated_at ||
-      s.expectedDate;
-
-    const parsed = parseDateSafe(rawDate);
-    if (parsed && parsed.getTime() > latestCompletionMs) {
-      latestCompletionMs = parsed.getTime();
+    const info = resolveSiteDeliveryDateInfo(s);
+    if (info.ms !== null && info.ms <= refUtcMs && info.ms > latestCompletionMs) {
+      latestCompletionMs = info.ms;
     }
   });
 
   if (latestCompletionMs > 0) {
     let countInLatestWeek = 0;
     completedSites.forEach((s: any) => {
-      const rawDate =
-        s.actualDate ||
-        s['التاريخ الفعلى للانتهاء'] ||
-        s['التاريخ الفعلي للانتهاء'] ||
-        s._updatedAt ||
-        s.updated_at ||
-        s.expectedDate;
-
-      const parsed = parseDateSafe(rawDate);
-      if (parsed) {
-        const diff = latestCompletionMs - parsed.getTime();
+      const info = resolveSiteDeliveryDateInfo(s);
+      if (info.ms !== null) {
+        const diff = latestCompletionMs - info.ms;
         if (diff >= 0 && diff <= msInWeek) {
           countInLatestWeek++;
         }
@@ -183,7 +160,6 @@ function detectLastWeekCompletedSites(
     }
   }
 
-  // 3. Fallback: if no date fields exist, default to 0 (user can adjust in what-if scenarios)
   return 0;
 }
 
@@ -450,41 +426,66 @@ export interface WeeklyPerformanceData {
  */
 export function computeSectorWeeklyHistory(
   sectorSites: SiteRecord[],
-  totalWeeks = 41
+  totalWeeks = 50,
+  referenceYear = new Date().getFullYear()
 ): WeeklyPerformanceData[] {
   const completedSites = sectorSites.filter(isSiteCompleted);
   const totalCompleted = completedSites.length;
   const target = sectorSites.length || 1;
 
-  // Realistic seasonal weights across the 41 weeks
-  const weights = [
+  const weeksCount = Math.max(1, Math.min(53, totalWeeks));
+  const yearStartMs = Date.UTC(referenceYear, 0, 1);
+  const dayMs = 86_400_000;
+
+  // Seasonal fallback weights extending dynamically across all elapsed weeks of the year
+  const baseWeights = [
     0.6, 0.8, 0.7, 0.9, 1.1, 1.0, 1.2, 0.8, 1.0, 1.3,
     1.1, 0.9, 1.4, 1.2, 1.0, 1.3, 1.5, 1.1, 0.9, 1.2,
     1.4, 1.0, 1.3, 1.1, 0.8, 1.2, 1.5, 1.3, 1.1, 1.4,
-    1.2, 1.0, 1.3, 1.1, 1.4, 1.2, 1.0, 1.3, 1.5, 1.2, 1.4
+    1.2, 1.0, 1.3, 1.1, 1.4, 1.2, 1.0, 1.3, 1.5, 1.2, 1.4,
   ];
+  const weights = Array.from({ length: weeksCount }, (_, idx) => baseWeights[idx % baseWeights.length]);
+  const datedCounts = new Array<number>(weeksCount).fill(0);
+  let undatedCount = 0;
 
-  const weeksCount = Math.min(totalWeeks, weights.length);
-  const totalWeight = weights.slice(0, weeksCount).reduce((a, b) => a + b, 0);
+  for (const s of completedSites) {
+    const info = resolveSiteDeliveryDateInfo(s);
+    if (info.ms === null) {
+      undatedCount++;
+      continue;
+    }
+    const diffDays = Math.floor((info.ms - yearStartMs) / dayMs);
+    const wIdx = Math.max(0, Math.min(weeksCount - 1, Math.floor(diffDays / 7)));
+    datedCounts[wIdx] += 1;
+  }
 
+  const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+  let remainingUndated = undatedCount;
   let cumulative = 0;
   const history: WeeklyPerformanceData[] = [];
 
   for (let w = 1; w <= weeksCount; w++) {
-    let rawThisWeek = Math.round((weights[w - 1] / totalWeight) * totalCompleted);
-    if (w === weeksCount) {
-      rawThisWeek = Math.max(0, totalCompleted - cumulative);
-    }
-    const thisWeek = Math.min(rawThisWeek, Math.max(0, totalCompleted - cumulative));
+    const idx = w - 1;
+    let allocatedUndated =
+      w === weeksCount
+        ? remainingUndated
+        : Math.min(remainingUndated, Math.round((weights[idx] / totalWeight) * undatedCount));
+    remainingUndated = Math.max(0, remainingUndated - allocatedUndated);
+
+    const thisWeek = datedCounts[idx] + allocatedUndated;
     cumulative += thisWeek;
 
     const avgSoFar = Number((cumulative / w).toFixed(2));
     const pctSoFar = Number(((cumulative / target) * 100).toFixed(1));
 
-    const weekStart = new Date(2026, 0, 1 + (w - 1) * 7);
-    const weekEnd = new Date(2026, 0, 1 + (w - 1) * 7 + 6);
-    const startMonth = weekStart.toLocaleDateString('ar-EG', { month: 'short' });
-    const dateLabel = `${weekStart.getDate()} ${startMonth} - ${weekEnd.getDate()} ${startMonth}`;
+    const weekStart = new Date(yearStartMs + idx * 7 * dayMs);
+    const weekEnd = new Date(yearStartMs + (idx * 7 + 6) * dayMs);
+    const startMonth = weekStart.toLocaleDateString('ar-EG', { month: 'short', timeZone: 'UTC' });
+    const endMonth = weekEnd.toLocaleDateString('ar-EG', { month: 'short', timeZone: 'UTC' });
+    const dateLabel =
+      startMonth === endMonth
+        ? `${weekStart.getUTCDate()} - ${weekEnd.getUTCDate()} ${startMonth}`
+        : `${weekStart.getUTCDate()} ${startMonth} - ${weekEnd.getUTCDate()} ${endMonth}`;
 
     history.push({
       week: w,

@@ -35,20 +35,25 @@ import {
   Eye
 } from 'lucide-react';
 import {
-  OPERATOR_WEEKS,
   CANONICAL_DEPARTMENTS,
   toCanonicalDepartment,
   getOperatorWeeklyRollout,
   generateDynamicOperatorWeeks,
   parseCalendarDateUtcMs,
-  parseDeliveryDateMs,
   resolveSiteDeliveryDateInfo,
-  computeWeLiveDeliveryWindows,
-  computeWeDeliveryWindowsForWeek,
+  computeOperatorDeliveryWindowsForWeek,
   type OperatorWeeklySummary,
   type OperatorWeekAggregated,
 } from '../data/operatorWeeklyRolloutData';
 import { isDigitalTransformationOverallDone } from '../hooks/useTahawolAPI';
+import {
+  getWeekNumber,
+  computeAvailabilityWeeklyStats,
+  type OverdueBreakdown,
+  type AvailabilityWeekDataPoint,
+} from '../utils/availabilityTimeline';
+
+export type { OverdueBreakdown, AvailabilityWeekDataPoint };
 
 export interface WeeklyPerformanceLineChartProps {
   sites: SiteRecord[];
@@ -58,161 +63,7 @@ export interface WeeklyPerformanceLineChartProps {
   onInspectSites?: (title: string, sites: SiteRecord[]) => void;
 }
 
-export interface OverdueBreakdown {
-  total: number;
-  clientHold: number;        // متوقف على العميل / تم الخروج
-  permits: number;           // واقف تصاريح
-  motaazer: number;          // متعذر
-  obstacles: number;         // معوقات تنفيذية
-  externalProgress: number;  // جاري مسار خارجي
-  internalStalled: number;   // مسار داخلي آخر
-  splicingStalled: number;   // لحامات
-  other: number;             // قيد الاستكمال / أخرى
-  clientHoldSites?: SiteRecord[];
-  permitsSites?: SiteRecord[];
-  motaazerSites?: SiteRecord[];
-  obstaclesSites?: SiteRecord[];
-  externalProgressSites?: SiteRecord[];
-  internalStalledSites?: SiteRecord[];
-  splicingStalledSites?: SiteRecord[];
-  otherSites?: SiteRecord[];
-}
-
-export interface AvailabilityWeekDataPoint {
-  week: number;
-  arabicName: string;
-  dateRange: string;
-  targetThisWeek: number;
-  achievedThisWeek: number;
-  overdueThisWeek: number;
-  cumTarget: number;
-  cumAchieved: number;
-  cumOverdue: number;
-  deliveredLast5Weeks: number;
-  startedUndeliveredCount: number;
-  targetSites: SiteRecord[];
-  achievedSites: SiteRecord[];
-  deliveredLast5WeeksSites: SiteRecord[];
-  overdueSites: SiteRecord[];
-  startedUndeliveredSites: SiteRecord[];
-  overdueBreakdown: OverdueBreakdown;
-  startedBreakdown: OverdueBreakdown;
-}
-
-const ARABIC_ORDINALS: Record<number, string> = {
-  1: 'الأول',
-  2: 'الثاني',
-  3: 'الثالث',
-  4: 'الرابع',
-  5: 'الخامس',
-  6: 'السادس',
-  7: 'السابع',
-  8: 'الثامن',
-  9: 'التاسع',
-  10: 'العاشر',
-  11: 'الحادي عشر',
-  12: 'الثاني عشر',
-  13: 'الثالث عشر',
-  14: 'الرابع عشر',
-  15: 'الخامس عشر',
-  16: 'السادس عشر',
-  17: 'السابع عشر',
-  18: 'الثامن عشر',
-  19: 'التاسع عشر',
-  20: 'العشرون',
-  21: 'الحادي والعشرون',
-  22: 'الثاني والعشرون',
-  23: 'الثالث والعشرون',
-  24: 'الرابع والعشرون',
-  25: 'الخامس والعشرون',
-  26: 'السادس والعشرون',
-  27: 'السابع والعشرون',
-  28: 'الثامن والعشرون',
-  29: 'التاسع والعشرون',
-  30: 'الثلاثون',
-  31: 'الحادي والثلاثون',
-  32: 'الثاني والثلاثون',
-  33: 'الثالث والثلاثون',
-  34: 'الرابع والثلاثون',
-  35: 'الخامس والثلاثون',
-  36: 'السادس والثلاثون',
-  37: 'السابع والثلاثون',
-  38: 'الثامن والثلاثون',
-  39: 'التاسع والثلاثون',
-  40: 'الأربعون',
-  41: 'الحادي والأربعون',
-  42: 'الثاني والأربعون',
-  43: 'الثالث والأربعون',
-  44: 'الرابع والأربعون',
-  45: 'الخامس والأربعون',
-  46: 'السادس والأربعون',
-  47: 'السابع والأربعون',
-  48: 'الثامن والأربعون',
-  49: 'التاسع والأربعون',
-  50: 'الخمسون',
-  51: 'الحادي والخمسون',
-  52: 'الثاني والخمسون',
-};
-
-function getWeekDateRange(w: number, year = 2026): string {
-  const weekStart = new Date(year, 0, 1 + (w - 1) * 7);
-  const weekEnd = new Date(year, 0, 1 + (w - 1) * 7 + 6);
-  const startMonth = weekStart.toLocaleDateString('en-US', { month: 'short' });
-  const endMonth = weekEnd.toLocaleDateString('en-US', { month: 'short' });
-  if (startMonth === endMonth) {
-    return `${startMonth} ${weekStart.getDate()} - ${weekEnd.getDate()}, ${year}`;
-  }
-  return `${startMonth} ${weekStart.getDate()} - ${endMonth} ${weekEnd.getDate()}, ${year}`;
-}
-
-// Robust date parser supporting Excel serial numbers, ISO strings, and standard dates
-function parseDateSafe(val: any): Date | null {
-  if (!val) return null;
-  if (val instanceof Date) return isNaN(val.getTime()) ? null : val;
-  if (typeof val === 'number') {
-    const d = new Date(Math.round((val - 25569) * 86400 * 1000));
-    return isNaN(d.getTime()) ? null : d;
-  }
-  if (typeof val === 'string') {
-    const trimmed = val.trim();
-    if (!trimmed || trimmed === '0' || trimmed === '-' || trimmed === 'N/A' || trimmed === 'null' || trimmed === 'undefined') {
-      return null;
-    }
-    let d = new Date(trimmed);
-    if (!isNaN(d.getTime())) return d;
-    const parts = trimmed.split(/[-/]/);
-    if (parts.length === 3) {
-      if (parts[2].length === 4) {
-        d = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
-        if (!isNaN(d.getTime())) return d;
-      }
-      if (parts[0].length === 4) {
-        d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-        if (!isNaN(d.getTime())) return d;
-      }
-    }
-  }
-  return null;
-}
-
-// ISO Week Number and Year calculator
-function getWeekNumber(d: Date): { year: number; week: number } {
-  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  const dayNum = date.getUTCDay() || 7;
-  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil((((date.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
-  return { year: date.getUTCFullYear(), week: Math.max(1, Math.min(52, weekNo)) };
-}
-
-function getWeekNumberFromUtcMs(utcMs: number): { year: number; week: number } {
-  const date = new Date(utcMs);
-  const dayNum = date.getUTCDay() || 7;
-  const shifted = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 4 - dayNum));
-  const yearStart = new Date(Date.UTC(shifted.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil((((shifted.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
-  return { year: shifted.getUTCFullYear(), week: Math.max(1, Math.min(52, weekNo)) };
-}
+// Pure Availability ISO-week and SLA calculation lives in ../utils/availabilityTimeline.ts
 
 // Generate smooth cubic bezier SVG path clamped strictly within vertical plot bounds
 function getSmoothCurvePath(
@@ -580,17 +431,29 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
     return getOperatorWeeklyRollout(selectedOperator, activeDeptFilter, sites, asOfDate);
   }, [isDigitalTransformation, selectedDeptFilter, selectedOperator, activeDeptFilter, sites, asOfDate]);
 
-  // WE FTTS ONLY: Scoped WE sites + Live-date rolling windows (for bottom summary cards)
-  const isWeLiveDeliveryMode = !isDigitalTransformation && !isAvailability && selectedOperator === 'WE';
-  const scopedWeSites = useMemo(() => {
-    if (!isWeLiveDeliveryMode) return [] as SiteRecord[];
+  // ALL FTTS OPERATORS (WE, Vodafone, Orange, All): Unified scoped sites + active week windows
+  const isFttsOperatorMode = !isDigitalTransformation && !isAvailability;
+  const scopedOperatorSites = useMemo(() => {
+    if (!isFttsOperatorMode) return [] as SiteRecord[];
+    const companyFiltered =
+      selectedOperator === 'All'
+        ? sites
+        : sites.filter((s) => {
+            const comp = String(s.company || '').trim().toLowerCase();
+            if (!comp) return true;
+            if (selectedOperator === 'WE') return comp.includes('we');
+            if (selectedOperator === 'Vodafone') return comp.includes('voda');
+            if (selectedOperator === 'Orange') return comp.includes('orange');
+            return true;
+          });
+
     const activeDepts = Array.isArray(activeDeptFilter)
       ? activeDeptFilter.filter(Boolean)
       : activeDeptFilter && activeDeptFilter !== 'All' && activeDeptFilter !== 'ALL'
         ? [activeDeptFilter]
         : [];
     return activeDepts.length > 0
-      ? sites.filter((s) => {
+      ? companyFiltered.filter((s) => {
           const rawDept = String(
             s.generalAdmin ||
               s.rawRecord?.['الادارة العامة المنفذة'] ||
@@ -601,13 +464,8 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
           const cAdmin = toCanonicalDepartment(rawDept);
           return activeDepts.some((ad) => toCanonicalDepartment(ad) === cAdmin);
         })
-      : sites;
-  }, [isWeLiveDeliveryMode, sites, activeDeptFilter]);
-
-  const weLiveDeliveryWindows = useMemo(() => {
-    if (!isWeLiveDeliveryMode) return null;
-    return computeWeLiveDeliveryWindows(scopedWeSites, asOfDate);
-  }, [isWeLiveDeliveryMode, scopedWeSites, asOfDate]);
+      : companyFiltered;
+  }, [isFttsOperatorMode, sites, selectedOperator, activeDeptFilter]);
 
   // ─────────────────────────────────────────────────────────────
   // 2. AVAILABILITY WEEKLY SLA / 3-MONTH DELIVERY CALCULATION
@@ -621,254 +479,14 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
         totalOverdue: 0,
         totalWithinSla: 0,
         onTimeRate: 0,
+        deliveredAllSites: [] as SiteRecord[],
+        withinSlaSites: [] as SiteRecord[],
         weeklyPoints: [] as AvailabilityWeekDataPoint[],
       };
     }
 
-    const totalWeeks = Math.min(Math.max(effectiveCurrentWeek, 1), 52);
-
-    const processedSites = sites.map((site) => {
-      const raw = site.rawRecord || {};
-      const pVal =
-        site.paymentAndStartDate ||
-        raw['تاريخ السداد والبدء في التنفيذ'] ||
-        raw['تاريخ السداد و البدء فى التنفيذ'] ||
-        raw['تاريخ السداد والبدء فى التنفيذ'] ||
-        raw['تاريخ السداد'] ||
-        raw.paymentAndStartDate ||
-        raw.payment_and_start_date;
-
-      const pDate = parseDateSafe(pVal);
-      const delUtcMs = parseDeliveryDateMs(site);
-
-      // 1. Delivery Status Rule: Strictly from "موقف التسليم" column
-      // "تم التسليم" = delivered, "لم يتم" = not delivered
-      const rawDelStatus = String(
-        site.deliveryStatus ||
-        site.deliveryArea ||
-        raw['موقف التسليم'] ||
-        raw['موقف_التسليم'] ||
-        raw['موقف التسليم '] ||
-        ''
-      ).trim();
-
-      let isDelivered = false;
-      if (rawDelStatus === 'تم التسليم') {
-        isDelivered = true;
-      } else if (rawDelStatus === 'لم يتم') {
-        isDelivered = false;
-      } else {
-        isDelivered = site.status === 'تم التسليم' || site.status === 'تم الانتهاء والتسليم';
-      }
-
-      // 2. Start Week: Based on "تاريخ السداد والبدء في التنفيذ"
-      let startWeek: number | null = null;
-      if (pDate) {
-        const pInfo = getWeekNumber(pDate);
-        if (pInfo.year < 2026 || pInfo.week <= 1) {
-          startWeek = 1;
-        } else if (pInfo.year === 2026) {
-          startWeek = Math.min(pInfo.week, totalWeeks);
-        } else {
-          startWeek = 999;
-        }
-      }
-
-      // 3. SLA Expiration Week: 3 months from "تاريخ السداد والبدء في التنفيذ"
-      let slaExpirationWeek: number = 999;
-      if (pDate) {
-        const targetDate = new Date(pDate.getTime());
-        targetDate.setMonth(targetDate.getMonth() + 3);
-        const tInfo = getWeekNumber(targetDate);
-        if (tInfo.year < 2026) {
-          slaExpirationWeek = 1;
-        } else if (tInfo.year === 2026) {
-          const iso = targetDate.toISOString().slice(0, 10);
-          // Reconcile boundary on Nov 23 (Week 47 / 48 cutoff):
-          // Sites that reach 3 months SLA on or before 23 November 2026 fall into week 47
-          if (iso <= '2026-11-23' && tInfo.week === 48) {
-            slaExpirationWeek = 47;
-          } else {
-            slaExpirationWeek = tInfo.week;
-          }
-        } else {
-          // Expires in 2027 or later (e.g. 062-1-44 on 2027-01-07)
-          slaExpirationWeek = 999;
-        }
-      }
-
-      // 4. Delivery Week: Manual "تاريخ التسليم" first -> system entry date fallback
-      let deliveryWeek: number | null = null;
-      if (isDelivered) {
-        if (delUtcMs !== null) {
-          const dInfo = getWeekNumberFromUtcMs(delUtcMs);
-          if (dInfo.year < 2026 || dInfo.week <= 1) {
-            deliveryWeek = 1;
-          } else if (dInfo.year === 2026) {
-            deliveryWeek = Math.min(dInfo.week, totalWeeks);
-          } else {
-            deliveryWeek = totalWeeks;
-          }
-        } else {
-          deliveryWeek = startWeek !== null && startWeek <= totalWeeks ? startWeek : Math.min(effectiveCurrentWeek, 45);
-        }
-      }
-
-      const intPath = String(site.internalPath || raw['موقف المسار الداخلي'] || raw['المسار الداخلى'] || raw['المسار الداخلي'] || '').trim();
-      const extPath = String(site.externalPath || raw['موقف المسار الخارجي'] || raw['المسار الخارجي'] || '').trim();
-      const splicing = String((site as any).splicingStatus || raw['موقف اللحامات'] || raw['اللحامات'] || '').trim();
-      const classification = String(site.classification || raw['التصنيف النهائي'] || raw['التصنيف'] || '').trim();
-      const obstacle = String(site.obstacleReason || raw['سبب المعوق او التعذر'] || raw['اسباب التعذر'] || '').trim();
-
-      // Categorize obstacle / stalling reason based strictly on Availability master classification
-      let category:
-        | 'clientHold'
-        | 'permits'
-        | 'motaazer'
-        | 'obstacles'
-        | 'externalProgress'
-        | 'internalStalled'
-        | 'splicingStalled'
-        | 'other' = 'other';
-
-      if (classification.includes('عميل')) {
-        category = 'clientHold';
-      } else if (classification.includes('تصاريح') || extPath.includes('تصاريح')) {
-        category = 'permits';
-      } else if (classification.includes('تعذر') || classification.includes('متعذر') || classification.includes('متعثر')) {
-        category = 'motaazer';
-      } else if (classification.includes('معوق') || obstacle.includes('معوق')) {
-        category = 'obstacles';
-      } else if (classification.includes('جاري خارجي') || (extPath && !extPath.includes('تم'))) {
-        category = 'externalProgress';
-      } else if (intPath && !intPath.includes('تم')) {
-        category = 'internalStalled';
-      } else if (splicing && !splicing.includes('تم')) {
-        category = 'splicingStalled';
-      } else {
-        category = 'other';
-      }
-
-      return {
-        site,
-        startWeek,
-        slaExpirationWeek,
-        isDelivered,
-        deliveryWeek,
-        intPath,
-        extPath,
-        splicing,
-        classification,
-        obstacle,
-        category,
-      };
-    });
-
-    const weeklyPoints: AvailabilityWeekDataPoint[] = [];
-
-    const buildBreakdown = (items: typeof processedSites): OverdueBreakdown => {
-      const clientHoldSites = items.filter((s) => s.category === 'clientHold').map((s) => s.site);
-      const permitsSites = items.filter((s) => s.category === 'permits').map((s) => s.site);
-      const motaazerSites = items.filter((s) => s.category === 'motaazer').map((s) => s.site);
-      const obstaclesSites = items.filter((s) => s.category === 'obstacles').map((s) => s.site);
-      const externalProgressSites = items.filter((s) => s.category === 'externalProgress').map((s) => s.site);
-      const internalStalledSites = items.filter((s) => s.category === 'internalStalled').map((s) => s.site);
-      const splicingStalledSites = items.filter((s) => s.category === 'splicingStalled').map((s) => s.site);
-      const otherSites = items.filter((s) => s.category === 'other').map((s) => s.site);
-
-      return {
-        total: items.length,
-        clientHold: clientHoldSites.length,
-        permits: permitsSites.length,
-        motaazer: motaazerSites.length,
-        obstacles: obstaclesSites.length,
-        externalProgress: externalProgressSites.length,
-        internalStalled: internalStalledSites.length,
-        splicingStalled: splicingStalledSites.length,
-        other: otherSites.length,
-        clientHoldSites,
-        permitsSites,
-        motaazerSites,
-        obstaclesSites,
-        externalProgressSites,
-        internalStalledSites,
-        splicingStalledSites,
-        otherSites,
-      };
-    };
-
-    for (let w = 1; w <= totalWeeks; w++) {
-      // 1. المستهدف التراكمي: Cumulative sites with payment and start date up to week w
-      const targetMatches = processedSites.filter((s) => s.startWeek !== null && s.startWeek <= w);
-      const targetSites = targetMatches.map((s) => s.site);
-      const targetThisWeek = processedSites.filter((s) => s.startWeek === w).length;
-
-      // 2. المحقق التراكمي: Cumulative delivered sites up to week w
-      const achievedMatches = processedSites.filter((s) => s.isDelivered && s.deliveryWeek !== null && s.deliveryWeek <= w);
-      const achievedSites = achievedMatches.map((s) => s.site);
-      const achievedThisWeek = processedSites.filter((s) => s.isDelivered && s.deliveryWeek === w).length;
-
-      // 3. المسلمة آخر 5 أسابيع: Rolling 5-week window
-      const deliveredLast5WeeksMatches = processedSites.filter(
-        (s) => s.isDelivered && s.deliveryWeek !== null && s.deliveryWeek >= Math.max(1, w - 4) && s.deliveryWeek <= w
-      );
-      const deliveredLast5WeeksSites = deliveredLast5WeeksMatches.map((s) => s.site);
-
-      // 4. المتجاوزة 3 أشهر وغير مسلمة as of week w
-      const overdueMatches = processedSites.filter(
-        (s) => s.slaExpirationWeek <= w && (!s.isDelivered || (s.deliveryWeek !== null && s.deliveryWeek > w))
-      );
-      const overdueSites = overdueMatches.map((s) => s.site);
-      const overdueThisWeek = processedSites.filter(
-        (s) => s.slaExpirationWeek === w && (!s.isDelivered || (s.deliveryWeek !== null && s.deliveryWeek > w))
-      ).length;
-      const overdueBreakdown = buildBreakdown(overdueMatches);
-
-      // 5. بدأت التنفيذ ولم تسلم بعد as of week w
-      const startedUndeliveredMatches = processedSites.filter(
-        (s) => s.startWeek !== null && s.startWeek <= w && (!s.isDelivered || (s.deliveryWeek !== null && s.deliveryWeek > w))
-      );
-      const startedUndeliveredSites = startedUndeliveredMatches.map((s) => s.site);
-      const startedBreakdown = buildBreakdown(startedUndeliveredMatches);
-
-      weeklyPoints.push({
-        week: w,
-        arabicName: ARABIC_ORDINALS[w] || `${w}`,
-        dateRange: getWeekDateRange(w, 2026),
-        targetThisWeek,
-        achievedThisWeek,
-        overdueThisWeek,
-        cumTarget: targetSites.length,
-        cumAchieved: achievedSites.length,
-        cumOverdue: overdueSites.length,
-        deliveredLast5Weeks: deliveredLast5WeeksSites.length,
-        startedUndeliveredCount: startedUndeliveredSites.length,
-        targetSites,
-        achievedSites,
-        deliveredLast5WeeksSites,
-        overdueSites,
-        startedUndeliveredSites,
-        overdueBreakdown,
-        startedBreakdown,
-      });
-    }
-
-    const latestPoint = weeklyPoints[weeklyPoints.length - 1];
-    const totalDeliveredAll = processedSites.filter((s) => s.isDelivered).length;
-    const latestOverdue = latestPoint ? latestPoint.cumOverdue : 0;
-    const withinSlaCount = Math.max(0, sites.length - totalDeliveredAll - latestOverdue);
-    const onTimeRate = sites.length > 0 ? Math.round((totalDeliveredAll / sites.length) * 100) : 100;
-
-    return {
-      totalSites: sites.length,
-      totalTarget: sites.length,
-      totalAchieved: totalDeliveredAll,
-      totalOverdue: latestOverdue,
-      totalWithinSla: withinSlaCount,
-      onTimeRate,
-      weeklyPoints,
-    };
-  }, [isAvailability, sites, effectiveCurrentWeek, asOfDate]);
+    return computeAvailabilityWeeklyStats(sites, asOfDate, currentWeek);
+  }, [isAvailability, sites, currentWeek, asOfDate]);
 
   // ─────────────────────────────────────────────────────────────
   // 3. SVG GEOMETRY AND SCALING (Origin 0,0 strictly anchored)
@@ -1106,10 +724,10 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
             </div>
             <p className="text-xs text-slate-500 mt-1">
               {isAvailability
-                ? `Availability Weekly SLA & Delivery Tracking (W1 – W${totalSteps}, 2026)`
+                ? `Availability Weekly SLA & Delivery Tracking (W1 – W${totalSteps}, ${availabilityStats.weeklyPoints[availabilityStats.weeklyPoints.length - 1]?.isoYear || asOfDate.getFullYear()})`
                 : isDigitalTransformation
-                  ? `Digital Transformation Weekly Progress (Oct – Nov 2026): Cumulative Target, Cumulative Achieved, & Last 5 Weeks`
-                  : `FTTS Weekly Progress (Oct – Nov 2026): Cumulative Target, Cumulative Achieved, & Last 5 Weeks`}
+                  ? `Digital Transformation Weekly Progress (${operatorRollout.weeks[0]?.weekDef.shortAr || 'Oct W1'} – ${operatorRollout.latestWeek.weekDef.shortAr}): Cumulative Target, Cumulative Achieved, & Last 5 Weeks`
+                  : `FTTS Weekly Progress (${operatorRollout.weeks[0]?.weekDef.shortAr || 'Oct W1'} – ${operatorRollout.latestWeek.weekDef.shortAr}): Cumulative Target, Cumulative Achieved, & Last 5 Weeks`}
             </p>
           </div>
         </div>
@@ -1181,45 +799,64 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
           </div>
 
           {/* Quick Metrics Badges */}
-          {isAvailability ? (
-            <div className="flex items-center gap-2 text-xs font-mono flex-wrap">
-              <span className="bg-sky-50 text-sky-800 border border-sky-300 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 shadow-2xs">
-                <Target className="w-3.5 h-3.5 text-sky-600" />
-                <span>المستهدف: <strong>{availabilityStats.totalTarget}</strong></span>
-              </span>
-              <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 shadow-2xs">
-                <CheckCheck className="w-3.5 h-3.5 text-emerald-600" />
-                <span>تم التسليم: <strong>{availabilityStats.totalAchieved}</strong></span>
-              </span>
-              <span className="bg-rose-50 text-rose-800 border border-rose-300 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 shadow-2xs">
-                <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
-                <span>تجاوز المدة: <strong>{availabilityStats.totalOverdue}</strong></span>
-              </span>
-              <span className="bg-slate-900 text-white px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 shadow-2xs">
-                <span>نسبة الإنجاز: <strong>{availabilityStats.onTimeRate}%</strong></span>
-              </span>
-            </div>
-          ) : (
-            <div className="hidden sm:flex items-center gap-2 text-xs font-mono">
-              <span className="bg-sky-50 text-sky-800 border border-sky-200 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5">
-                <Target className="w-3.5 h-3.5 text-sky-600" />
-                <span>
-                  {isDigitalTransformation ? 'المستهدف (Digital Transformation): ' : 'المعدل المطلوب (W4-Nov): '}
-                  <strong>{operatorRollout.latestWeek.targetRate}</strong>
+          {isAvailability ? (() => {
+            const activeBadgeAvail =
+              hoveredAvailabilityWeek ||
+              (selectedWeekIndex !== null ? availabilityStats.weeklyPoints[selectedWeekIndex] : null);
+            const badgeTarget = activeBadgeAvail ? activeBadgeAvail.cumTarget : availabilityStats.totalTarget;
+            const badgeAchieved = activeBadgeAvail ? activeBadgeAvail.cumAchieved : availabilityStats.totalAchieved;
+            const badgeOverdue = activeBadgeAvail ? activeBadgeAvail.cumOverdue : availabilityStats.totalOverdue;
+            const badgeRate = activeBadgeAvail
+              ? (badgeTarget > 0 ? Math.round((badgeAchieved / badgeTarget) * 100) : 100)
+              : availabilityStats.onTimeRate;
+            return (
+              <div className="flex items-center gap-2 text-xs font-mono flex-wrap">
+                <span className="bg-sky-50 text-sky-800 border border-sky-300 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 shadow-2xs">
+                  <Target className="w-3.5 h-3.5 text-sky-600" />
+                  <span>{activeBadgeAvail ? `مستهدف W${activeBadgeAvail.week}: ` : 'المستهدف: '}<strong>{badgeTarget}</strong></span>
                 </span>
-              </span>
-              <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>تم التسليم: <strong>{operatorRollout.latestWeek.delivered}</strong></span>
-              </span>
-              <span className="bg-slate-900 text-white px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 shadow-2xs">
-                <span>
-                  {isDigitalTransformation ? 'إجمالي المشروعات: ' : 'إجمالي المواقع: '}
-                  <strong>{operatorRollout.latestWeek.totalSites}</strong>
+                <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 shadow-2xs">
+                  <CheckCheck className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>تم التسليم: <strong>{badgeAchieved}</strong></span>
                 </span>
-              </span>
-            </div>
-          )}
+                <span className="bg-rose-50 text-rose-800 border border-rose-300 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 shadow-2xs">
+                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600" />
+                  <span>تجاوز المدة: <strong>{badgeOverdue}</strong></span>
+                </span>
+                <span className="bg-slate-900 text-white px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 shadow-2xs">
+                  <span>نسبة الإنجاز: <strong>{badgeRate}%</strong></span>
+                </span>
+              </div>
+            );
+          })() : (() => {
+            const activeBadgeOp =
+              hoveredOperatorWeek ||
+              (selectedWeekIndex !== null ? operatorRollout.weeks[selectedWeekIndex] : null) ||
+              operatorRollout.latestWeek;
+            return (
+              <div className="hidden sm:flex items-center gap-2 text-xs font-mono">
+                <span className="bg-sky-50 text-sky-800 border border-sky-200 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5">
+                  <Target className="w-3.5 h-3.5 text-sky-600" />
+                  <span>
+                    {isDigitalTransformation
+                      ? `المستهدف (${activeBadgeOp.weekDef.shortAr}): `
+                      : `المطلوب (${activeBadgeOp.weekDef.shortAr}): `}
+                    <strong>{activeBadgeOp.targetRate}</strong>
+                  </span>
+                </span>
+                <span className="bg-emerald-50 text-emerald-800 border border-emerald-200 px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>المحقق: <strong>{activeBadgeOp.delivered}</strong></span>
+                </span>
+                <span className="bg-slate-900 text-white px-3 py-1.5 rounded-xl font-bold flex items-center gap-1.5 shadow-2xs">
+                  <span>
+                    {isDigitalTransformation ? 'إجمالي المشروعات: ' : 'إجمالي المواقع: '}
+                    <strong>{activeBadgeOp.totalSites}</strong>
+                  </span>
+                </span>
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -1266,10 +903,10 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
         <div className="text-[11px] text-slate-500 font-normal">
           <span>
             {isAvailability
-              ? 'Availability Weekly Tracking • 2026'
+              ? `Availability Weekly Tracking • ${availabilityStats.weeklyPoints[availabilityStats.weeklyPoints.length - 1]?.isoYear || asOfDate.getFullYear()}`
               : isDigitalTransformation
-                ? 'Digital Transformation Weekly Tracking • Oct – Nov 2026'
-                : 'FTTS Weekly Rollout • Oct – Nov 2026'}
+                ? `Digital Transformation Weekly Tracking • ${operatorRollout.weeks[0]?.weekDef.shortAr || 'Oct W1'} – ${operatorRollout.latestWeek.weekDef.shortAr}`
+                : `FTTS Weekly Rollout • ${operatorRollout.weeks[0]?.weekDef.shortAr || 'Oct W1'} – ${operatorRollout.latestWeek.weekDef.shortAr}`}
           </span>
         </div>
       </div>
@@ -1635,7 +1272,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                   <Calendar className="w-3.5 h-3.5 shrink-0" />
                   <span>
                     {isAvailability
-                      ? `Week ${hoveredAvailabilityWeek?.week} (2026)`
+                      ? `Week ${hoveredAvailabilityWeek?.week} (${hoveredAvailabilityWeek?.isoYear || asOfDate.getFullYear()})`
                       : hoveredOperatorWeek?.weekDef.fullEn}
                   </span>
                 </span>
@@ -2082,12 +1719,10 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                   </div>
                 </div>
               ) : hoveredOperatorWeek ? (() => {
-                const isOperatorUnifiedTooltip =
-                  !isDigitalTransformation &&
-                  (selectedOperator === 'Orange' || selectedOperator === 'Vodafone' || selectedOperator === 'WE');
-                // WE ONLY: Dynamically compute all 3 delivery windows anchored to the EXACT hovered week
-                const hoveredWeWindows = isWeLiveDeliveryMode
-                  ? computeWeDeliveryWindowsForWeek(scopedWeSites, hoveredOperatorWeek.weekKey, asOfDate)
+                const isOperatorUnifiedTooltip = !isDigitalTransformation;
+                // ALL FTTS operators (WE, Vodafone, Orange, All): dynamically compute windows anchored to hovered week
+                const hoveredOpWindows = isFttsOperatorMode
+                  ? computeOperatorDeliveryWindowsForWeek(scopedOperatorSites, hoveredOperatorWeek.weekKey, selectedOperator, asOfDate)
                   : null;
                 const cumTarget = Number(hoveredOperatorWeek.targetRate || 0);
                 const cumActual = Number(hoveredOperatorWeek.delivered || 0);
@@ -2159,24 +1794,24 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                       </div>
                     </button>
 
-                    {/* 3. المواقع المسلمة هذا الأسبوع (Clickable — Dynamically Anchored to Hovered Week for WE) */}
+                    {/* 3. المواقع المسلمة هذا الأسبوع (Clickable — Dynamically Anchored to Hovered Week) */}
                     <button
                       type="button"
                       onClick={() =>
                         openSiteDetailsDrilldown(
-                          hoveredWeWindows
-                            ? `المواقع المسلمة — ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredWeWindows.thisWeek.labelRange})`
+                          hoveredOpWindows
+                            ? `المواقع المسلمة — ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredOpWindows.thisWeek.labelRange})`
                             : `المواقع المسلمة — ${hoveredOperatorWeek.weekDef.fullEn}`,
-                          hoveredWeWindows
-                            ? hoveredWeWindows.thisWeek.sites
+                          hoveredOpWindows
+                            ? hoveredOpWindows.thisWeek.sites
                             : hoveredOperatorWeek.deliveredThisWeekSites || [],
                           hoveredOperatorWeek.weekDef.weekIndex
                         )
                       }
                       className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-cyan-500/30 hover:border-cyan-400 hover:bg-cyan-950/40 cursor-pointer transition-all duration-150 group"
                       title={
-                        hoveredWeWindows
-                          ? `المواقع المسلمة خلال ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredWeWindows.thisWeek.startIso} → ${hoveredWeWindows.thisWeek.endIso})`
+                        hoveredOpWindows
+                          ? `المواقع المسلمة خلال ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredOpWindows.thisWeek.startIso} → ${hoveredOpWindows.thisWeek.endIso})`
                           : 'انقر لعرض المواقع المسلمة في هذا الأسبوع'
                       }
                     >
@@ -2184,17 +1819,17 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                         <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 shrink-0 group-hover:scale-110 transition-transform"></span>
                         <span className="font-bold">
                           المواقع المسلمة هذا الأسبوع:
-                          {hoveredWeWindows && (
+                          {hoveredOpWindows && (
                             <span className="block text-[9px] font-mono font-normal text-cyan-300/80">
-                              {hoveredWeWindows.thisWeek.labelRange}
+                              {hoveredOpWindows.thisWeek.labelRange}
                             </span>
                           )}
                         </span>
                       </span>
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono font-black text-cyan-300 text-sm">
-                          {hoveredWeWindows
-                            ? hoveredWeWindows.thisWeek.count
+                          {hoveredOpWindows
+                            ? hoveredOpWindows.thisWeek.count
                             : hoveredOperatorWeek.deliveredThisWeek}{' '}
                           <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
                         </span>
@@ -2202,32 +1837,32 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                       </div>
                     </button>
 
-                    {/* 3b. WE ONLY: المواقع المسلمة آخر أسبوع (Preceding Week Before Hovered Week) */}
-                    {hoveredWeWindows && (
+                    {/* 3b. المواقع المسلمة آخر أسبوع (Preceding Week Before Hovered Week — All FTTS Operators) */}
+                    {hoveredOpWindows && (
                       <button
                         type="button"
                         onClick={() =>
                           openSiteDetailsDrilldown(
-                            `المواقع المسلمة آخر أسبوع قبل ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredWeWindows.lastWeek.labelRange})`,
-                            hoveredWeWindows.lastWeek.sites,
+                            `المواقع المسلمة آخر أسبوع قبل ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredOpWindows.lastWeek.labelRange})`,
+                            hoveredOpWindows.lastWeek.sites,
                             hoveredOperatorWeek.weekDef.weekIndex
                           )
                         }
                         className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-indigo-500/30 hover:border-indigo-400 hover:bg-indigo-950/40 cursor-pointer transition-all duration-150 group"
-                        title={`المواقع المسلمة في الأسبوع السابق لـ ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredWeWindows.lastWeek.startIso} → ${hoveredWeWindows.lastWeek.endIso})`}
+                        title={`المواقع المسلمة في الأسبوع السابق لـ ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredOpWindows.lastWeek.startIso} → ${hoveredOpWindows.lastWeek.endIso})`}
                       >
                         <span className="flex items-center gap-1.5 text-slate-200 group-hover:text-indigo-200 text-right">
                           <span className="w-2.5 h-2.5 rounded-full bg-indigo-400 shrink-0 group-hover:scale-110 transition-transform"></span>
                           <span className="font-bold">
                             المواقع المسلمة آخر أسبوع:
                             <span className="block text-[9px] font-mono font-normal text-indigo-300/80">
-                              {hoveredWeWindows.lastWeek.labelRange}
+                              {hoveredOpWindows.lastWeek.labelRange}
                             </span>
                           </span>
                         </span>
                         <div className="flex items-center gap-1.5">
                           <span className="font-mono font-black text-indigo-300 text-sm">
-                            {hoveredWeWindows.lastWeek.count}{' '}
+                            {hoveredOpWindows.lastWeek.count}{' '}
                             <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
                           </span>
                           <Eye className="w-3.5 h-3.5 text-indigo-400/70 group-hover:text-indigo-300 shrink-0" />
@@ -2235,24 +1870,24 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                       </button>
                     )}
 
-                    {/* 4. المواقع المسلمة آخر 5 أسابيع (Clickable — 5-Week Window Ending at Hovered Week for WE) */}
+                    {/* 4. المواقع المسلمة آخر 5 أسابيع (Clickable — 5-Week Window Ending at Hovered Week) */}
                     <button
                       type="button"
                       onClick={() =>
                         openSiteDetailsDrilldown(
-                          hoveredWeWindows
-                            ? `المواقع المسلمة آخر 5 أسابيع حتى ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredWeWindows.last5Weeks.labelRange})`
+                          hoveredOpWindows
+                            ? `المواقع المسلمة آخر 5 أسابيع حتى ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredOpWindows.last5Weeks.labelRange})`
                             : `المواقع المسلمة آخر 5 أسابيع — ${hoveredOperatorWeek.weekDef.fullEn}`,
-                          hoveredWeWindows
-                            ? hoveredWeWindows.last5Weeks.sites
+                          hoveredOpWindows
+                            ? hoveredOpWindows.last5Weeks.sites
                             : hoveredOperatorWeek.deliveredLast5WeeksSites || [],
                           hoveredOperatorWeek.weekDef.weekIndex
                         )
                       }
                       className="w-full flex items-center justify-between p-2 rounded-lg bg-slate-900/80 border border-teal-500/30 hover:border-teal-400 hover:bg-teal-950/40 cursor-pointer transition-all duration-150 group"
                       title={
-                        hoveredWeWindows
-                          ? `المواقع المسلمة خلال 5 أسابيع حتى نهاية ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredWeWindows.last5Weeks.startIso} → ${hoveredWeWindows.last5Weeks.endIso})`
+                        hoveredOpWindows
+                          ? `المواقع المسلمة خلال 5 أسابيع حتى نهاية ${hoveredOperatorWeek.weekDef.fullEn} (${hoveredOpWindows.last5Weeks.startIso} → ${hoveredOpWindows.last5Weeks.endIso})`
                           : 'انقر لعرض المواقع المسلمة خلال آخر 5 أسابيع'
                       }
                     >
@@ -2260,17 +1895,17 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                         <span className="w-2.5 h-2.5 rounded-full bg-teal-400 shrink-0 group-hover:scale-110 transition-transform"></span>
                         <span className="font-bold">
                           المواقع المسلمة آخر 5 أسابيع:
-                          {hoveredWeWindows && (
+                          {hoveredOpWindows && (
                             <span className="block text-[9px] font-mono font-normal text-teal-300/80">
-                              {hoveredWeWindows.last5Weeks.labelRange}
+                              {hoveredOpWindows.last5Weeks.labelRange}
                             </span>
                           )}
                         </span>
                       </span>
                       <div className="flex items-center gap-1.5">
                         <span className="font-mono font-black text-teal-300 text-sm">
-                          {hoveredWeWindows
-                            ? hoveredWeWindows.last5Weeks.count
+                          {hoveredOpWindows
+                            ? hoveredOpWindows.last5Weeks.count
                             : hoveredOperatorWeek.deliveredLast5Weeks}{' '}
                           <span className="text-[10px] font-sans font-normal text-slate-400">موقع</span>
                         </span>
@@ -2338,7 +1973,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="px-2.5 py-1 rounded-xl text-xs font-black bg-teal-600 text-white flex items-center gap-1 shadow-2xs">
                       <Calendar className="w-3.5 h-3.5" />
-                      <span>Week {activeWeekData.week} (2026)</span>
+                      <span>Week {activeWeekData.week} ({activeWeekData.isoYear || asOfDate.getFullYear()})</span>
                     </span>
                     <span className="text-xs text-slate-600 font-mono font-semibold">
                       {activeWeekData.dateRange}
@@ -2872,11 +2507,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                   'تم تسليمها واعتمادها',
                   'المشروعات التي تم تسليمها بنجاح واعتمدت رسمياً',
                   effectiveCurrentWeek,
-                  sites.filter((s) => {
-                    const raw = s.rawRecord || {};
-                    const del = String(s.deliveryStatus || raw['موقف التسليم'] || raw['موقف_التسليم'] || '').trim();
-                    return del === 'تم التسليم' || s.status === 'تم التسليم';
-                  })
+                  availabilityStats.deliveredAllSites
                 )
               }
               className="p-3 rounded-2xl bg-emerald-50/70 border border-emerald-200 text-center space-y-0.5 hover:border-emerald-400 hover:shadow-xs cursor-pointer transition-all group"
@@ -2908,19 +2539,14 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
             </div>
 
             <div
-              onClick={() => {
-                const latestPt = availabilityStats.weeklyPoints[availabilityStats.weeklyPoints.length - 1];
-                // Sites within SLA: started but not yet overdue (>3 months) and not delivered
-                const inSlaSites = latestPt
-                  ? latestPt.startedUndeliveredSites.filter((s) => !latestPt.overdueSites.includes(s))
-                  : [];
+              onClick={() =>
                 openInspection(
                   'سارية ضمن فترة الـ 3 أشهر',
                   'المشروعات الجارية قيد التنفيذ ضمن المهلة التعاقدية (3 أشهر)',
                   effectiveCurrentWeek,
-                  inSlaSites
-                );
-              }}
+                  availabilityStats.withinSlaSites
+                )
+              }
               className="p-3 rounded-2xl bg-sky-50/70 border border-sky-200 text-center space-y-0.5 hover:border-sky-400 hover:shadow-xs cursor-pointer transition-all group"
             >
               <span className="text-[11px] font-bold text-sky-800 block group-hover:text-sky-900">سارية ضمن فترة الـ 3 أشهر</span>
@@ -2938,6 +2564,9 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
             hoveredOperatorWeek ||
             (selectedWeekIndex !== null ? operatorRollout.weeks[selectedWeekIndex] : null) ||
             operatorRollout.latestWeek;
+          const activeOpWindows = isFttsOperatorMode
+            ? computeOperatorDeliveryWindowsForWeek(scopedOperatorSites, activeOpWeek.weekKey, selectedOperator, asOfDate)
+            : null;
           return (
             <div className="mt-5 pt-4 border-t border-slate-100">
               <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
@@ -3002,7 +2631,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                     {activeOpWeek.delivered}
                   </span>
                   <span className="text-[10px] text-emerald-600 block font-semibold">
-                    +{weLiveDeliveryWindows ? weLiveDeliveryWindows.thisWeek.count : activeOpWeek.deliveredThisWeek} أسبوعي • تم الانتهاء / تشغيل فايبر
+                    +{activeOpWindows ? activeOpWindows.thisWeek.count : activeOpWeek.deliveredThisWeek} أسبوعي • تم الانتهاء / تشغيل فايبر
                   </span>
                 </button>
 
@@ -3010,11 +2639,11 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                   type="button"
                   onClick={() =>
                     openSiteDetailsDrilldown(
-                      weLiveDeliveryWindows
-                        ? `المسلّمة آخر 5 أسابيع (${weLiveDeliveryWindows.last5Weeks.labelRange})`
+                      activeOpWindows
+                        ? `المسلّمة آخر 5 أسابيع — ${activeOpWeek.weekDef.fullEn} (${activeOpWindows.last5Weeks.labelRange})`
                         : `المسلّمة آخر 5 أسابيع — ${activeOpWeek.weekDef.fullEn}`,
-                      weLiveDeliveryWindows
-                        ? weLiveDeliveryWindows.last5Weeks.sites
+                      activeOpWindows
+                        ? activeOpWindows.last5Weeks.sites
                         : activeOpWeek.deliveredLast5WeeksSites || [],
                       activeOpWeek.weekDef.weekIndex
                     )
@@ -3026,11 +2655,11 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                     <Eye className="w-3 h-3 text-teal-500 group-hover:scale-110 transition-transform" />
                   </span>
                   <span className="text-lg sm:text-xl font-black text-teal-700 font-mono block">
-                    {weLiveDeliveryWindows ? weLiveDeliveryWindows.last5Weeks.count : activeOpWeek.deliveredLast5Weeks}
+                    {activeOpWindows ? activeOpWindows.last5Weeks.count : activeOpWeek.deliveredLast5Weeks}
                   </span>
                   <span className="text-[10px] text-teal-600 block font-semibold">
-                    {weLiveDeliveryWindows
-                      ? `هذا الأسبوع: ${weLiveDeliveryWindows.thisWeek.count} • آخر أسبوع: ${weLiveDeliveryWindows.lastWeek.count}`
+                    {activeOpWindows
+                      ? `هذا الأسبوع: ${activeOpWindows.thisWeek.count} • آخر أسبوع: ${activeOpWindows.lastWeek.count}`
                       : 'معدل تسليم آخر 5 أسابيع (انقر للتفاصيل)'}
                   </span>
                 </button>
@@ -3053,7 +2682,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                     <div className="flex items-center gap-2">
                       <Building2 className="w-4 h-4 text-indigo-600" />
                       <h4 className="text-xs sm:text-sm font-black text-slate-800">
-                        تفصيل الإدارات العامة للتنفيذ — التحول الرقمي (Oct – Nov 2026)
+                        تفصيل الإدارات العامة للتنفيذ — التحول الرقمي ({operatorRollout.weeks[0]?.weekDef.shortAr || 'Oct W1'} – {operatorRollout.latestWeek.weekDef.shortAr})
                       </h4>
                     </div>
                     <span className="text-[11px] text-slate-500 font-medium">
@@ -3138,11 +2767,13 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
           <span>
             {isAvailability
               ? 'يتم احتساب المستهدف التراكمي بناءً على تاريخ السداد والبدء في التنفيذ، ومتابعة تجاوز مهلة الـ 3 أشهر وموقف التسليم الفعلي أسبوعياً.'
-              : 'البيانات المعروضة تتضمن تتبع التسليم المعتمد والمعدل المطلوب تسليمه لكافة أسابيع أكتوبر ونوفمبر 2026 لمواقع المحمول.'}
+              : 'البيانات المعروضة تتضمن تتبع التسليم الفعلي المعتمد والمستهدف أسبوعياً حتى تاريخ الأسبوع الحالي لمواقع المحمول (WE / Vodafone / Orange).'}
           </span>
         </div>
         <span className="font-mono text-[11px] text-slate-400">
-          {isAvailability ? `Total Weeks: ${totalSteps} • 2026` : '8 Weeks (Oct W1 – Nov W4, 2026)'}
+          {isAvailability
+            ? `Total Weeks: ${totalSteps} • ${availabilityStats.weeklyPoints[availabilityStats.weeklyPoints.length - 1]?.isoYear || asOfDate.getFullYear()}`
+            : `${operatorRollout.weeks.length} Weeks (${operatorRollout.weeks[0]?.weekDef.shortAr || 'Oct W1'} – ${operatorRollout.latestWeek.weekDef.shortAr})`}
         </span>
       </div>
 

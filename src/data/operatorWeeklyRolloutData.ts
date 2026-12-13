@@ -76,6 +76,7 @@ function normArStatus(val?: string | null): string {
  * Any site NOT matching these two statuses is included in the FTTS active Target.
  */
 export function isFttsCompletedOrFiberActive(site: SiteRecord): boolean {
+  if (!site) return false;
   const canonical = getSiteClassification(site);
   if (canonical) {
     return canonical === 'تم الانتهاء' || canonical === 'تم التشغيل فايبر';
@@ -84,13 +85,28 @@ export function isFttsCompletedOrFiberActive(site: SiteRecord): boolean {
     site.classification,
     site.status,
     site.rawRecord?.['التصنيف'],
+    site.rawRecord?.['Site Status'],
   ];
   const doneNorm = normArStatus('تم الانتهاء');
+  const deliveredNorm = normArStatus('تم التسليم');
   const fiberNorm = normArStatus('تم التشغيل فايبر');
   return candidates.some((c) => {
     const n = normArStatus(String(c || ''));
     if (!n) return false;
-    return n === doneNorm || n === fiberNorm || n.includes(doneNorm) || n.includes(fiberNorm);
+    if (n.includes('لم يتم') || n.includes('لم ينته') || n.includes('لم تسلم') || n.includes('غير مسلم')) {
+      return false;
+    }
+    if (n === normArStatus('تم مدني') || (n.includes('مدن') && n.startsWith('تم') && !n.includes('انتهاء'))) {
+      return false;
+    }
+    return (
+      n === doneNorm ||
+      n === deliveredNorm ||
+      n === fiberNorm ||
+      n.includes(doneNorm) ||
+      n.includes(deliveredNorm) ||
+      n.includes(fiberNorm)
+    );
   });
 }
 
@@ -1456,13 +1472,45 @@ export interface ResolvedDeliveryDateInfo {
   source: 'manual' | 'entry' | 'none';
 }
 
+export function isUntouchedMigrationTimestamp(site: SiteRecord, rawObj?: Record<string, any>): boolean {
+  const raw = rawObj || ((site?.rawRecord || {}) as Record<string, any>);
+  const hasUserEditMeta = Boolean(raw._lastModifiedAt || raw._lastModifiedBy);
+  if (hasUserEditMeta) return false;
+
+  const creIso = String(raw._createdAt || site?.createdAt || (site as any)?.created_at || raw.created_at || '').trim();
+  const updIso = String(raw._updatedAt || site?.updatedAt || (site as any)?.updated_at || raw.updated_at || '').trim();
+
+  // 1) Original Nov-12 2026 Excel baseline seed
+  const isUntouchedNov12Seed =
+    raw._createdBy === 'bulk-excel-import' &&
+    creIso.startsWith('2026-11-12') &&
+    (!updIso || updIso.startsWith('2026-11-12'));
+  if (isUntouchedNov12Seed) return true;
+
+  // 2) Dec-8 2026 Supabase migration batch import where row was never manually edited afterwards
+  if (
+    raw._createdBy !== 'Availability Form UI' &&
+    creIso.startsWith('2026-12-08') &&
+    (!updIso || updIso.startsWith('2026-12-08'))
+  ) {
+    if (!updIso) return true;
+    const creMs = Date.parse(creIso);
+    const updMs = Date.parse(updIso);
+    if (!Number.isNaN(creMs) && !Number.isNaN(updMs) && Math.abs(updMs - creMs) < 60_000) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * Resolves a site's effective delivery date with strict precedence:
  * 1) Explicit manual "تاريخ التسليم" / completion date entered by user/Excel when valid.
  * 2) System entry / recording / update timestamp fallback (`_lastModifiedAt` -> `_updatedAt` /
  *    `updated_at` -> `_createdAt` / `created_at`) when manual delivery date is blank/empty,
- *    preserving untouched Nov-12 baseline seed rows (`_createdBy === 'bulk-excel-import'`) so
- *    historical October/November baseline distribution remains intact.
+ *    preserving untouched Nov-12 and Dec-8 migration seed rows so historical Oct/Nov baseline
+ *    distribution remains intact rather than colliding on migration import day.
  */
 export function resolveSiteDeliveryDateInfo(site: SiteRecord): ResolvedDeliveryDateInfo {
   if (!site) return { ms: null, iso: '', source: 'none' };
@@ -1476,9 +1524,15 @@ export function resolveSiteDeliveryDateInfo(site: SiteRecord): ResolvedDeliveryD
     raw['تاريخ_التسليم'],
     site.deliveryDate,
     (site as any).delivery_date,
+    raw['تاريخ التسليم للمنطقة'],
+    raw['تاريخ التسليم للمنطقه'],
+    raw['تاريخ استلام اورانج'],
+    raw['تاريخ استلام أورانج'],
     raw['التاريخ الفعلى للانتهاء'],
     raw['التاريخ الفعلي للانتهاء'],
     raw['تاريخ الانتهاء الفعلي'],
+    raw.actualDate,
+    (site as any).actualDate,
     raw['تاريخ التشغيل فايبر'],
     raw['تاريخ تنفيذ المسار الداخلي'],
     raw['تاريخ تنفيذ المسار الخارجي'],
@@ -1490,17 +1544,7 @@ export function resolveSiteDeliveryDateInfo(site: SiteRecord): ResolvedDeliveryD
     }
   }
 
-  // Do not treat untouched static Oct/Nov seed generator timestamps (2026-11-12) as manual delivery dates
-  const isUntouchedOperatorBaselineSeed =
-    raw._createdBy === 'bulk-excel-import' &&
-    !raw._lastModifiedAt &&
-    String(raw._createdAt || '').startsWith('2026-11-12') &&
-    (!raw._updatedAt || String(raw._updatedAt).startsWith('2026-11-12')) &&
-    !site.createdAt &&
-    !(site as any).created_at &&
-    !raw.created_at;
-
-  if (!isUntouchedOperatorBaselineSeed) {
+  if (!isUntouchedMigrationTimestamp(site, raw)) {
     const entryCandidates = [
       raw._lastModifiedAt,
       raw._updatedAt,
@@ -1563,46 +1607,37 @@ function formatShortUtcRange(startMs: number, endMs: number): string {
   return `${s.getUTCDate()} ${sMon} - ${e.getUTCDate()} ${eMon}`;
 }
 
-/**
- * Computes WE FTTS delivered-site windows anchored dynamically to a SPECIFIC
- * hovered/selected chart week (`weekKey`) from the live-extended weekly timeline,
- * using pure calendar-day UTC boundaries:
- * - thisWeek:    [hoveredWeekStart, hoveredWeekEnd]
- * - lastWeek:    preceding week bucket (or [hoveredWeekStart - 7d, hoveredWeekStart - 1d])
- * - last5Weeks:  35-day (5-week) window ending on hoveredWeekEnd ([hoveredWeekEnd - 34d, hoveredWeekEnd])
- */
-export function computeWeDeliveryWindowsForWeek(
+function matchesOperatorFilter(
+  site: SiteRecord,
+  operatorFilter: 'WE' | 'Vodafone' | 'Orange' | 'All'
+): boolean {
+  if (operatorFilter === 'All') return true;
+  const comp = String(site.company || '').trim().toLowerCase();
+  if (!comp) return true;
+  if (operatorFilter === 'WE') return comp.includes('we');
+  if (operatorFilter === 'Vodafone') return comp.includes('voda');
+  if (operatorFilter === 'Orange') return comp.includes('orange');
+  return true;
+}
+
+function buildDeliveryWindowSummary(
   sites: SiteRecord[],
-  weekKey: string,
-  now: Date = new Date()
+  operatorFilter: 'WE' | 'Vodafone' | 'Orange' | 'All',
+  thisWeekStart: number,
+  thisWeekEnd: number,
+  lastWeekStart: number,
+  lastWeekEnd: number,
+  last5WeeksStart: number,
+  last5WeeksEnd: number,
+  asOfUtcMs: number
 ): WeLiveDeliveryWindows {
-  const dynamicWeeks = generateDynamicOperatorWeeks(now);
-  const weekIdx = dynamicWeeks.findIndex((w) => w.key === weekKey);
-  const currentDef = weekIdx >= 0 ? dynamicWeeks[weekIdx] : null;
-  if (!currentDef) {
-    return computeWeLiveDeliveryWindows(sites, now);
-  }
-
-  const thisWeekStart = currentDef.startUtcMs;
-  const thisWeekEnd = currentDef.endUtcMs;
-
-  // Preceding week immediately before the hovered week
-  const prevDef = weekIdx > 0 ? dynamicWeeks[weekIdx - 1] : null;
-  const lastWeekStart = prevDef ? prevDef.startUtcMs : thisWeekStart - 7 * DAY_MS;
-  const lastWeekEnd = prevDef ? prevDef.endUtcMs : thisWeekStart - DAY_MS;
-
-  // 5-week window ending at the hovered week's end date (35 inclusive calendar days)
-  const last5WeeksStart = thisWeekEnd - 34 * DAY_MS;
-  const last5WeeksEnd = thisWeekEnd;
-
   const thisWeekSites: SiteRecord[] = [];
   const lastWeekSites: SiteRecord[] = [];
   const last5WeeksSites: SiteRecord[] = [];
 
   for (const site of sites || []) {
     if (!site) continue;
-    const comp = String(site.company || '').toLowerCase();
-    if (comp && !comp.includes('we')) continue;
+    if (!matchesOperatorFilter(site, operatorFilter)) continue;
     if (!isFttsCompletedOrFiberActive(site)) continue;
 
     const delMs = parseDeliveryDateMs(site);
@@ -1620,7 +1655,7 @@ export function computeWeDeliveryWindowsForWeek(
   }
 
   return {
-    asOfIso: formatUtcIso(thisWeekEnd),
+    asOfIso: formatUtcIso(asOfUtcMs),
     thisWeek: {
       startUtcMs: thisWeekStart,
       endUtcMs: thisWeekEnd,
@@ -1652,16 +1687,55 @@ export function computeWeDeliveryWindowsForWeek(
 }
 
 /**
- * Computes WE FTTS delivered-site rolling windows anchored dynamically to the
- * live viewing/render date (`now`), using Egypt's Saturday → Friday week boundaries
- * and pure calendar-day UTC comparison (zero timezone off-by-one drift).
+ * Computes FTTS delivered-site windows anchored dynamically to a SPECIFIC
+ * hovered/selected chart week (`weekKey`) across WE, Vodafone, Orange, or All Operators.
  */
-export function computeWeLiveDeliveryWindows(
+export function computeOperatorDeliveryWindowsForWeek(
   sites: SiteRecord[],
+  weekKey: string,
+  operatorFilter: 'WE' | 'Vodafone' | 'Orange' | 'All' = 'All',
+  now: Date = new Date()
+): WeLiveDeliveryWindows {
+  const dynamicWeeks = generateDynamicOperatorWeeks(now);
+  const weekIdx = dynamicWeeks.findIndex((w) => w.key === weekKey);
+  const currentDef = weekIdx >= 0 ? dynamicWeeks[weekIdx] : null;
+  if (!currentDef) {
+    return computeOperatorLiveDeliveryWindows(sites, operatorFilter, now);
+  }
+
+  const thisWeekStart = currentDef.startUtcMs;
+  const thisWeekEnd = currentDef.endUtcMs;
+
+  const prevDef = weekIdx > 0 ? dynamicWeeks[weekIdx - 1] : null;
+  const lastWeekStart = prevDef ? prevDef.startUtcMs : thisWeekStart - 7 * DAY_MS;
+  const lastWeekEnd = prevDef ? prevDef.endUtcMs : thisWeekStart - DAY_MS;
+
+  const last5WeeksStart = thisWeekEnd - 34 * DAY_MS;
+  const last5WeeksEnd = thisWeekEnd;
+
+  return buildDeliveryWindowSummary(
+    sites,
+    operatorFilter,
+    thisWeekStart,
+    thisWeekEnd,
+    lastWeekStart,
+    lastWeekEnd,
+    last5WeeksStart,
+    last5WeeksEnd,
+    thisWeekEnd
+  );
+}
+
+/**
+ * Computes FTTS delivered-site rolling windows anchored dynamically to `now`
+ * across WE, Vodafone, Orange, or All Operators using Egypt's Saturday -> Friday work week.
+ */
+export function computeOperatorLiveDeliveryWindows(
+  sites: SiteRecord[],
+  operatorFilter: 'WE' | 'Vodafone' | 'Orange' | 'All' = 'All',
   now: Date = new Date()
 ): WeLiveDeliveryWindows {
   const todayUtcMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  // Egypt work week: Saturday (6) -> Friday (5)
   const daysSinceSat = (now.getDay() + 1) % 7;
   const thisWeekStart = todayUtcMs - daysSinceSat * DAY_MS;
   const thisWeekEnd = thisWeekStart + 6 * DAY_MS;
@@ -1669,64 +1743,35 @@ export function computeWeLiveDeliveryWindows(
   const lastWeekStart = thisWeekStart - 7 * DAY_MS;
   const lastWeekEnd = thisWeekStart - DAY_MS;
 
-  // Last 5 calendar weeks ending with the current week (35 days: 4 prior weeks + current week)
   const last5WeeksStart = thisWeekStart - 28 * DAY_MS;
   const last5WeeksEnd = thisWeekEnd;
 
-  const thisWeekSites: SiteRecord[] = [];
-  const lastWeekSites: SiteRecord[] = [];
-  const last5WeeksSites: SiteRecord[] = [];
+  return buildDeliveryWindowSummary(
+    sites,
+    operatorFilter,
+    thisWeekStart,
+    thisWeekEnd,
+    lastWeekStart,
+    lastWeekEnd,
+    last5WeeksStart,
+    last5WeeksEnd,
+    todayUtcMs
+  );
+}
 
-  for (const site of sites || []) {
-    if (!site) continue;
-    const comp = String(site.company || '').toLowerCase();
-    if (comp && !comp.includes('we')) continue;
-    if (!isFttsCompletedOrFiberActive(site)) continue;
+export function computeWeDeliveryWindowsForWeek(
+  sites: SiteRecord[],
+  weekKey: string,
+  now: Date = new Date()
+): WeLiveDeliveryWindows {
+  return computeOperatorDeliveryWindowsForWeek(sites, weekKey, 'WE', now);
+}
 
-    const delMs = parseDeliveryDateMs(site);
-    if (delMs === null) continue;
-
-    if (delMs >= thisWeekStart && delMs <= thisWeekEnd) {
-      thisWeekSites.push(site);
-    }
-    if (delMs >= lastWeekStart && delMs <= lastWeekEnd) {
-      lastWeekSites.push(site);
-    }
-    if (delMs >= last5WeeksStart && delMs <= last5WeeksEnd) {
-      last5WeeksSites.push(site);
-    }
-  }
-
-  return {
-    asOfIso: formatUtcIso(todayUtcMs),
-    thisWeek: {
-      startUtcMs: thisWeekStart,
-      endUtcMs: thisWeekEnd,
-      startIso: formatUtcIso(thisWeekStart),
-      endIso: formatUtcIso(thisWeekEnd),
-      labelRange: formatShortUtcRange(thisWeekStart, thisWeekEnd),
-      count: thisWeekSites.length,
-      sites: thisWeekSites,
-    },
-    lastWeek: {
-      startUtcMs: lastWeekStart,
-      endUtcMs: lastWeekEnd,
-      startIso: formatUtcIso(lastWeekStart),
-      endIso: formatUtcIso(lastWeekEnd),
-      labelRange: formatShortUtcRange(lastWeekStart, lastWeekEnd),
-      count: lastWeekSites.length,
-      sites: lastWeekSites,
-    },
-    last5Weeks: {
-      startUtcMs: last5WeeksStart,
-      endUtcMs: last5WeeksEnd,
-      startIso: formatUtcIso(last5WeeksStart),
-      endIso: formatUtcIso(last5WeeksEnd),
-      labelRange: formatShortUtcRange(last5WeeksStart, last5WeeksEnd),
-      count: last5WeeksSites.length,
-      sites: last5WeeksSites,
-    },
-  };
+export function computeWeLiveDeliveryWindows(
+  sites: SiteRecord[],
+  now: Date = new Date()
+): WeLiveDeliveryWindows {
+  return computeOperatorLiveDeliveryWindows(sites, 'WE', now);
 }
 
 export function getOperatorWeeklyRollout(
@@ -1752,7 +1797,7 @@ export function getOperatorWeeklyRollout(
       ? [deptFilter]
       : [];
 
-  const hasLiveSites = Boolean(liveSites && liveSites.length > 0);
+  const hasLiveSites = Array.isArray(liveSites);
   const liveDeptStats = new Map<string, { total: number; target: number; completed: number }>();
 
   const BASELINE_OPERATOR_TOTALS: Record<FttsOperatorKey, number> = {
