@@ -669,7 +669,8 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
           'جاري مدني (شامل التصاريح)',
           'جاري كهربي',
           'جاري معاينة',
-          'المتعذرات والمعوقات',
+          'المعوقات',
+          'المتعذرات',
         ]
       : [
           'اسم القطاع / الإدارة',
@@ -701,7 +702,8 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
           String(a.vdfCounts.civil),
           String(a.vdfCounts.electrical),
           String(a.vdfCounts.survey),
-          String(a.vdfCounts.blocked),
+          String(a.vdfCounts.obstacles),
+          String(a.vdfCounts.stalled),
         ]);
       } else {
         rows.push([
@@ -733,7 +735,8 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
         String(totals.vdfCounts.civil),
         String(totals.vdfCounts.electrical),
         String(totals.vdfCounts.survey),
-        String(totals.vdfCounts.blocked),
+        String(totals.vdfCounts.obstacles),
+        String(totals.vdfCounts.stalled),
       ]);
     } else {
       rows.push([
@@ -857,10 +860,10 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
                 </div>
               )}
 
-              {/* Stacked Horizontal RTL Progress Bar (Rightmost: Completed -> Civil -> Electrical -> Survey -> Leftmost: Blocked) */}
+              {/* Stacked Horizontal RTL Progress Bar (Rightmost: Completed -> Civil -> Electrical -> Survey -> Obstacles -> Leftmost: Stalled) */}
               <div
                 dir="rtl"
-                className="h-7 sm:h-8 w-full bg-slate-100 rounded-full overflow-hidden flex relative shadow-inner border border-slate-300/90 select-none"
+                className="h-7 sm:h-8 w-full bg-slate-100 rounded-full overflow-hidden flex relative shadow-inner border border-slate-300/80 select-none"
                 onMouseLeave={() =>
                   setHoveredSegment((prev) => (prev?.rowId === row.id ? null : prev))
                 }
@@ -876,7 +879,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
                         backgroundColor: seg.hex,
                       }}
                       className={`h-full flex items-center justify-center ${seg.textOnBar} font-mono font-black text-xs sm:text-sm transition-all duration-200 cursor-pointer overflow-hidden hover:brightness-110 ${
-                        segIdx > 0 ? 'border-r border-white/30' : ''
+                        segIdx > 0 ? 'border-r border-white/35' : ''
                       }`}
                       title={`${seg.labelAr} (${seg.labelEn}): ${seg.count} موقع (${pctDisplay}%)`}
                       onMouseEnter={() => setHoveredSegment({ rowId: row.id, key: seg.key })}
@@ -890,7 +893,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
 
               {/* Exact Sum Breakdown Subtext (100% matches row.target) */}
               <div className="text-slate-600 text-[11px] font-mono mt-1.5 text-center font-medium truncate">
-                تم الانتهاء: {row.vdfCounts.completed} • جاري مدني (وتصاريح): {row.vdfCounts.civil} • جاري كهربي: {row.vdfCounts.electrical} • جاري معاينة: {row.vdfCounts.survey} • معوقات/متعذر: {row.vdfCounts.blocked}
+                منتهي: {row.vdfCounts.completed} • مدني: {row.vdfCounts.civil} • كهربي: {row.vdfCounts.electrical} • معاينة: {row.vdfCounts.survey} • معوقات: {row.vdfCounts.obstacles} • متعذرات: {row.vdfCounts.stalled}
               </div>
             </div>
           );
@@ -977,41 +980,16 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
         {/* 3. Left: Metric Boxes */}
         {isVodafoneReport ? (
           <div className="flex-shrink-0 flex items-center justify-end gap-1 sm:gap-1.5 self-center">
-            <div
-              className="bg-emerald-50 border border-emerald-300 text-emerald-700 font-mono font-black text-xs sm:text-sm w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center shadow-2xs cursor-pointer hover:scale-105 transition-transform"
-              title={`ما تم الانتهاء: ${row.vdfCounts.completed}`}
-              onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم الانتهاء', row.name)}
-            >
-              {row.vdfCounts.completed}
-            </div>
-            <div
-              className="bg-sky-50 border border-sky-300 text-sky-700 font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
-              title={`جاري مدني (شامل جاري تصاريح): ${row.vdfCounts.civil}`}
-              onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري مدني', row.name)}
-            >
-              {row.vdfCounts.civil}
-            </div>
-            <div
-              className="bg-amber-50 border border-amber-300 text-amber-800 font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
-              title={`جاري كهربي: ${row.vdfCounts.electrical}`}
-              onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري كهربي', row.name)}
-            >
-              {row.vdfCounts.electrical}
-            </div>
-            <div
-              className="bg-orange-50 border border-orange-300 text-orange-700 font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
-              title={`جاري معاينة: ${row.vdfCounts.survey}`}
-              onClick={() => onOpenDetailsModal && onOpenDetailsModal('جاري المعاينة', row.name)}
-            >
-              {row.vdfCounts.survey}
-            </div>
-            <div
-              className="bg-red-50 border border-red-300 text-red-700 font-mono font-bold text-xs w-10 sm:w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
-              title={`المتعذرات والمعوقات: ${row.vdfCounts.blocked}`}
-              onClick={() => onOpenDetailsModal && onOpenDetailsModal('معوقات', row.name)}
-            >
-              {row.vdfCounts.blocked}
-            </div>
+            {VODAFONE_STAGE_ORDER.map((stage) => (
+              <div
+                key={stage.key}
+                className={`${stage.boxClasses} border font-mono font-bold text-xs w-9 sm:w-10 h-8 rounded-lg flex items-center justify-center shadow-2xs cursor-pointer hover:scale-105 transition-transform`}
+                title={`${stage.labelAr}: ${row.vdfCounts[stage.key]}`}
+                onClick={() => onOpenDetailsModal && onOpenDetailsModal(stage.filterStatus, row.name)}
+              >
+                {row.vdfCounts[stage.key]}
+              </div>
+            ))}
           </div>
         ) : (
           <div className="flex-shrink-0 flex items-center justify-end gap-1 sm:gap-1.5 self-center">
@@ -1099,7 +1077,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
 
             <div className="text-left text-xs text-rose-100 font-mono">
               <span className="px-3 py-1 rounded-full bg-white/10 border border-white/20 font-bold">
-                مجموع الحالات الخمس = {totals.vdfCounts.total.toLocaleString()} موقع (100%)
+                مجموع الحالات الست = {totals.vdfCounts.total.toLocaleString()} موقع (100%)
               </span>
             </div>
           </div>
@@ -1107,7 +1085,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
           <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-100">
             <div className="flex items-center gap-2">
               <span className="font-bold text-white">المؤشر الأفقي (RTL):</span>
-              <span>تم الانتهاء ← جاري مدني (شامل تصاريح) ← جاري كهربي ← جاري معاينة ← المتعذرات والمعوقات</span>
+              <span>تم الانتهاء ← جاري مدني (شامل تصاريح) ← جاري كهربي ← جاري معاينة ← معوقات ← متعذرات</span>
             </div>
             <div className="flex items-center gap-2 font-mono text-[11px]">
               <span className="bg-white/15 px-2 py-0.5 rounded border border-white/25 text-white">
@@ -1166,7 +1144,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
           2. TOP COLORED SUMMARY BOXES
           ========================================================================= */}
       {isVodafoneReport ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 sm:gap-3">
           <div className="bg-white rounded-xl shadow-xs border border-slate-200 border-t-4 border-t-slate-800 p-3 sm:p-3.5 flex flex-col justify-between text-right">
             <span className="text-xs font-bold text-slate-800">إجمالي مواقع فودافون</span>
             <span className="font-mono text-2xl sm:text-3xl font-black text-slate-900 my-1 block">
@@ -1175,55 +1153,28 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
             <span className="text-[10px] text-slate-500 font-mono">100.0% من النطاق</span>
           </div>
 
-          <div className="bg-emerald-50/70 rounded-xl shadow-xs border border-emerald-200 border-t-4 p-3 sm:p-3.5 flex flex-col justify-between text-right" style={{ borderTopColor: '#10B981' }}>
-            <span className="text-xs font-bold text-emerald-900">ما تم الانتهاء</span>
-            <span className="font-mono text-2xl sm:text-3xl font-black text-emerald-700 my-1 block">
-              {totals.vdfCounts.completed.toLocaleString()}
-            </span>
-            <span className="text-[10px] font-bold text-emerald-700 font-mono">
-              {totals.vdfCounts.total > 0 ? ((totals.vdfCounts.completed / totals.vdfCounts.total) * 100).toFixed(1) : '0.0'}% من الإجمالي
-            </span>
-          </div>
-
-          <div className="bg-sky-50/70 rounded-xl shadow-xs border border-sky-200 border-t-4 p-3 sm:p-3.5 flex flex-col justify-between text-right" style={{ borderTopColor: '#0EA5E9' }}>
-            <span className="text-xs font-bold text-sky-900">جاري مدني</span>
-            <span className="font-mono text-2xl sm:text-3xl font-black text-sky-700 my-1 block">
-              {totals.vdfCounts.civil.toLocaleString()}
-            </span>
-            <span className="text-[10px] font-bold text-sky-700 font-mono">
-              {totals.vdfCounts.total > 0 ? ((totals.vdfCounts.civil / totals.vdfCounts.total) * 100).toFixed(1) : '0.0'}% (شامل التصاريح)
-            </span>
-          </div>
-
-          <div className="bg-amber-50/70 rounded-xl shadow-xs border border-amber-200 border-t-4 p-3 sm:p-3.5 flex flex-col justify-between text-right" style={{ borderTopColor: '#F59E0B' }}>
-            <span className="text-xs font-bold text-amber-900">جاري كهربي</span>
-            <span className="font-mono text-2xl sm:text-3xl font-black text-amber-700 my-1 block">
-              {totals.vdfCounts.electrical.toLocaleString()}
-            </span>
-            <span className="text-[10px] font-bold text-amber-700 font-mono">
-              {totals.vdfCounts.total > 0 ? ((totals.vdfCounts.electrical / totals.vdfCounts.total) * 100).toFixed(1) : '0.0'}% من الإجمالي
-            </span>
-          </div>
-
-          <div className="bg-orange-50/70 rounded-xl shadow-xs border border-orange-200 border-t-4 p-3 sm:p-3.5 flex flex-col justify-between text-right" style={{ borderTopColor: '#F97316' }}>
-            <span className="text-xs font-bold text-orange-900">جاري معاينة</span>
-            <span className="font-mono text-2xl sm:text-3xl font-black text-orange-700 my-1 block">
-              {totals.vdfCounts.survey.toLocaleString()}
-            </span>
-            <span className="text-[10px] font-bold text-orange-700 font-mono">
-              {totals.vdfCounts.total > 0 ? ((totals.vdfCounts.survey / totals.vdfCounts.total) * 100).toFixed(1) : '0.0'}% من الإجمالي
-            </span>
-          </div>
-
-          <div className="bg-red-50/70 rounded-xl shadow-xs border border-red-200 border-t-4 p-3 sm:p-3.5 flex flex-col justify-between text-right" style={{ borderTopColor: '#EF4444' }}>
-            <span className="text-xs font-bold text-red-900">المتعذرات والمعوقات</span>
-            <span className="font-mono text-2xl sm:text-3xl font-black text-red-700 my-1 block">
-              {totals.vdfCounts.blocked.toLocaleString()}
-            </span>
-            <span className="text-[10px] font-bold text-red-700 font-mono">
-              {totals.vdfCounts.total > 0 ? ((totals.vdfCounts.blocked / totals.vdfCounts.total) * 100).toFixed(1) : '0.0'}% من الإجمالي
-            </span>
-          </div>
+          {VODAFONE_STAGE_ORDER.map((stage) => {
+            const cnt = totals.vdfCounts[stage.key];
+            const pct = totals.vdfCounts.total > 0 ? ((cnt / totals.vdfCounts.total) * 100).toFixed(1) : '0.0';
+            return (
+              <div
+                key={stage.key}
+                className="bg-white rounded-xl shadow-xs border border-slate-200 border-t-4 p-3 sm:p-3.5 flex flex-col justify-between text-right"
+                style={{ borderTopColor: stage.hex }}
+              >
+                <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: stage.hex }} />
+                  <span>{stage.labelAr}</span>
+                </span>
+                <span className="font-mono text-2xl sm:text-3xl font-black my-1 block text-slate-900">
+                  {cnt.toLocaleString()}
+                </span>
+                <span className="text-[10px] font-bold text-slate-600 font-mono">
+                  {pct}% {stage.key === 'civil' ? '(شامل التصاريح)' : 'من الإجمالي'}
+                </span>
+              </div>
+            );
+          })}
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 sm:gap-3">
@@ -1483,11 +1434,11 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
         <span>الإدارة العامة للتنفيذ / القطاع والمستهدفات</span>
         {isVodafoneReport ? (
           <div className="flex items-center gap-1 sm:gap-1.5 text-center font-bold">
-            <span className="w-10 sm:w-11 text-emerald-700">منتهي</span>
-            <span className="w-10 sm:w-11 text-sky-700">مدني</span>
-            <span className="w-10 sm:w-11 text-amber-700">كهربي</span>
-            <span className="w-10 sm:w-11 text-orange-700">معاينة</span>
-            <span className="w-10 sm:w-11 text-red-700">معوقات</span>
+            {VODAFONE_STAGE_ORDER.map((stage) => (
+              <span key={stage.key} className="w-9 sm:w-10 text-slate-700 text-[11px]">
+                {stage.shortLabelAr}
+              </span>
+            ))}
           </div>
         ) : (
           <div className="flex items-center gap-1 sm:gap-1.5 text-center font-bold">
@@ -1596,21 +1547,12 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
 
         {isVodafoneReport ? (
           <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 text-xs font-mono font-bold">
-            <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 px-3 py-1.5 rounded-xl">
-              تم الانتهاء: {totals.vdfCounts.completed}
-            </span>
-            <span className="bg-sky-500/20 text-sky-300 border border-sky-400/30 px-2.5 py-1.5 rounded-xl">
-              جاري مدني: {totals.vdfCounts.civil}
-            </span>
-            <span className="bg-amber-500/20 text-amber-300 border border-amber-400/30 px-2.5 py-1.5 rounded-xl">
-              جاري كهربي: {totals.vdfCounts.electrical}
-            </span>
-            <span className="bg-orange-500/20 text-orange-300 border border-orange-400/30 px-2.5 py-1.5 rounded-xl">
-              جاري معاينة: {totals.vdfCounts.survey}
-            </span>
-            <span className="bg-red-500/20 text-red-300 border border-red-400/30 px-2.5 py-1.5 rounded-xl">
-              المتعذرات والمعوقات: {totals.vdfCounts.blocked}
-            </span>
+            {VODAFONE_STAGE_ORDER.map((stage) => (
+              <span key={stage.key} className={`${stage.badgeClasses} border px-2.5 py-1.5 rounded-xl flex items-center gap-1.5`}>
+                <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: stage.hex }} />
+                <span>{stage.labelAr}: {totals.vdfCounts[stage.key]}</span>
+              </span>
+            ))}
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 text-xs font-mono font-bold">
@@ -1642,7 +1584,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
       <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-slate-500 font-medium select-none">
         <span className="text-right">
           {isVodafoneReport
-            ? 'ملاحظة: يبدأ الشريط من اليمين بما تم الانتهاء (زمردي)، يليه جاري مدني شامل التصاريح (أزرق سماوي)، ثم جاري كهربي (كهرماني)، ثم جاري معاينة (برتقالي)، وفي أقصى اليسار المتعذرات والمعوقات (أحمر) بمجموع 100%.'
+            ? 'ملاحظة: يبدأ الشريط من اليمين بما تم الانتهاء (أخضر زاهي)، يليه جاري مدني (أزرق سماوي)، ثم جاري كهربي (أصفر ذهبي)، ثم جاري معاينة (بنفسجي زاهي)، ثم المعوقات (برتقالي)، وفي أقصى اليسار المتعذرات (أحمر زاهي) بمجموع 100%.'
             : 'ملاحظة: المنفذ مقسم لـ 3 درجات أخضر (بشهادة / طرف المنطقة / بدون شهادة)، والمتبقي مقسم لدرجتين أحمر (أحمر داكن: جاري العمل أولاً، يليه أحمر فاتح: جاري التصاريح).'}
         </span>
         <span className="text-left font-mono text-slate-400">

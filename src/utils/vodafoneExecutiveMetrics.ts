@@ -1,11 +1,12 @@
 // src/utils/vodafoneExecutiveMetrics.ts
-// Precision RTL 5-Stage Progress Bar & Hierarchical Classification Engine for Vodafone FTTS
-// Exact RTL Segment Order:
-//   1. Rightmost: Completed (ما تم الانتهاء) -> #10B981
-//   2. Civil in Progress (جاري مدني - includes جاري تصاريح) -> #0EA5E9
-//   3. Electrical in Progress (جاري كهربي) -> #F59E0B
-//   4. Survey / Inspection (جاري معاينة) -> #F97316
-//   5. Leftmost: Obstacles / Blocked (المتعذرات والمعوقات) -> #EF4444
+// Precision RTL 6-Stage Bright Progress Bar & Hierarchical Classification Engine for Vodafone FTTS
+// Exact RTL Segment Order (Right -> Left):
+//   1. Rightmost: Completed (ما تم الانتهاء) -> #22C55E (Bright Light Green)
+//   2. Civil in Progress (جاري مدني - includes جاري تصاريح) -> #38BDF8 (Vibrant Sky Blue)
+//   3. Electrical in Progress (جاري كهربي) -> #FACC15 (Bright Golden Yellow)
+//   4. Survey / Inspection (جاري معاينة) -> #A855F7 (Vivid Purple)
+//   5. Obstacles (المعوقات) -> #F97316 (Bright Vivid Orange)
+//   6. Leftmost: Stalled / Unfeasible (المتعذرات) -> #FF2E4C (Vivid Bright Red)
 
 import type { SiteRecord } from '../types/dashboard';
 import { getSiteClassification } from '../data/dashboardData';
@@ -15,16 +16,18 @@ export type VodafoneStageKey =
   | 'civil'
   | 'electrical'
   | 'survey'
-  | 'blocked';
+  | 'obstacles'
+  | 'stalled';
 
 export interface VodafoneStageConfig {
   key: VodafoneStageKey;
   labelAr: string;
+  shortLabelAr: string;
   labelEn: string;
   hex: string;
-  tailwindBg: string;
-  hoverBg: string;
   textOnBar: string;
+  boxClasses: string;
+  badgeClasses: string;
   filterStatus: string;
 }
 
@@ -32,52 +35,68 @@ export const VODAFONE_STAGE_ORDER: VodafoneStageConfig[] = [
   {
     key: 'completed',
     labelAr: 'ما تم الانتهاء',
+    shortLabelAr: 'منتهي',
     labelEn: 'Completed',
-    hex: '#10B981',
-    tailwindBg: 'bg-emerald-500',
-    hoverBg: 'hover:bg-emerald-600',
-    textOnBar: 'text-white',
+    hex: '#22C55E',
+    textOnBar: 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.3)]',
+    boxClasses: 'bg-green-50 border-green-400 text-green-700',
+    badgeClasses: 'bg-green-500/20 text-green-300 border-green-400/40',
     filterStatus: 'تم الانتهاء',
   },
   {
     key: 'civil',
     labelAr: 'جاري مدني',
+    shortLabelAr: 'مدني',
     labelEn: 'Civil in Progress',
-    hex: '#0EA5E9',
-    tailwindBg: 'bg-sky-500',
-    hoverBg: 'hover:bg-sky-600',
-    textOnBar: 'text-white',
+    hex: '#38BDF8',
+    textOnBar: 'text-slate-950',
+    boxClasses: 'bg-sky-50 border-sky-400 text-sky-700',
+    badgeClasses: 'bg-sky-500/20 text-sky-300 border-sky-400/40',
     filterStatus: 'جاري مدني',
   },
   {
     key: 'electrical',
     labelAr: 'جاري كهربي',
+    shortLabelAr: 'كهربي',
     labelEn: 'Electrical in Progress',
-    hex: '#F59E0B',
-    tailwindBg: 'bg-amber-500',
-    hoverBg: 'hover:bg-amber-600',
+    hex: '#FACC15',
     textOnBar: 'text-slate-950',
+    boxClasses: 'bg-yellow-50 border-yellow-400 text-yellow-800',
+    badgeClasses: 'bg-yellow-400/20 text-yellow-200 border-yellow-300/40',
     filterStatus: 'جاري كهربي',
   },
   {
     key: 'survey',
     labelAr: 'جاري معاينة',
+    shortLabelAr: 'معاينة',
     labelEn: 'Survey / Inspection',
-    hex: '#F97316',
-    tailwindBg: 'bg-orange-500',
-    hoverBg: 'hover:bg-orange-600',
-    textOnBar: 'text-white',
+    hex: '#A855F7',
+    textOnBar: 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.3)]',
+    boxClasses: 'bg-purple-50 border-purple-400 text-purple-700',
+    badgeClasses: 'bg-purple-500/20 text-purple-300 border-purple-400/40',
     filterStatus: 'جاري المعاينة',
   },
   {
-    key: 'blocked',
-    labelAr: 'المتعذرات والمعوقات',
-    labelEn: 'Obstacles / Blocked',
-    hex: '#EF4444',
-    tailwindBg: 'bg-red-500',
-    hoverBg: 'hover:bg-red-600',
-    textOnBar: 'text-white',
+    key: 'obstacles',
+    labelAr: 'المعوقات',
+    shortLabelAr: 'معوقات',
+    labelEn: 'Obstacles',
+    hex: '#F97316',
+    textOnBar: 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.3)]',
+    boxClasses: 'bg-orange-50 border-orange-400 text-orange-700',
+    badgeClasses: 'bg-orange-500/20 text-orange-300 border-orange-400/40',
     filterStatus: 'معوقات',
+  },
+  {
+    key: 'stalled',
+    labelAr: 'المتعذرات',
+    shortLabelAr: 'متعذر',
+    labelEn: 'Stalled / Unfeasible',
+    hex: '#FF2E4C',
+    textOnBar: 'text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.3)]',
+    boxClasses: 'bg-rose-50 border-rose-400 text-rose-700',
+    badgeClasses: 'bg-rose-500/25 text-rose-300 border-rose-400/40',
+    filterStatus: 'متعذر',
   },
 ];
 
@@ -86,19 +105,12 @@ export interface VodafoneStageCounts {
   civil: number;
   electrical: number;
   survey: number;
-  blocked: number;
+  obstacles: number;
+  stalled: number;
   total: number;
 }
 
-export interface VodafoneSegmentMetric {
-  key: VodafoneStageKey;
-  labelAr: string;
-  labelEn: string;
-  hex: string;
-  tailwindBg: string;
-  hoverBg: string;
-  textOnBar: string;
-  filterStatus: string;
+export interface VodafoneSegmentMetric extends VodafoneStageConfig {
   count: number;
   widthPercent: number;
 }
@@ -116,12 +128,13 @@ export function normalizeVodafoneArabicText(value: unknown): string {
 }
 
 /**
- * Classifies a Vodafone SiteRecord deterministically into exactly one of the 5 stages:
- *   - completed: تم الانتهاء / تم التسليم / تم التشغيل فايبر / تم الانتهاء كهربي ...
- *   - civil:     جاري العمل مدني / جاري مدني / جاري العمل / جاري تصاريح (merged per business rule)
+ * Classifies a Vodafone SiteRecord deterministically into exactly one of the 6 stages:
+ *   - completed: تم الانتهاء / تم التسليم / تم التشغيل فايبر / تم الانتهاء كهربي
+ *   - civil:     جاري العمل مدني / جاري مدني / جاري العمل / جاري تصاريح
  *   - electrical:جاري العمل كهربي / جاري كهربي / تم مدني
  *   - survey:    جاري المعاينة / معاينة / مخطط
- *   - blocked:   معوقات / متعذر / متعذرات / متعثرات / رفض
+ *   - obstacles: معوقات / معوق / مشاكل / رفض
+ *   - stalled:   متعذر / متعذرات / متعثرات / متعثر / تعذر
  */
 export function classifyVodafoneStage(site: SiteRecord): VodafoneStageKey {
   const raw = (site?.rawRecord || {}) as Record<string, any>;
@@ -138,7 +151,7 @@ export function classifyVodafoneStage(site: SiteRecord): VodafoneStageKey {
     combined.startsWith('غير مسلم') ||
     combined.startsWith('غير منته');
 
-  // 1. Completed (check before blocked so phrases like "تم الانتهاء كهربي ولم يتم التسليم للمنطقه" stay Completed)
+  // 1. Completed (rightmost)
   if (
     !isNegatedOnly &&
     (combined.includes('تم الانتهاء') ||
@@ -153,19 +166,25 @@ export function classifyVodafoneStage(site: SiteRecord): VodafoneStageKey {
     return 'completed';
   }
 
-  // 2. Obstacles / Blocked
+  // 2. Stalled / Unfeasible (المتعذرات — leftmost)
+  if (
+    combined.includes('متعذر') ||
+    combined.includes('متعثر') ||
+    combined.includes('تعذر')
+  ) {
+    return 'stalled';
+  }
+
+  // 3. Obstacles (المعوقات)
   if (
     combined.includes('معوق') ||
-    combined.includes('متعذر') ||
-    combined.includes('تعذر') ||
-    combined.includes('متعثر') ||
     combined.includes('مشاكل') ||
     combined.includes('رفض')
   ) {
-    return 'blocked';
+    return 'obstacles';
   }
 
-  // 3. Electrical in Progress (includes retired "تم مدني" awaiting electrical)
+  // 4. Electrical in Progress (جاري كهربي / تم مدني)
   if (
     combined.includes('كهرب') ||
     (!isNegatedOnly && combined === 'تم مدني') ||
@@ -174,12 +193,12 @@ export function classifyVodafoneStage(site: SiteRecord): VodafoneStageKey {
     return 'electrical';
   }
 
-  // 4. Survey / Inspection in Progress
+  // 5. Survey / Inspection (جاري معاينة)
   if (combined.includes('معاين') || combined.includes('مخطط')) {
     return 'survey';
   }
 
-  // 5. Civil in Progress (includes "جاري العمل مدني", "جاري مدني", "جاري العمل", and "جاري تصاريح" / "تصاريح")
+  // 6. Civil in Progress (جاري مدني + جاري تصاريح)
   if (
     combined.includes('مدن') ||
     combined.includes('تصريح') ||
@@ -191,10 +210,11 @@ export function classifyVodafoneStage(site: SiteRecord): VodafoneStageKey {
     return 'civil';
   }
 
-  // Fallback to canonical classification if primary field was non-standard
+  // Secondary fallback via canonical classification
+  if (canonical.includes('متعذر') || canonical.includes('تعذر')) return 'stalled';
+  if (canonical.includes('معوق')) return 'obstacles';
   if (canonical.includes('كهرب')) return 'electrical';
   if (canonical.includes('معاين')) return 'survey';
-  if (canonical.includes('معوق') || canonical.includes('متعذر')) return 'blocked';
   if (canonical.includes('انتهاء') || canonical.includes('تشغيل')) return 'completed';
   return 'civil';
 }
@@ -204,7 +224,8 @@ export function computeVodafoneStageCounts(sites: SiteRecord[]): VodafoneStageCo
   let civil = 0;
   let electrical = 0;
   let survey = 0;
-  let blocked = 0;
+  let obstacles = 0;
+  let stalled = 0;
 
   for (const s of sites || []) {
     if (!s) continue;
@@ -213,7 +234,8 @@ export function computeVodafoneStageCounts(sites: SiteRecord[]): VodafoneStageCo
     else if (stage === 'civil') civil++;
     else if (stage === 'electrical') electrical++;
     else if (stage === 'survey') survey++;
-    else blocked++;
+    else if (stage === 'obstacles') obstacles++;
+    else stalled++;
   }
 
   return {
@@ -221,8 +243,9 @@ export function computeVodafoneStageCounts(sites: SiteRecord[]): VodafoneStageCo
     civil,
     electrical,
     survey,
-    blocked,
-    total: completed + civil + electrical + survey + blocked,
+    obstacles,
+    stalled,
+    total: completed + civil + electrical + survey + obstacles + stalled,
   };
 }
 
