@@ -4,6 +4,8 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import type { TahawolRecord } from '../data/tahawolSites';
 import type { SiteRecord } from '../types/dashboard';
+import { useAuth } from '../context/AuthContext';
+import { isRecordInSector } from '../utils/sectorPermissions';
 import {
   isCompletedOrNotRequired,
   computeTahawolOverallStatus,
@@ -153,6 +155,7 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
   availableTags = [],
   onSwitchToBulk,
 }) => {
+  const { user } = useAuth();
   const [activeMode, setActiveMode] = useState<'add' | 'edit'>(mode);
   const [step, setStep] = useState<'select-site' | 'fill-form'>(
     initialSiteCode || initialRecord || mode === 'add' ? 'fill-form' : 'select-site'
@@ -165,6 +168,23 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
   const sitesDataRef = useRef(sitesData);
   sitesDataRef.current = sitesData;
   const initKeyRef = useRef('');
+  const errorBannerRef = useRef<HTMLDivElement | null>(null);
+
+  const defaultSectorForUser = useMemo(() => {
+    if (!user || user.role === 'admin' || !user.sector || user.sector === 'ALL') {
+      return SECTOR_OPTIONS[0];
+    }
+    const matched = SECTOR_OPTIONS.find((opt) => isRecordInSector(user.sector, { 'قطاع التنفيذ': opt }));
+    return matched || SECTOR_OPTIONS[0];
+  }, [user]);
+
+  const availableSectorOptions = useMemo(() => {
+    const cur = String(formData['قطاع التنفيذ'] || '').trim();
+    if (cur && !SECTOR_OPTIONS.includes(cur)) {
+      return [cur, ...SECTOR_OPTIONS];
+    }
+    return SECTOR_OPTIONS;
+  }, [formData['قطاع التنفيذ']]);
 
   const filteredCodes = useMemo(() => {
     if (!siteCodeSearch.trim()) return allSiteCodes.slice(0, 50);
@@ -178,7 +198,7 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
       (s) => String(s?.siteCode || '').trim().toUpperCase() === norm
     );
     if (matched?.rawRecord) {
-      const rawRec = matched.rawRecord as TahawolRecord;
+      const { data: _stripRawNested, ...rawRec } = matched.rawRecord as any;
       const isSpecial = Boolean(
         rawRec.specialTarget ??
         rawRec.special_target ??
@@ -187,17 +207,29 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
         matched.special_target ??
         false
       );
+      const resolvedSector =
+        String(
+          rawRec['قطاع التنفيذ'] ||
+            rawRec['رئاسة القطاعات'] ||
+            rawRec['القطاع'] ||
+            matched.executionSector ||
+            matched.sector ||
+            ''
+        ).trim() || defaultSectorForUser;
+      const resolvedInternal = String(rawRec['المسار الداخلى'] || rawRec['المسار الداخلي'] || '').trim();
       setFormData({
         ...BLANK_RECORD,
         ...rawRec,
         'الكود': matched.siteCode,
+        'قطاع التنفيذ': resolvedSector,
+        ...(resolvedInternal ? { 'المسار الداخلى': resolvedInternal, 'المسار الداخلي': resolvedInternal } : {}),
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
         tags: normalizeTahawolTags(rawRec.tags ?? matched.tags),
       });
     } else {
-      setFormData({ ...BLANK_RECORD, 'الكود': code });
+      setFormData({ ...BLANK_RECORD, 'الكود': code, 'قطاع التنفيذ': defaultSectorForUser });
     }
     setActiveMode('edit');
     setStep('fill-form');
@@ -219,27 +251,42 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
     setSuccessMessage('');
 
     if (initialRecord) {
+      const { data: _stripInitNested, ...cleanInitRec } = initialRecord as any;
       const isSpecial = Boolean(
-        initialRecord.specialTarget ??
-        initialRecord.special_target ??
-        initialRecord['سبيشال تارجت'] ??
-        (initialRecord as any)?.['سبيشال_تارجت'] ??
+        cleanInitRec.specialTarget ??
+        cleanInitRec.special_target ??
+        cleanInitRec['سبيشال تارجت'] ??
+        cleanInitRec['سبيشال_تارجت'] ??
         false
       );
+      const resolvedSector =
+        String(
+          cleanInitRec['قطاع التنفيذ'] ||
+            cleanInitRec['رئاسة القطاعات'] ||
+            cleanInitRec['القطاع'] ||
+            ''
+        ).trim() || defaultSectorForUser;
+      const resolvedInternal = String(cleanInitRec['المسار الداخلى'] || cleanInitRec['المسار الداخلي'] || '').trim();
       setFormData({
         ...BLANK_RECORD,
-        ...initialRecord,
+        ...cleanInitRec,
+        'قطاع التنفيذ': resolvedSector,
+        ...(resolvedInternal ? { 'المسار الداخلى': resolvedInternal, 'المسار الداخلي': resolvedInternal } : {}),
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
-        tags: normalizeTahawolTags(initialRecord.tags),
+        tags: normalizeTahawolTags(cleanInitRec.tags),
       });
       setActiveMode('edit');
       setStep('fill-form');
     } else if (initialSiteCode) {
       handleSelectSiteCode(initialSiteCode);
     } else if (mode === 'add') {
-      setFormData({ ...BLANK_RECORD, 'تاريخ التكليف': new Date().toISOString().slice(0, 10) });
+      setFormData({
+        ...BLANK_RECORD,
+        'قطاع التنفيذ': defaultSectorForUser,
+        'تاريخ التكليف': new Date().toISOString().slice(0, 10),
+      });
       setActiveMode('add');
       setStep('fill-form');
     } else {
@@ -250,6 +297,28 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
   }, [isOpen, mode, initialSiteCode, initialRecord]);
 
   const handleChange = (field: keyof TahawolRecord, value: string) => {
+    if (field === 'المسار الداخلى') {
+      setFormData((prev) => {
+        const next = { ...prev, 'المسار الداخلى': value, 'المسار الداخلي': value };
+        const ext = String(next['المسار الخارجي'] || '').trim();
+        const intP = String(value || '').trim();
+        const extDone = isCompletedOrNotRequired(ext);
+        const intDone = isCompletedOrNotRequired(intP);
+
+        next['الموقف العام'] = computeTahawolOverallStatus(ext, intP);
+
+        if (extDone && intDone) {
+          next['التصنيف النهائي'] = intP.includes('غير مطلوب')
+            ? 'تم الانتهاء خارجي وغير مطلوب اعمال داخلي'
+            : 'تم الانتهاء خارجي و داخلي';
+          next['موقف التسليم'] = 'تم التسليم';
+        } else if (extDone && intP === 'مسئولية العميل') {
+          next['التصنيف النهائي'] = 'تم الانتهاء خارجي ومتوقف عميل';
+        }
+        return next;
+      });
+      return;
+    }
     setFormData((prev) => {
       const next = { ...prev, [field]: value };
       // Auto-sync Overall Status ("الموقف العام") & Final Classification when External or Internal path changes
@@ -304,7 +373,11 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
       newErrors['قطاع التنفيذ'] = 'يرجى اختيار قطاع التنفيذ قبل الحفظ';
     }
     if (Object.keys(newErrors).length > 0) {
+      if (!newErrors._general) {
+        newErrors._general = Object.values(newErrors)[0];
+      }
       setErrors(newErrors);
+      setTimeout(() => errorBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
       return;
     }
 
@@ -414,7 +487,7 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
 
         <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5">
           {errors._general && (
-            <div className="p-3.5 bg-red-50 border border-red-300 rounded-xl text-red-800 text-xs font-bold flex items-center gap-2">
+            <div ref={errorBannerRef} className="p-3.5 bg-red-50 border border-red-300 rounded-xl text-red-800 text-xs font-bold flex items-center gap-2">
               <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
               <span>{errors._general}</span>
             </div>
@@ -557,8 +630,12 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
                       onChange={(e) => handleChange('قطاع التنفيذ', e.target.value)}
                       className="w-full bg-white border border-slate-300 rounded-lg px-3 py-1.5 font-bold text-slate-800"
                     >
-                      {SECTOR_OPTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+                      <option value="">-- اختر قطاع التنفيذ --</option>
+                      {availableSectorOptions.map((s) => <option key={s} value={s}>{s}</option>)}
                     </select>
+                    {errors['قطاع التنفيذ'] && (
+                      <p className="text-[11px] text-red-600 font-bold mt-1">{errors['قطاع التنفيذ']}</p>
+                    )}
                   </div>
 
                   <div>
@@ -842,7 +919,14 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-3 shrink-0">
+        <div className="px-6 py-3.5 bg-slate-50 border-t border-slate-200 space-y-2 shrink-0">
+          {errors._general && (
+            <div className="p-2.5 bg-red-50 border border-red-300 rounded-lg text-red-800 text-xs font-bold flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+              <span>{errors._general}</span>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={onClose}
@@ -861,6 +945,7 @@ export const TahawolAddDataModal: React.FC<TahawolAddDataModalProps> = ({
               <span>{saving ? 'جاري الحفظ...' : activeMode === 'add' ? 'حفظ وإضافة الموقع' : 'حفظ التعديلات'}</span>
             </button>
           )}
+          </div>
         </div>
       </div>
     </div>

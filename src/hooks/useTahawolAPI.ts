@@ -25,7 +25,7 @@ import { normalizeArabicText } from '../utils/etahaMetrics';
 import { getSiteClassification } from '../data/dashboardData';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/auditService';
-import { formatSupabaseSaveError } from '../utils/siteValidation';
+import { formatSupabaseSaveError, invalidateDuplicateCheckCache } from '../utils/siteValidation';
 
 export const TAHAWOL_STORAGE_KEY = 'digital_transformation_records_v3_496';
 const PREV_TAHAWOL_STORAGE_KEY = 'digital_transformation_records_v2_417';
@@ -145,20 +145,53 @@ export function normalizeTahawolTags(raw: unknown): string[] {
   return out;
 }
 
+function normalizeTahawolStatusText(val: unknown): string {
+  const cleaned = String(val ?? '')
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
+    .replace(/[\u0640\u064B-\u065F\u0670]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return normalizeArabicText(cleaned);
+}
+
 export function isTahawolExternalDone(site: any): boolean {
   if (!site) return false;
   const raw = site.rawRecord || site;
-  const val = String(site.externalPath || raw['المسار الخارجي'] || '').replace(/\s+/g, ' ').trim();
-  if (!val) return false;
-  const norm = normalizeArabicText(val);
-  if (norm.includes('لم يتم') || norm.includes('غير مطلوب')) return false;
-  return (
-    norm === normalizeArabicText('تم التنفيذ') ||
-    norm === normalizeArabicText('تمت تنفيذ') ||
-    norm === normalizeArabicText('تم الانتهاء') ||
-    norm.startsWith(normalizeArabicText('تم التنفيذ')) ||
-    norm.startsWith(normalizeArabicText('تمت تنفيذ'))
+  const extVal = String(site.externalPath || raw['المسار الخارجي'] || '').replace(/\s+/g, ' ').trim();
+  const extNorm = normalizeTahawolStatusText(extVal);
+  const finalClsRaw = String(
+    site.classification || site.excelStatus || raw['التصنيف النهائي'] || ''
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+  const finalNorm = normalizeTahawolStatusText(finalClsRaw);
+
+  const isExtExplicitDone = Boolean(
+    extNorm &&
+    !extNorm.includes('لم يتم') &&
+    !extNorm.includes('غير مطلوب') &&
+    (extNorm === normalizeArabicText('تم التنفيذ') ||
+      extNorm === normalizeArabicText('تمت تنفيذ') ||
+      extNorm === normalizeArabicText('تم الانتهاء') ||
+      extNorm === normalizeArabicText('تم الانتهاء من المسار الخارجي') ||
+      extNorm === normalizeArabicText('تم التنفيذ خارجي') ||
+      extNorm.startsWith(normalizeArabicText('تم التنفيذ')) ||
+      extNorm.startsWith(normalizeArabicText('تمت تنفيذ')) ||
+      extNorm.startsWith(normalizeArabicText('تم الانتهاء من المسار الخارجي')) ||
+      extNorm.startsWith(normalizeArabicText('تم الانتهاء خارجي')))
   );
+  if (isExtExplicitDone) return true;
+
+  if (
+    finalNorm &&
+    (finalNorm.includes(normalizeArabicText('تم الانتهاء خارجي')) ||
+      finalNorm.includes(normalizeArabicText('تم التنفيذ خارجي')) ||
+      finalNorm.includes(normalizeArabicText('تم الانتهاء من المسار الخارجي')))
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 export function isTahawolInternalExecuted(site: any): boolean {
@@ -210,7 +243,7 @@ export function isDigitalTransformationOverallDone(site: any): boolean {
   const raw = site.rawRecord || site;
   const extVal = site.externalPath || raw['المسار الخارجي'] || '';
   const intVal = site.internalPath || raw['المسار الداخلى'] || raw['المسار الداخلي'] || '';
-  return isCompletedOrNotRequired(extVal) && isCompletedOrNotRequired(intVal);
+  return (isTahawolExternalDone(site) || isCompletedOrNotRequired(extVal)) && (isTahawolInternalDone(site) || isCompletedOrNotRequired(intVal));
 }
 
 export function computeTahawolOverallStatus(extVal: unknown, intVal: unknown): string {
@@ -402,6 +435,368 @@ export function mapTahawolRecordToSiteRecord(r: TahawolRecord, index = 0): SiteR
   };
 }
 
+export function normalizeTahawolRecord(rawRow: Record<string, any>): TahawolRecord {
+  const rawObj = rawRow && typeof rawRow === 'object' ? rawRow : {};
+  const nested = rawObj.data && typeof rawObj.data === 'object' ? rawObj.data : {};
+  const { data: _stripDeep, ...cleanNested } = nested as Record<string, any>;
+  const { data: _stripTop, ...topNoData } = rawObj as Record<string, any>;
+
+  const base: Record<string, any> =
+    Object.keys(cleanNested).length > 0
+      ? { ...topNoData, ...cleanNested }
+      : { ...topNoData };
+
+  const rawCode = String(
+    base['الكود'] || base.code || topNoData.code || topNoData.site_code || topNoData.id || ''
+  ).trim();
+  const cleanCode = rawCode.replace(/^DT-/i, '').trim();
+  const mergedTags = normalizeTahawolTags(
+    Array.isArray(topNoData.tags) && topNoData.tags.length > 0
+      ? topNoData.tags
+      : cleanNested.tags ?? topNoData.tags
+  );
+  const intVal = String(base['المسار الداخلى'] || base['المسار الداخلي'] || '').trim();
+  const isSpecial = Boolean(
+    topNoData.special_target ??
+    base.specialTarget ??
+    base.special_target ??
+    base['سبيشال تارجت'] ??
+    false
+  );
+
+  const normalized: Record<string, any> = {
+    ...base,
+    ...(cleanCode ? { 'الكود': cleanCode, code: cleanCode } : {}),
+    ...(intVal ? { 'المسار الداخلى': intVal, 'المسار الداخلي': intVal } : {}),
+    tags: mergedTags,
+    specialTarget: isSpecial,
+    special_target: isSpecial,
+    'سبيشال تارجت': isSpecial,
+    ...(topNoData.id ? { _id: String(topNoData.id) } : {}),
+    ...(topNoData.created_at ? { _createdAt: topNoData.created_at } : {}),
+    ...(topNoData.updated_at ? { _updatedAt: topNoData.updated_at } : {}),
+  };
+  delete normalized.data;
+  return normalized as TahawolRecord;
+}
+
+export async function persistTahawolRecord(
+  record: TahawolRecord,
+  onStateSync?: (records: TahawolRecord[]) => void
+): Promise<{ success: boolean; cloudSaved?: boolean; record?: TahawolRecord; error?: string }> {
+  try {
+    const { data: _stripIncomingNested, ...cleanIncoming } = record as any;
+    const rawCode = String(cleanIncoming['الكود'] || cleanIncoming.code || '').trim();
+    const code = rawCode.replace(/^DT-/i, '').trim();
+    if (!code) return { success: false, cloudSaved: false, error: 'كود الموقع مطلوب قبل الحفظ' };
+
+    const codeUpper = code.toUpperCase();
+    const now = new Date().toISOString();
+    const extVal = String(cleanIncoming['المسار الخارجي'] || '').trim();
+    const intVal = String(cleanIncoming['المسار الداخلى'] || cleanIncoming['المسار الداخلي'] || '').trim();
+    const overallStatus = computeTahawolOverallStatus(extVal, intVal);
+    const actor = getActiveActor();
+    const isSpecial = isWeSpecialTarget(cleanIncoming);
+    const normalizedTags = normalizeTahawolTags(cleanIncoming.tags);
+    const existingRowId = String(cleanIncoming._id || '').trim() || undefined;
+
+    const current = loadStoredTahawolRecords();
+    const idx = current.findIndex(
+      (r) => String(r['الكود'] || r.code || '').trim().toUpperCase() === codeUpper
+    );
+    const oldRec = idx >= 0 ? current[idx] : null;
+    const targetRowId = existingRowId || (oldRec?._id ? String(oldRec._id).trim() : undefined) || code;
+
+    const enriched: TahawolRecord = {
+      ...cleanIncoming,
+      'الكود': code,
+      code,
+      ...(intVal ? { 'المسار الداخلى': intVal, 'المسار الداخلي': intVal } : {}),
+      'الموقف العام': overallStatus,
+      specialTarget: isSpecial,
+      special_target: isSpecial,
+      'سبيشال تارجت': isSpecial,
+      tags: normalizedTags,
+      _id: targetRowId,
+      _createdAt: oldRec?._createdAt || cleanIncoming._createdAt || now,
+      _updatedAt: now,
+      _lastModifiedBy: actor.displayName,
+      _lastModifiedAt: now,
+    };
+
+    let updated: TahawolRecord[];
+    if (idx >= 0) {
+      updated = [...current];
+      updated[idx] = { ...updated[idx], ...enriched };
+    } else {
+      updated = [enriched, ...current];
+    }
+
+    saveStoredTahawolRecords(updated);
+    onStateSync?.(updated);
+
+    const TAHAWOL_RETURN_COLS = 'id, code, special_target, tags, data, created_at, updated_at';
+    const TAHAWOL_FALLBACK_RETURN_COLS = 'id, code, data, created_at, updated_at';
+
+    const updatePayloadWithCol = {
+      code,
+      special_target: isSpecial,
+      tags: normalizedTags,
+      data: enriched,
+      updated_at: now,
+    };
+    const updatePayloadFallback = {
+      code,
+      data: enriched,
+      updated_at: now,
+    };
+
+    const isMissingColumnError = (err: any): boolean => {
+      const c = String(err?.code || '').trim();
+      const msg = String(err?.message || '').toLowerCase();
+      return (
+        c === 'PGRST204' ||
+        c === '42703' ||
+        msg.includes('special_target') ||
+        msg.includes("'tags' column") ||
+        msg.includes('column "tags"')
+      );
+    };
+
+    const isMissingTableError = (err: any): boolean => {
+      const c = String(err?.code || '').trim();
+      const msg = String(err?.message || '').toLowerCase();
+      return c === 'PGRST205' || c === '42P01' || msg.includes('could not find the table');
+    };
+
+    let cloudSynced = false;
+    let confirmedRow: Record<string, any> | null = null;
+    let lastCloudError: any = null;
+    const isKnownExistingEdit = Boolean(oldRec || existingRowId);
+
+    clientLoop: for (const client of supabaseClients) {
+      if (getClientQuotaRestriction(client)) {
+        lastCloudError = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
+        continue;
+      }
+
+      for (const table of TAHAWOL_TABLE_CANDIDATES) {
+        if (isTableKnownMissing(client, table)) continue;
+        try {
+          const tryUpdateBy = async (col: 'id' | 'code', val: string) => {
+            let res = await client
+              .from(table)
+              .update(updatePayloadWithCol)
+              .eq(col, val)
+              .select(TAHAWOL_RETURN_COLS);
+
+            if (res.error && isMissingColumnError(res.error)) {
+              res = await client
+                .from(table)
+                .update(updatePayloadFallback)
+                .eq(col, val)
+                .select(TAHAWOL_FALLBACK_RETURN_COLS);
+            }
+            return res;
+          };
+
+          // A. Direct UPDATE by primary `id` then `code` first, confirming >= 1 returned row
+          const idToUpdate = targetRowId;
+          let updRes = await tryUpdateBy('id', idToUpdate);
+          if (updRes.error && isMissingTableError(updRes.error)) {
+            markTableMissing(client, table);
+            lastCloudError = updRes.error;
+            continue;
+          }
+          if (!updRes.error && Array.isArray(updRes.data) && updRes.data.length >= 1) {
+            cloudSynced = true;
+            confirmedRow = updRes.data[0];
+            break clientLoop;
+          }
+          if (updRes.error) {
+            if (isQuotaError(updRes.error)) markClientQuotaRestricted(client, updRes.error);
+            lastCloudError = updRes.error;
+          }
+
+          if (idToUpdate !== code) {
+            const byCodeRes = await tryUpdateBy('code', code);
+            if (!byCodeRes.error && Array.isArray(byCodeRes.data) && byCodeRes.data.length >= 1) {
+              cloudSynced = true;
+              confirmedRow = byCodeRes.data[0];
+              break clientLoop;
+            }
+            if (byCodeRes.error) lastCloudError = byCodeRes.error;
+          }
+
+          // B. Case-insensitive fallback if code casing differed in DB
+          const ilikeMatch = await client
+            .from(table)
+            .select('id, code')
+            .ilike('code', code)
+            .limit(1);
+          if (!ilikeMatch.error && Array.isArray(ilikeMatch.data) && ilikeMatch.data.length >= 1) {
+            const matchedId = String((ilikeMatch.data[0] as any).id || '').trim();
+            if (matchedId) {
+              const matchedUpd = await tryUpdateBy('id', matchedId);
+              if (!matchedUpd.error && Array.isArray(matchedUpd.data) && matchedUpd.data.length >= 1) {
+                cloudSynced = true;
+                confirmedRow = matchedUpd.data[0];
+                break clientLoop;
+              }
+              if (matchedUpd.error) lastCloudError = matchedUpd.error;
+            }
+          }
+
+          // C. INSERT / UPSERT when adding a new record OR promoting a local seed record not yet in DB
+          //    (If an error already occurred during UPDATE, e.g., RLS violation 42501 or quota block, abort cleanly)
+          const hasHardUpdateError = Boolean(
+            lastCloudError &&
+            !isMissingTableError(lastCloudError) &&
+            !isMissingColumnError(lastCloudError)
+          );
+          if (!hasHardUpdateError || !isKnownExistingEdit) {
+            const insertPayloadWithCol = {
+              id: targetRowId,
+              ...updatePayloadWithCol,
+              created_at: enriched._createdAt || now,
+            };
+            const insertPayloadFallback = {
+              id: targetRowId,
+              ...updatePayloadFallback,
+              created_at: enriched._createdAt || now,
+            };
+
+            let insRes = await client
+              .from(table)
+              .upsert(insertPayloadWithCol, { onConflict: 'id' })
+              .select(TAHAWOL_RETURN_COLS);
+
+            if (insRes.error && isMissingColumnError(insRes.error)) {
+              insRes = await client
+                .from(table)
+                .upsert(insertPayloadFallback, { onConflict: 'id' })
+                .select(TAHAWOL_FALLBACK_RETURN_COLS);
+            }
+
+            if (!insRes.error && Array.isArray(insRes.data) && insRes.data.length >= 1) {
+              cloudSynced = true;
+              confirmedRow = insRes.data[0];
+              break clientLoop;
+            }
+
+            if (insRes.error) {
+              if (isMissingTableError(insRes.error)) {
+                markTableMissing(client, table);
+              } else if (isQuotaError(insRes.error)) {
+                markClientQuotaRestricted(client, insRes.error);
+              }
+              lastCloudError = insRes.error;
+            }
+          }
+        } catch (err: any) {
+          lastCloudError = err;
+        }
+      }
+      if (cloudSynced) break;
+
+      // Live fallback on `we_records` ONLY if dedicated `tahawol_records` table was not available
+      if (isTableKnownMissing(client, 'tahawol_records')) {
+        try {
+          const dtSiteCode = `DT-${code}`;
+          const dtBasePayload = {
+            site_code: dtSiteCode,
+            'site code': dtSiteCode,
+            'Exc Sectores': enriched['قطاع التنفيذ'] || '',
+            'Sectores': enriched['رئاسة القطاعات'] || enriched['قطاع التنفيذ'] || '',
+            'Exc sector': enriched['قطاع التنفيذ'] || '',
+            'Sectore': enriched['رئاسة القطاعات'] || '',
+            'Site Status': enriched['التصنيف النهائي'] || 'جاري معاينة',
+            data: { ...enriched, company: 'Digital Transformation', tags: normalizedTags },
+            updated_at: now,
+          };
+          const dtPayloadWithTags = { ...dtBasePayload, tags: normalizedTags };
+
+          let updRes = await client
+            .from('we_records')
+            .update(dtPayloadWithTags)
+            .eq('site_code', dtSiteCode)
+            .select('id, site_code, data, created_at, updated_at');
+          if (updRes.error && isMissingColumnError(updRes.error)) {
+            updRes = await client
+              .from('we_records')
+              .update(dtBasePayload)
+              .eq('site_code', dtSiteCode)
+              .select('id, site_code, data, created_at, updated_at');
+          }
+          if (!updRes.error && updRes.data && updRes.data.length >= 1) {
+            cloudSynced = true;
+            confirmedRow = updRes.data[0];
+            break;
+          }
+
+          let insRes = await client
+            .from('we_records')
+            .insert([{ ...dtPayloadWithTags, created_at: enriched._createdAt || now }])
+            .select('id, site_code, data, created_at, updated_at');
+          if (insRes.error && isMissingColumnError(insRes.error)) {
+            insRes = await client
+              .from('we_records')
+              .insert([{ ...dtBasePayload, created_at: enriched._createdAt || now }])
+              .select('id, site_code, data, created_at, updated_at');
+          }
+          if (!insRes.error && insRes.data && insRes.data.length >= 1) {
+            cloudSynced = true;
+            confirmedRow = insRes.data[0];
+            break;
+          }
+          if (insRes.error) lastCloudError = insRes.error;
+        } catch (err: any) {
+          lastCloudError = err;
+        }
+      }
+    }
+
+    if (!cloudSynced || !confirmedRow) {
+      // Strict rollback so unpersisted edits never masquerade as saved
+      saveStoredTahawolRecords(current);
+      onStateSync?.(current);
+      console.error(`[Tahawol Supabase] Failed to persist site ${code}:`, lastCloudError);
+      return {
+        success: false,
+        cloudSaved: false,
+        error: formatSupabaseSaveError(
+          lastCloudError || {
+            message: `تعذر تأكيد حفظ مشروع التحول الرقمي (${code}) في قاعدة البيانات (0 صفوف محدّثة).`,
+          },
+          code
+        ),
+      };
+    }
+
+    const confirmedNormalized = normalizeTahawolRecord(confirmedRow);
+    const confirmedUpdated = updated.map((r) => {
+      const rCode = String(r['الكود'] || r.code || '').trim().toUpperCase();
+      return rCode === codeUpper ? { ...r, ...confirmedNormalized } : r;
+    });
+    saveStoredTahawolRecords(confirmedUpdated);
+    onStateSync?.(confirmedUpdated);
+    markSessionSynced('tahawol_records');
+    invalidateDuplicateCheckCache('التحول الرقمي', code);
+
+    logActivity({
+      actionType: oldRec ? 'تعديل موقع' : 'إضافة موقع',
+      module: 'التحول الرقمي',
+      siteCode: code,
+      details: buildRecordDiffSummary(oldRec, confirmedNormalized),
+    });
+
+    await removeCloudDeletedCode(code);
+    return { success: true, cloudSaved: true, record: confirmedNormalized };
+  } catch (err: any) {
+    return { success: false, cloudSaved: false, error: err?.message || 'فشل حفظ بيانات مشروع التحول الرقمي' };
+  }
+}
+
 export function useTahawolAPI() {
   const [tahawolRecords, setTahawolRecords] = useState<TahawolRecord[]>(() => loadStoredTahawolRecords());
   const [loading, setLoading] = useState(false);
@@ -423,182 +818,161 @@ export function useTahawolAPI() {
     const run = (async () => {
       setLoading(true);
       try {
-      const deletedCodes = await fetchCloudDeletedCodes();
+        const deletedCodes = await fetchCloudDeletedCodes();
 
-      let quotaErr: any = null;
-      for (const client of supabaseClients) {
-        if (getClientQuotaRestriction(client)) {
-          quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
-          break;
-        }
-        for (const table of TAHAWOL_TABLE_CANDIDATES) {
-          if (isTableKnownMissing(client, table)) continue;
-          try {
-            const cols =
-              table === 'tahawol_records'
-                ? 'id, code, special_target, tags, data, created_at, updated_at'
-                : 'id, code, data, created_at, updated_at';
-            const { data, error: sbError } = await client.from(table).select(cols).limit(5000);
-            if (sbError) {
-              const code = String(sbError?.code || '').trim();
-              const msg = String(sbError?.message || '').toLowerCase();
-              if (code === 'PGRST205' || code === '42P01' || msg.includes('could not find the table')) {
-                markTableMissing(client, table);
+        let quotaErr: any = null;
+        const baseMap = new Map<string, TahawolRecord>();
+        loadStoredTahawolRecords().forEach((r) => {
+          const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
+          if (c && !deletedCodes.has(c)) baseMap.set(c, r);
+        });
+        let fetchedFromCloud = false;
+
+        for (const client of supabaseClients) {
+          if (getClientQuotaRestriction(client)) {
+            quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
+            break;
+          }
+          for (const table of TAHAWOL_TABLE_CANDIDATES) {
+            if (isTableKnownMissing(client, table)) continue;
+            try {
+              const cols =
+                table === 'tahawol_records'
+                  ? 'id, code, special_target, tags, data, created_at, updated_at'
+                  : 'id, code, data, created_at, updated_at';
+              const { data, error: sbError } = await client
+                .from(table)
+                .select(cols)
+                .order('updated_at', { ascending: false })
+                .limit(5000);
+              if (sbError) {
+                const errCode = String(sbError?.code || '').trim();
+                const msg = String(sbError?.message || '').toLowerCase();
+                if (errCode === 'PGRST205' || errCode === '42P01' || msg.includes('could not find the table')) {
+                  markTableMissing(client, table);
+                }
+                if (isQuotaError(sbError)) {
+                  markClientQuotaRestricted(client, sbError);
+                  quotaErr = sbError;
+                  break;
+                }
+                continue;
               }
-              if (isQuotaError(sbError)) {
-                markClientQuotaRestricted(client, sbError);
-                quotaErr = sbError;
+              if (data && data.length > 0) {
+                fetchedFromCloud = true;
+                data.forEach((row: any) => {
+                  const normRow = normalizeTahawolRecord(row);
+                  const upper = String(normRow['الكود'] || normRow.code || '').trim().toUpperCase();
+                  if (upper && upper !== SYNC_DELETED_CODES_SITE_CODE && !deletedCodes.has(upper)) {
+                    const prev = baseMap.get(upper) || ({} as TahawolRecord);
+                    baseMap.set(upper, {
+                      ...prev,
+                      ...normRow,
+                      tags: normalizeTahawolTags(normRow.tags?.length ? normRow.tags : prev.tags),
+                    });
+                  }
+                });
                 break;
               }
-              continue;
+            } catch {
+              // try next candidate table
             }
-            if (data && data.length > 0) {
-              const baseMap = new Map<string, TahawolRecord>();
-              loadStoredTahawolRecords().forEach((r) => {
-                const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
-                if (c && !deletedCodes.has(c)) baseMap.set(c, r);
-              });
-              data.forEach((row: any) => {
-                const rowData = row.data && typeof row.data === 'object' ? row.data : row;
-                const code = String(row.code || row['الكود'] || rowData['الكود'] || row.id || '').trim().toUpperCase();
-                if (code && code !== SYNC_DELETED_CODES_SITE_CODE && !deletedCodes.has(code)) {
-                  const prev = baseMap.get(code) || ({} as TahawolRecord);
-                  const mergedTags = normalizeTahawolTags(
-                    Array.isArray(row.tags) && row.tags.length > 0
-                      ? row.tags
-                      : rowData.tags ?? row.tags ?? prev.tags
-                  );
-                  baseMap.set(code, {
-                    ...prev,
-                    ...rowData,
-                    'الكود': code,
-                    tags: mergedTags,
-                    ...(row.created_at ? { _createdAt: row.created_at } : {}),
-                    ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
-                  });
+          }
+          if (quotaErr || fetchedFromCloud) break;
+        }
+
+        if (quotaErr) {
+          setError(formatSupabaseSaveError(quotaErr));
+          const local = loadStoredTahawolRecords().filter((r) => {
+            const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
+            return !deletedCodes.has(c);
+          });
+          setTahawolRecords(local);
+          return;
+        }
+
+        // Also merge any legacy Digital Transformation rows persisted in Supabase `we_records` (`DT-*`)
+        for (const client of supabaseClients) {
+          if (getClientQuotaRestriction(client)) {
+            quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
+            break;
+          }
+          try {
+            let dtRows: any[] | null = null;
+            let dtErr: any = null;
+            const withTagsRes = await client
+              .from('we_records')
+              .select('id, site_code, tags, data, created_at, updated_at')
+              .ilike('site_code', 'DT-%')
+              .order('updated_at', { ascending: false })
+              .limit(5000);
+            if (!withTagsRes.error) {
+              dtRows = withTagsRes.data;
+            } else if (isQuotaError(withTagsRes.error)) {
+              markClientQuotaRestricted(client, withTagsRes.error);
+              quotaErr = withTagsRes.error;
+              break;
+            } else {
+              const fallbackRes = await client
+                .from('we_records')
+                .select('id, site_code, data, created_at, updated_at')
+                .ilike('site_code', 'DT-%')
+                .order('updated_at', { ascending: false })
+                .limit(5000);
+              dtRows = fallbackRes.data;
+              dtErr = fallbackRes.error;
+              if (dtErr && isQuotaError(dtErr)) {
+                markClientQuotaRestricted(client, dtErr);
+                quotaErr = dtErr;
+                break;
+              }
+            }
+            if (!dtErr && dtRows && dtRows.length > 0) {
+              fetchedFromCloud = true;
+              dtRows.forEach((row: any) => {
+                const normRow = normalizeTahawolRecord(row);
+                const upper = String(normRow['الكود'] || normRow.code || '').trim().toUpperCase();
+                if (upper && upper !== SYNC_DELETED_CODES_SITE_CODE && !deletedCodes.has(upper)) {
+                  const prev = baseMap.get(upper);
+                  const prevTs = Date.parse(String(prev?._updatedAt || '')) || 0;
+                  const rowTs = Date.parse(String(normRow._updatedAt || row.updated_at || '')) || 0;
+                  if (!prev || rowTs > prevTs) {
+                    baseMap.set(upper, {
+                      ...(prev || {}),
+                      ...normRow,
+                      tags: normalizeTahawolTags(normRow.tags?.length ? normRow.tags : prev?.tags),
+                    });
+                  }
                 }
               });
-              const merged = Array.from(baseMap.values()).filter((r) => {
-                const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
-                return !deletedCodes.has(c);
-              });
-              saveStoredTahawolRecords(merged);
-              setTahawolRecords(merged);
-              return;
             }
+            break;
           } catch {
-            // try next candidate table
+            // continue to next client
           }
         }
-        if (quotaErr) break;
-      }
 
-      if (quotaErr) {
-        setError(formatSupabaseSaveError(quotaErr));
-        const local = loadStoredTahawolRecords().filter((r) => {
+        if (quotaErr) {
+          setError(formatSupabaseSaveError(quotaErr));
+        } else {
+          setError(null);
+          markSessionSynced('tahawol_records');
+        }
+
+        const finalMerged = (fetchedFromCloud ? Array.from(baseMap.values()) : loadStoredTahawolRecords()).filter((r) => {
           const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
           return !deletedCodes.has(c);
         });
-        setTahawolRecords(local);
-        return;
-      }
-
-      // Also merge live Digital Transformation rows persisted in Supabase `we_records` (`DT-*`)
-      for (const client of supabaseClients) {
-        if (getClientQuotaRestriction(client)) {
-          quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
-          break;
+        if (fetchedFromCloud) {
+          saveStoredTahawolRecords(finalMerged);
         }
-        try {
-          // Try selecting physical `tags` column first, safely falling back if not yet migrated
-          let dtRows: any[] | null = null;
-          let dtErr: any = null;
-          const withTagsRes = await client
-            .from('we_records')
-            .select('id, site_code, tags, data, created_at, updated_at')
-            .ilike('site_code', 'DT-%')
-            .limit(5000);
-          if (!withTagsRes.error) {
-            dtRows = withTagsRes.data;
-          } else if (isQuotaError(withTagsRes.error)) {
-            markClientQuotaRestricted(client, withTagsRes.error);
-            quotaErr = withTagsRes.error;
-            break;
-          } else {
-            const fallbackRes = await client
-              .from('we_records')
-              .select('id, site_code, data, created_at, updated_at')
-              .ilike('site_code', 'DT-%')
-              .limit(5000);
-            dtRows = fallbackRes.data;
-            dtErr = fallbackRes.error;
-            if (dtErr && isQuotaError(dtErr)) {
-              markClientQuotaRestricted(client, dtErr);
-              quotaErr = dtErr;
-              break;
-            }
-          }
-          if (!dtErr && dtRows && dtRows.length > 0) {
-            const baseMap = new Map<string, TahawolRecord>();
-            loadStoredTahawolRecords().forEach((r) => {
-              const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
-              if (c && !deletedCodes.has(c)) baseMap.set(c, r);
-            });
-            dtRows.forEach((row: any) => {
-              const rowData = row.data && typeof row.data === 'object' ? row.data : {};
-              const rawCode = String(rowData['الكود'] || rowData.code || row.site_code || '').trim();
-              const cleanCode = rawCode.replace(/^DT-/i, '').trim();
-              const upper = cleanCode.toUpperCase();
-              if (upper && upper !== SYNC_DELETED_CODES_SITE_CODE && !deletedCodes.has(upper)) {
-                const prev = baseMap.get(upper) || ({} as TahawolRecord);
-                const mergedTags = normalizeTahawolTags(
-                  Array.isArray(row.tags) && row.tags.length > 0
-                    ? row.tags
-                    : rowData.tags ?? row.tags ?? prev.tags
-                );
-                baseMap.set(upper, {
-                  ...prev,
-                  ...rowData,
-                  'الكود': cleanCode,
-                  tags: mergedTags,
-                  _id: row.id || prev._id,
-                  ...(row.created_at ? { _createdAt: row.created_at } : {}),
-                  ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
-                });
-              }
-            });
-            const merged = Array.from(baseMap.values()).filter((r) => {
-              const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
-              return !deletedCodes.has(c);
-            });
-            saveStoredTahawolRecords(merged);
-            setTahawolRecords(merged);
-            markSessionSynced('tahawol_records');
-            return;
-          }
-        } catch {
-          // continue to next client
-        }
+        setTahawolRecords(finalMerged);
+      } catch (err: any) {
+        setError(err?.message || 'خطأ في تحميل بيانات التحول الرقمي');
+      } finally {
+        setLoading(false);
+        fetchInFlightRef.current = null;
       }
-
-      if (quotaErr) {
-        setError(formatSupabaseSaveError(quotaErr));
-      } else {
-        setError(null);
-        markSessionSynced('tahawol_records');
-      }
-
-      const local = loadStoredTahawolRecords().filter((r) => {
-        const c = String(r['الكود'] || r.code || '').trim().toUpperCase();
-        return !deletedCodes.has(c);
-      });
-      setTahawolRecords(local);
-    } catch (err: any) {
-      setError(err?.message || 'خطأ في تحميل بيانات التحول الرقمي');
-    } finally {
-      setLoading(false);
-      fetchInFlightRef.current = null;
-    }
     })();
 
     fetchInFlightRef.current = run;
@@ -636,161 +1010,16 @@ export function useTahawolAPI() {
     };
   }, [refetchTahawolRecords]);
 
-  const saveTahawolRecord = useCallback(async (record: TahawolRecord): Promise<{ success: boolean; error?: string }> => {
-    try {
-      const code = String(record['الكود'] || record.code || '').trim();
-      if (!code) return { success: false, error: 'كود الموقع مطلوب' };
-
-      const codeUpper = code.toUpperCase();
-      const now = new Date().toISOString();
-      const extVal = record['المسار الخارجي'] || '';
-      const intVal = record['المسار الداخلى'] || record['المسار الداخلي'] || '';
-      const overallStatus = computeTahawolOverallStatus(extVal, intVal);
-      const actor = getActiveActor();
-      const isSpecial = isWeSpecialTarget(record);
-      const normalizedTags = normalizeTahawolTags(record.tags);
-      const enriched: TahawolRecord = {
-        ...record,
-        'الكود': code,
-        'الموقف العام': overallStatus,
-        specialTarget: isSpecial,
-        special_target: isSpecial,
-        'سبيشال تارجت': isSpecial,
-        tags: normalizedTags,
-        _updatedAt: now,
-        _lastModifiedBy: actor.displayName,
-        _lastModifiedAt: now,
-      };
-
-      const current = loadStoredTahawolRecords();
-      const idx = current.findIndex((r) => String(r['الكود'] || r.code || '').trim().toUpperCase() === codeUpper);
-      const oldRec = idx >= 0 ? current[idx] : null;
-      let updated: TahawolRecord[];
-      if (idx >= 0) {
-        updated = [...current];
-        updated[idx] = { ...updated[idx], ...enriched };
-      } else {
-        enriched._createdAt = now;
-        updated = [enriched, ...current];
+  const saveTahawolRecord = useCallback(
+    async (record: TahawolRecord): Promise<{ success: boolean; cloudSaved?: boolean; record?: TahawolRecord; error?: string }> => {
+      const res = await persistTahawolRecord(record, setTahawolRecords);
+      if (res.success) {
+        void refetchTahawolRecords(true);
       }
-
-      saveStoredTahawolRecords(updated);
-      setTahawolRecords(updated);
-
-      logActivity({
-        actionType: oldRec ? 'تعديل موقع' : 'إضافة موقع',
-        module: 'التحول الرقمي',
-        siteCode: code,
-        details: buildRecordDiffSummary(oldRec, enriched),
-      });
-
-      const payloadWithCol = {
-        id: code,
-        code,
-        special_target: isSpecial,
-        tags: normalizedTags,
-        data: enriched,
-        updated_at: now,
-      };
-      const payloadFallback = {
-        id: code,
-        code,
-        data: enriched,
-        updated_at: now,
-      };
-
-      let cloudSynced = false;
-      let lastCloudError: any = null;
-      for (const client of supabaseClients) {
-        for (const table of TAHAWOL_TABLE_CANDIDATES) {
-          try {
-            const { error: upErr } = await client.from(table).upsert(payloadWithCol, { onConflict: 'id' });
-            if (!upErr) {
-              cloudSynced = true;
-              break;
-            }
-            if (upErr.code !== 'PGRST205') lastCloudError = upErr;
-            // Graceful fallback if physical `special_target` or `tags` column hasn't been added yet (still saved inside JSONB `data`)
-            const { error: fbErr } = await client.from(table).upsert(payloadFallback, { onConflict: 'id' });
-            if (!fbErr) {
-              cloudSynced = true;
-              break;
-            }
-            if (fbErr.code !== 'PGRST205') lastCloudError = fbErr;
-          } catch (err: any) {
-            lastCloudError = err;
-          }
-        }
-        if (cloudSynced) break;
-
-        // Live fallback on `we_records` (`site_code = 'DT-<code>'`, `company = 'Digital Transformation'`)
-        try {
-          const dtSiteCode = `DT-${code}`;
-          const dtBasePayload = {
-            site_code: dtSiteCode,
-            'site code': dtSiteCode,
-            'Exc Sectores': enriched['قطاع التنفيذ'] || '',
-            'Sectores': enriched['رئاسة القطاعات'] || enriched['قطاع التنفيذ'] || '',
-            'Exc sector': enriched['قطاع التنفيذ'] || '',
-            'Sectore': enriched['رئاسة القطاعات'] || '',
-            'Site Status': enriched['التصنيف النهائي'] || 'جاري معاينة',
-            data: { ...enriched, company: 'Digital Transformation', tags: normalizedTags },
-            updated_at: now,
-          };
-          const dtPayloadWithTags = { ...dtBasePayload, tags: normalizedTags };
-
-          let updRes = await client
-            .from('we_records')
-            .update(dtPayloadWithTags)
-            .eq('site_code', dtSiteCode)
-            .select('id');
-          if (updRes.error) {
-            updRes = await client
-              .from('we_records')
-              .update(dtBasePayload)
-              .eq('site_code', dtSiteCode)
-              .select('id');
-          }
-          if (!updRes.error && updRes.data && updRes.data.length > 0) {
-            cloudSynced = true;
-            break;
-          }
-
-          let insRes = await client
-            .from('we_records')
-            .insert([{ ...dtPayloadWithTags, created_at: enriched._createdAt || now }])
-            .select('id');
-          if (insRes.error) {
-            insRes = await client
-              .from('we_records')
-              .insert([{ ...dtBasePayload, created_at: enriched._createdAt || now }])
-              .select('id');
-          }
-          if (!insRes.error && insRes.data && insRes.data.length > 0) {
-            cloudSynced = true;
-            break;
-          }
-          if (insRes.error) lastCloudError = insRes.error;
-        } catch (err: any) {
-          lastCloudError = err;
-        }
-      }
-
-      if (!cloudSynced) {
-        saveStoredTahawolRecords(current);
-        setTahawolRecords(current);
-        return {
-          success: false,
-          error: formatSupabaseSaveError(lastCloudError || { message: 'تعذر حفظ مشروع التحول الرقمي في Supabase' }, code),
-        };
-      }
-
-      await removeCloudDeletedCode(code);
-      return { success: true };
-    } catch (err: any) {
-      return { success: false, error: err?.message || 'فشل حفظ بيانات مشروع التحول الرقمي' };
-    }
-  }, []);
+      return res;
+    },
+    [refetchTahawolRecords]
+  );
 
   const deleteTahawolRecord = useCallback(async (code: string): Promise<{ success: boolean; error?: string }> => {
     try {
@@ -935,53 +1164,94 @@ export function useTahawolAPI() {
         details: `إضافة جماعية عبر قالب الإكسيل (${toAppend.slice(0, 8).map((r) => r['الكود']).join(', ')}${toAppend.length > 8 ? '...' : ''})`,
       });
 
-      // Persist strictly append-only in batches of 25 into live Supabase (`we_records` with DT- prefix)
+      // Persist directly into primary `tahawol_records` table in batches of 25 (with `we_records` fallback)
       const BATCH_SIZE = 25;
       let anyCloudInserted = false;
       let lastBulkError: any = null;
       for (const client of supabaseClients) {
+        if (getClientQuotaRestriction(client)) continue;
         let clientInserted = false;
-        try {
-          const dtRows = toAppend.map((rec) => {
-            const code = rec['الكود'];
-            const dtSiteCode = `DT-${code}`;
-            const rowId =
-              typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-                ? crypto.randomUUID()
-                : `dt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-            return {
-              id: rowId,
-              site_code: dtSiteCode,
-              'site code': dtSiteCode,
-              'Exc Sectores': rec['قطاع التنفيذ'] || '',
-              'Sectores': rec['رئاسة القطاعات'] || rec['قطاع التنفيذ'] || '',
-              'Exc sector': rec['قطاع التنفيذ'] || '',
-              'Sectore': rec['رئاسة القطاعات'] || '',
-              'Site Status': rec['التصنيف النهائي'] || 'جاري معاينة',
-              data: { ...rec, company: 'Digital Transformation' },
-              created_at: rec._createdAt || now,
-              updated_at: now,
-            };
-          });
+        if (!isTableKnownMissing(client, 'tahawol_records')) {
+          try {
+            const tahawolRows = toAppend.map((rec) => {
+              const code = rec['الكود'];
+              return {
+                id: code,
+                code,
+                special_target: Boolean(rec.specialTarget || rec.special_target),
+                tags: normalizeTahawolTags(rec.tags),
+                data: rec,
+                created_at: rec._createdAt || now,
+                updated_at: now,
+              };
+            });
 
-          let batchSuccess = true;
-          for (let i = 0; i < dtRows.length; i += BATCH_SIZE) {
-            const batch = dtRows.slice(i, i + BATCH_SIZE);
-            const { error: insErr } = await client.from('we_records').insert(batch);
-            if (insErr) {
-              lastBulkError = insErr;
-              batchSuccess = false;
-              break;
+            let batchSuccess = true;
+            for (let i = 0; i < tahawolRows.length; i += BATCH_SIZE) {
+              const batch = tahawolRows.slice(i, i + BATCH_SIZE);
+              const { data: upData, error: upErr } = await client
+                .from('tahawol_records')
+                .upsert(batch, { onConflict: 'id' })
+                .select('id');
+              if (upErr || !upData || upData.length === 0) {
+                lastBulkError = upErr || { message: 'لم تؤكد قاعدة البيانات حفظ الدفعة في tahawol_records' };
+                batchSuccess = false;
+                break;
+              }
             }
+            if (batchSuccess) {
+              clientInserted = true;
+              anyCloudInserted = true;
+            }
+          } catch (err: any) {
+            lastBulkError = err;
           }
-          if (batchSuccess) {
-            clientInserted = true;
-            anyCloudInserted = true;
-          }
-        } catch (err: any) {
-          lastBulkError = err;
         }
         if (clientInserted) break;
+
+        if (isTableKnownMissing(client, 'tahawol_records')) {
+          try {
+            const dtRows = toAppend.map((rec) => {
+              const code = rec['الكود'];
+              const dtSiteCode = `DT-${code}`;
+              const rowId =
+                typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+                  ? crypto.randomUUID()
+                  : `dt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+              return {
+                id: rowId,
+                site_code: dtSiteCode,
+                'site code': dtSiteCode,
+                'Exc Sectores': rec['قطاع التنفيذ'] || '',
+                'Sectores': rec['رئاسة القطاعات'] || rec['قطاع التنفيذ'] || '',
+                'Exc sector': rec['قطاع التنفيذ'] || '',
+                'Sectore': rec['رئاسة القطاعات'] || '',
+                'Site Status': rec['التصنيف النهائي'] || 'جاري معاينة',
+                data: { ...rec, company: 'Digital Transformation' },
+                created_at: rec._createdAt || now,
+                updated_at: now,
+              };
+            });
+
+            let batchSuccess = true;
+            for (let i = 0; i < dtRows.length; i += BATCH_SIZE) {
+              const batch = dtRows.slice(i, i + BATCH_SIZE);
+              const { data: insData, error: insErr } = await client.from('we_records').insert(batch).select('id');
+              if (insErr || !insData || insData.length === 0) {
+                lastBulkError = insErr || { message: 'لم تؤكد قاعدة البيانات إدراج الدفعة' };
+                batchSuccess = false;
+                break;
+              }
+            }
+            if (batchSuccess) {
+              clientInserted = true;
+              anyCloudInserted = true;
+            }
+          } catch (err: any) {
+            lastBulkError = err;
+          }
+          if (clientInserted) break;
+        }
       }
 
       if (!anyCloudInserted) {
@@ -996,6 +1266,8 @@ export function useTahawolAPI() {
       for (const rec of toAppend) {
         await removeCloudDeletedCode(rec['الكود']);
       }
+      markSessionSynced('tahawol_records');
+      invalidateDuplicateCheckCache('التحول الرقمي');
 
       return { success: true, insertedCount: toAppend.length };
     } catch (err: any) {
@@ -1024,10 +1296,8 @@ export function useTahawolAPI() {
       const now = new Date().toISOString();
       const actor = getActiveActor();
       const tagLower = cleanTag.toLowerCase();
-      const current = loadStoredTahawolRecords();
-      const modifiedRecords: TahawolRecord[] = [];
-
-      const updated = current.map((rec) => {
+      const previousRecords = loadStoredTahawolRecords();
+      const updated = previousRecords.map((rec) => {
         const code = String(rec['الكود'] || rec.code || '').trim();
         const codeUpper = code.toUpperCase();
         if (!targetCodes.has(codeUpper) && !targetCodes.has(`DT-${codeUpper}`)) {
@@ -1060,42 +1330,60 @@ export function useTahawolAPI() {
       saveStoredTahawolRecords(updated);
       setTahawolRecords(updated);
 
-      logActivity({
-        actionType: 'تعديل موقع',
-        module: 'التحول الرقمي',
-        siteCode: `${modifiedRecords.length} موقع`,
-        details: `${action === 'add' ? 'إسناد' : 'إزالة'} الوسم "${cleanTag}" لعدد ${modifiedRecords.length} موقع (${modifiedRecords.slice(0, 8).map((r) => r['الكود']).join(', ')}${modifiedRecords.length > 8 ? '...' : ''})`,
-      });
-
-      // Persist updated records to live Supabase in parallel chunks
+      // Persist updated records to live Supabase in parallel chunks with verified row checks
       const CHUNK_SIZE = 10;
+      const syncFailures: string[] = [];
+      let lastDbError = '';
+
       for (let i = 0; i < modifiedRecords.length; i += CHUNK_SIZE) {
         const chunk = modifiedRecords.slice(i, i + CHUNK_SIZE);
         await Promise.all(
           chunk.map(async (rec) => {
-            const code = String(rec['الكود'] || rec.code || '').trim();
+            const { data: _nestedData, ...cleanRec } = rec as any;
+            const rowId = String(rec._id || rec['الكود'] || rec.code || '').trim();
+            const code = String(rec['الكود'] || rec.code || rowId).trim();
             const normalizedTags = normalizeTahawolTags(rec.tags);
             const dtSiteCode = `DT-${code}`;
+            let synced = false;
+
             for (const client of supabaseClients) {
-              let synced = false;
               for (const table of TAHAWOL_TABLE_CANDIDATES) {
                 try {
-                  const { error: upErr } = await client
+                  let res = await client
                     .from(table)
-                    .upsert({ id: code, code, tags: normalizedTags, data: rec, updated_at: now }, { onConflict: 'id' });
-                  if (!upErr) {
+                    .update({ tags: normalizedTags, data: cleanRec, updated_at: now })
+                    .eq('id', rowId)
+                    .select('id');
+                  if (res.error) {
+                    res = await client
+                      .from(table)
+                      .update({ data: cleanRec, updated_at: now })
+                      .eq('id', rowId)
+                      .select('id');
+                  }
+                  if (!res.error && res.data && res.data.length > 0) {
                     synced = true;
                     break;
                   }
-                  const { error: fbErr } = await client
+
+                  let upRes = await client
                     .from(table)
-                    .upsert({ id: code, code, data: rec, updated_at: now }, { onConflict: 'id' });
-                  if (!fbErr) {
+                    .upsert({ id: rowId || code, code, tags: normalizedTags, data: cleanRec, updated_at: now }, { onConflict: 'id' })
+                    .select('id');
+                  if (upRes.error) {
+                    lastDbError = upRes.error.message || lastDbError;
+                    upRes = await client
+                      .from(table)
+                      .upsert({ id: rowId || code, code, data: cleanRec, updated_at: now }, { onConflict: 'id' })
+                      .select('id');
+                  }
+                  if (!upRes.error && upRes.data && upRes.data.length > 0) {
                     synced = true;
                     break;
                   }
-                } catch {
-                  // try next
+                  if (upRes.error) lastDbError = upRes.error.message || lastDbError;
+                } catch (err: any) {
+                  lastDbError = err?.message || lastDbError;
                 }
               }
               if (synced) break;
@@ -1109,7 +1397,7 @@ export function useTahawolAPI() {
                   'Exc sector': rec['قطاع التنفيذ'] || '',
                   'Sectore': rec['رئاسة القطاعات'] || '',
                   'Site Status': rec['التصنيف النهائي'] || 'جاري معاينة',
-                  data: { ...rec, company: 'Digital Transformation', tags: normalizedTags },
+                  data: { ...cleanRec, company: 'Digital Transformation', tags: normalizedTags },
                   updated_at: now,
                 };
                 const dtWithTags = { ...dtBasePayload, tags: normalizedTags };
@@ -1131,23 +1419,48 @@ export function useTahawolAPI() {
                 }
                 let insRes = await client
                   .from('we_records')
-                  .insert([{ ...dtWithTags, created_at: rec._createdAt || now }]);
+                  .insert([{ ...dtWithTags, created_at: rec._createdAt || now }])
+                  .select('id');
                 if (insRes.error) {
+                  lastDbError = insRes.error.message || lastDbError;
                   insRes = await client
                     .from('we_records')
-                    .insert([{ ...dtBasePayload, created_at: rec._createdAt || now }]);
+                    .insert([{ ...dtBasePayload, created_at: rec._createdAt || now }])
+                    .select('id');
                 }
-                if (!insRes.error) {
+                if (!insRes.error && insRes.data && insRes.data.length > 0) {
                   synced = true;
                   break;
                 }
-              } catch {
-                // continue
+                if (insRes.error) lastDbError = insRes.error.message || lastDbError;
+              } catch (err: any) {
+                lastDbError = err?.message || lastDbError;
               }
+            }
+
+            if (!synced) {
+              syncFailures.push(code || rowId);
             }
           })
         );
       }
+
+      if (syncFailures.length > 0) {
+        saveStoredTahawolRecords(previousRecords);
+        setTahawolRecords(previousRecords);
+        return {
+          success: false,
+          error: `تعذر تثبيت تحديث الوسوم في قاعدة البيانات (${syncFailures.length} موقع)${lastDbError ? `: ${lastDbError}` : ''}`,
+        };
+      }
+
+      markSessionSynced('tahawol_records');
+      logActivity({
+        actionType: 'تعديل موقع',
+        module: 'التحول الرقمي',
+        siteCode: `${modifiedRecords.length} موقع`,
+        details: `${action === 'add' ? 'إسناد' : 'إزالة'} الوسم "${cleanTag}" لعدد ${modifiedRecords.length} موقع (${modifiedRecords.slice(0, 8).map((r) => r['الكود']).join(', ')}${modifiedRecords.length > 8 ? '...' : ''})`,
+      });
 
       return { success: true, count: modifiedRecords.length };
     } catch (err: any) {
