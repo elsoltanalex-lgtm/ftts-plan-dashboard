@@ -27,7 +27,8 @@ import {
 import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
 import { getLastModifiedInfoForSite } from '../utils/auditService';
-import { getSiteProofDocument, getSiteDocumentMetadataOnly, openProofDocumentInNewTab, type ProofDocumentInfo } from '../utils/proofDocument';
+import { getSiteProofDocument, getSiteStalledProofDocument, getSiteDocumentMetadataOnly, openProofDocumentInNewTab, type ProofDocumentInfo } from '../utils/proofDocument';
+import { requiresStalledPermitProof } from '../utils/stalledProofValidation';
 import { ProofDocumentModal } from './ProofDocumentModal';
 import { isRecordInSector } from '../utils/sectorPermissions';
 import { isWeSpecialTarget } from '../utils/specialTarget';
@@ -87,6 +88,7 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
     doc: ProofDocumentInfo;
     siteCode: string;
     siteName?: string;
+    title?: string;
   } | null>(null);
   const pageSize = 8;
 
@@ -720,27 +722,58 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                         {/* إجراءات التحكم بجانب كل موقع */}
                         <td className="py-2.5 px-3 text-center bg-slate-50/70 border-l border-r border-slate-200">
                           {(() => {
-                            const proofDoc = getSiteProofDocument(site);
+                            const isPermitStalledSite = requiresStalledPermitProof(
+                              site.classification || site.status,
+                              site.obstacleReason || site.obstacleType,
+                              site
+                            );
+                            const proofDoc = isPermitStalledSite
+                              ? getSiteStalledProofDocument(site)
+                              : getSiteProofDocument(site);
                             const orangeMetaOnly = !proofDoc && site.company === 'Orange' ? getSiteDocumentMetadataOnly(site) : null;
                             return (
                               <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                                {/* 0. زر عرض مستند إثبات الموقف (متاح لجميع المستخدمين عند وجود مرفق) */}
+                                {/* 0. زر عرض مستند إثبات الموقف / مستند إثبات التعذر */}
                                 {proofDoc ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPreviewDoc({
-                                        doc: proofDoc,
-                                        siteCode: String(site.siteCode || ''),
-                                        siteName: String(site.siteName || ''),
-                                      })
-                                    }
-                                    className="px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-all cursor-pointer flex items-center gap-1 shadow-xs hover:shadow-emerald-600/25 active:scale-95 whitespace-nowrap"
-                                    title={`عرض المستند: ${proofDoc.name}`}
-                                  >
-                                    <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
-                                    <span>عرض المستند</span>
-                                  </button>
+                                  <div className="inline-flex items-center gap-1 flex-wrap justify-center">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewDoc({
+                                          doc: proofDoc,
+                                          siteCode: String(site.siteCode || ''),
+                                          siteName: String(site.siteName || ''),
+                                          title: isPermitStalledSite ? 'مستند إثبات التعذر' : undefined,
+                                        })
+                                      }
+                                      className={`px-2.5 py-1.5 text-xs font-bold text-white rounded-lg transition-all cursor-pointer flex items-center gap-1 shadow-xs active:scale-95 whitespace-nowrap ${
+                                        isPermitStalledSite
+                                          ? 'bg-rose-600 hover:bg-rose-700 hover:shadow-rose-600/25'
+                                          : 'bg-emerald-600 hover:bg-emerald-700 hover:shadow-emerald-600/25'
+                                      }`}
+                                      title={`${isPermitStalledSite ? 'مستند إثبات التعذر' : 'عرض المستند'}: ${proofDoc.name}`}
+                                    >
+                                      <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+                                      <span>{isPermitStalledSite ? 'مستند إثبات التعذر' : 'عرض المستند'}</span>
+                                    </button>
+                                    {isPermitStalledSite && (
+                                      <a
+                                        href={proofDoc.url}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={(e) => {
+                                          if (proofDoc.isDataUrl) {
+                                            e.preventDefault();
+                                            openProofDocumentInNewTab(proofDoc);
+                                          }
+                                        }}
+                                        className="px-2 py-1 text-[10px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-lg transition whitespace-nowrap"
+                                        title={`فتح مستند إثبات التعذر في نافذة جديدة (${proofDoc.name})`}
+                                      >
+                                        فتح ↗
+                                      </a>
+                                    )}
+                                  </div>
                                 ) : orangeMetaOnly ? (
                                   <button
                                     type="button"
@@ -876,6 +909,36 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                     <div><strong className="text-slate-600">موقف المرفقات:</strong> <span className="font-semibold text-emerald-700">{raw['موقف المرفقات'] || site.documentStatus}</span></div>
                                     <div><strong className="text-slate-600">إحداثيات:</strong> {raw['احدثيات خط العرض'] || 'N/A'}, {raw['احدثيات خط الطول'] || 'N/A'}</div>
                                     <div><strong className="text-slate-600">إجمالي التكلفة:</strong> {raw['اجمالي تكلفة الموقع'] || '0'}</div>
+                                    {(() => {
+                                      const orgStalled = requiresStalledPermitProof(
+                                        raw['التصنيف (مدني)'] || site.classification,
+                                        raw['نوع المعوق المدني'] || site.obstacleReason,
+                                        site
+                                      );
+                                      const orgDoc = orgStalled ? getSiteStalledProofDocument(site) : getSiteProofDocument(site);
+                                      if (!orgDoc) return null;
+                                      return (
+                                        <div className="pt-1 flex items-center gap-1.5 flex-wrap">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setPreviewDoc({
+                                                doc: orgDoc,
+                                                siteCode: String(site.siteCode || ''),
+                                                siteName: String(site.siteName || ''),
+                                                title: orgStalled ? 'مستند إثبات التعذر' : undefined,
+                                              })
+                                            }
+                                            className={`px-2 py-0.5 text-white rounded text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 ${
+                                              orgStalled ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
+                                            }`}
+                                          >
+                                            <FileCheck2 className="w-3 h-3 shrink-0" />
+                                            <span>{orgStalled ? 'مستند إثبات التعذر' : 'معاينة المستند'}</span>
+                                          </button>
+                                        </div>
+                                      );
+                                    })()}
                                   </div>
                                 </div>
                               </div>
@@ -973,11 +1036,20 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                     <div><strong className="text-slate-600">ملحوظة عدم الانتهاء:</strong> {raw['ملحوظه في حاله عدم الانتهاء'] || 'لا يوجد'}</div>
                                     <div><strong className="text-slate-600">مدير الإدارة:</strong> {raw['اسم ورقم تليفون مدير الادارة'] || 'غير مسجل'}</div>
                                     {(() => {
-                                      const etahaProof = getSiteProofDocument(site);
+                                      const isEtahaStalledPermit = requiresStalledPermitProof(
+                                        raw['التصنيف'] || site.classification,
+                                        raw['سبب المعوق او التعذر'] || site.obstacleReason,
+                                        site
+                                      );
+                                      const etahaProof = isEtahaStalledPermit
+                                        ? getSiteStalledProofDocument(site)
+                                        : getSiteProofDocument(site);
                                       if (!etahaProof) return null;
                                       return (
                                         <div className="pt-1 flex items-center gap-1.5 flex-wrap">
-                                          <strong className="text-slate-600">المرفق:</strong>
+                                          <strong className="text-slate-600">
+                                            {isEtahaStalledPermit ? 'مستند إثبات التعذر:' : 'المرفق:'}
+                                          </strong>
                                           <button
                                             type="button"
                                             onClick={() =>
@@ -985,12 +1057,23 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                                 doc: etahaProof,
                                                 siteCode: String(site.siteCode || ''),
                                                 siteName: String(site.siteName || ''),
+                                                title: isEtahaStalledPermit ? 'مستند إثبات التعذر' : undefined,
                                               })
                                             }
-                                            className="px-2 py-0.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                                            className={`px-2 py-0.5 text-white rounded text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 ${
+                                              isEtahaStalledPermit
+                                                ? 'bg-rose-600 hover:bg-rose-700'
+                                                : 'bg-emerald-600 hover:bg-emerald-700'
+                                            }`}
                                           >
                                             <FileCheck2 className="w-3 h-3 shrink-0" />
-                                            <span>{etahaProof.isPdf ? 'معاينة PDF' : 'معاينة الصورة'}</span>
+                                            <span>
+                                              {isEtahaStalledPermit
+                                                ? 'مستند إثبات التعذر'
+                                                : etahaProof.isPdf
+                                                  ? 'معاينة PDF'
+                                                  : 'معاينة الصورة'}
+                                            </span>
                                           </button>
                                           <button
                                             type="button"
@@ -1166,6 +1249,7 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
         document={previewDoc?.doc || null}
         siteCode={previewDoc?.siteCode}
         siteName={previewDoc?.siteName}
+        title={previewDoc?.title}
       />
     </div>
   );

@@ -23,6 +23,7 @@ interface ProofDocumentModalProps {
   document: ProofDocumentInfo | null;
   siteCode?: string;
   siteName?: string;
+  title?: string;
 }
 
 export const ProofDocumentModal: React.FC<ProofDocumentModalProps> = ({
@@ -31,6 +32,7 @@ export const ProofDocumentModal: React.FC<ProofDocumentModalProps> = ({
   document: doc,
   siteCode,
   siteName,
+  title,
 }) => {
   const [previewSrc, setPreviewSrc] = useState<string>('');
 
@@ -74,7 +76,7 @@ export const ProofDocumentModal: React.FC<ProofDocumentModalProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-extrabold truncate flex items-center gap-2">
-                <span>مستند إثبات الموقف</span>
+                <span>{title || 'مستند إثبات الموقف'}</span>
                 {siteCode && (
                   <span className="font-mono text-xs px-2 py-0.5 rounded bg-white/15 text-sky-200">
                     {siteCode}

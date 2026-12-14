@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { validateStalledProofFile } from '../utils/stalledProofValidation';
 
 export const DEFAULT_SUPABASE_TIMEOUT_MS = 12_000;
 
@@ -221,9 +222,9 @@ export async function awaitUploadWithGrace(
   }
 }
 
-async function fileToBase64(file: File): Promise<string> {
-  if (typeof file.arrayBuffer === 'function') {
-    const buffer = await file.arrayBuffer();
+async function blobToBase64(blob: Blob): Promise<string> {
+  if (typeof blob.arrayBuffer === 'function') {
+    const buffer = await blob.arrayBuffer();
     const bytes = new Uint8Array(buffer);
     let binary = '';
     const chunk = 0x8000;
@@ -239,36 +240,48 @@ async function fileToBase64(file: File): Promise<string> {
       resolve(dataUrl.replace(/^data:[^;]*;base64,/, ''));
     };
     reader.onerror = reject;
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(blob);
   });
 }
 
 const MAX_JSON_UPLOAD_BYTES = 3.2 * 1024 * 1024;
 
-export async function uploadPdfToGoogleDrive(
+export async function uploadDocumentToGoogleDrive(
   file: File,
   folder = 'documents',
   endpoint = '/api/drive/upload'
 ): Promise<UploadAttachmentResult> {
   try {
-    const useJsonEnvelope = file.size <= MAX_JSON_UPLOAD_BYTES;
+    let uploadTarget: Blob = file;
+    let effectiveMime = file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream');
+
+    // Keep oversized camera photos safely under Vercel & Apps Script JSON payload limits
+    if (effectiveMime.startsWith('image/') && file.size > MAX_JSON_UPLOAD_BYTES) {
+      const compressed = await compressImageForUpload(file, 1600, 0.82);
+      if (compressed.uploadTarget && compressed.uploadTarget.size < file.size) {
+        uploadTarget = compressed.uploadTarget;
+        effectiveMime = compressed.contentType || effectiveMime;
+      }
+    }
+
+    const useJsonEnvelope = uploadTarget.size <= MAX_JSON_UPLOAD_BYTES;
     const headers: Record<string, string> = {
       'X-File-Name': encodeURIComponent(file.name),
-      'X-Mime-Type': file.type || 'application/pdf',
+      'X-Mime-Type': effectiveMime,
       'X-Drive-Folder-Label': folder,
     };
     let body: BodyInit;
     if (useJsonEnvelope) {
       headers['Content-Type'] = 'application/json';
-      const base64 = await fileToBase64(file);
+      const base64 = await blobToBase64(uploadTarget);
       body = JSON.stringify({
         fileName: file.name,
-        mimeType: file.type || 'application/pdf',
+        mimeType: effectiveMime,
         base64,
       });
     } else {
-      headers['Content-Type'] = file.type || 'application/pdf';
-      body = file;
+      headers['Content-Type'] = effectiveMime;
+      body = uploadTarget;
     }
 
     const response = await fetchWithTimeout(
@@ -287,10 +300,10 @@ export async function uploadPdfToGoogleDrive(
         success: false,
         fileName: file.name,
         fileSize: file.size,
-        fileType: file.type || 'application/pdf',
+        fileType: effectiveMime,
         error:
           payload?.error ||
-          `تعذر رفع ملف الـ PDF (${file.name}) إلى Google Drive (HTTP ${response.status}).`,
+          `تعذر رفع الملف (${file.name}) إلى Google Drive (HTTP ${response.status}).`,
       };
     }
 
@@ -308,18 +321,48 @@ export async function uploadPdfToGoogleDrive(
         payload.downloadUrl || `https://drive.google.com/uc?export=download&id=${payload.fileId}`,
       storageProvider: 'google-drive',
       fileName: file.name,
-      fileSize: file.size,
-      fileType: payload.mimeType || file.type || 'application/pdf',
+      fileSize: uploadTarget.size,
+      fileType: payload.mimeType || effectiveMime,
     };
   } catch (err: any) {
     return {
       success: false,
       fileName: file.name,
       fileSize: file.size,
-      fileType: file.type || 'application/pdf',
+      fileType: file.type || 'application/octet-stream',
       error: err?.message || `تعذر الاتصال بخدمة رفع Google Drive للملف (${file.name}).`,
     };
   }
+}
+
+export async function uploadPdfToGoogleDrive(
+  file: File,
+  folder = 'documents',
+  endpoint = '/api/drive/upload'
+): Promise<UploadAttachmentResult> {
+  return uploadDocumentToGoogleDrive(file, folder, endpoint);
+}
+
+/**
+ * Validates and uploads a mandatory permit-stalled proof file (PDF or Image) directly
+ * through /api/drive/upload (Google Apps Script Web App bridge).
+ */
+export async function uploadStalledProofAttachment(
+  file: File,
+  folder = 'documents',
+  endpoint = '/api/drive/upload'
+): Promise<UploadAttachmentResult> {
+  const validation = validateStalledProofFile(file);
+  if (!validation.valid) {
+    return {
+      success: false,
+      fileName: file?.name,
+      fileSize: file?.size,
+      fileType: file?.type,
+      error: validation.error,
+    };
+  }
+  return uploadDocumentToGoogleDrive(file, folder, endpoint);
 }
 
 /**

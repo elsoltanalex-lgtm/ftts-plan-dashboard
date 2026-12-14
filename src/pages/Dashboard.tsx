@@ -273,9 +273,9 @@ function mapWeRecordToSiteRecord(r: WeRecord, index = 0): SiteRecord {
     responsibility: String(r['مسئولية التنفيذ'] || 'WE').trim(),
     lat: r['NLatitude'] || '',
     lng: r['NLongitude'] || '',
-    documentUrl: r.documentUrl || (r as any).attachmentUrl || '',
-    attachmentUrl: (r as any).attachmentUrl || r.documentUrl || '',
-    documentName: r['المستند'] || '',
+    documentUrl: (r as any).stalledProofUrl || r.documentUrl || (r as any).attachmentUrl || '',
+    attachmentUrl: (r as any).attachmentUrl || r.documentUrl || (r as any).stalledProofUrl || '',
+    documentName: (r as any).stalledProofName || r['المستند'] || '',
     specialTarget: isWeSpecialTarget(r),
     special_target: isWeSpecialTarget(r),
     rawRecord: (() => {
@@ -3190,9 +3190,9 @@ export const Dashboard: React.FC = () => {
                   'تاريخ التسليم': weRaw?.['تاريخ التسليم'] || matched.deliveryDate || '',
                   'التاريخ الفعلى للانتهاء': weRaw?.['التاريخ الفعلى للانتهاء'] || weRaw?.['تاريخ التسليم'] || matched.deliveryDate || '',
                   'الملاحظات': weRaw?.['الملاحظات'] || matched.notes || '',
-                  'المستند': weRaw?.['المستند'] || matched.documentName || '',
-                  documentUrl: weRaw?.documentUrl || matched.documentUrl || '',
-                  attachmentUrl: weRaw?.attachmentUrl || matched.attachmentUrl || weRaw?.documentUrl || matched.documentUrl || '',
+                  'المستند': weRaw?.['المستند'] || (weRaw as any)?.stalledProofName || matched.documentName || '',
+                  documentUrl: (weRaw as any)?.stalledProofUrl || weRaw?.documentUrl || matched.documentUrl || '',
+                  attachmentUrl: weRaw?.attachmentUrl || matched.attachmentUrl || weRaw?.documentUrl || (weRaw as any)?.stalledProofUrl || matched.documentUrl || '',
                   _id: weRaw?._id || matched.id || '',
                 });
               } else {

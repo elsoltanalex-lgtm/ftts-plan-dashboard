@@ -12,7 +12,20 @@ import {
   normalizeOrangeClassification,
 } from '../types/orange';
 import { isDocumentRequired } from '../config/fieldConfig';
-import { uploadAttachment, awaitUploadWithGrace, type UploadAttachmentResult } from '../lib/supabase';
+import {
+  uploadAttachment,
+  uploadStalledProofAttachment,
+  awaitUploadWithGrace,
+  type UploadAttachmentResult,
+} from '../lib/supabase';
+import {
+  STALLED_PROOF_REQUIRED_ERROR,
+  hasValidStalledProofAttachment,
+  requiresStalledPermitProof,
+  resolveStalledProofName,
+  resolveStalledProofUrl,
+} from '../utils/stalledProofValidation';
+import { StalledPermitProofSection } from './StalledPermitProofSection';
 import {
   findDuplicateInLocalSites,
   checkDuplicateSiteInSupabase,
@@ -89,7 +102,12 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
   const [attachmentWarning, setAttachmentWarning] = useState('');
+  const [pendingStalledFile, setPendingStalledFile] = useState<File | null>(null);
+  const [uploadingStalledProof, setUploadingStalledProof] = useState(false);
+  const [stalledProofUploadFailed, setStalledProofUploadFailed] = useState(false);
   const uploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
+  const stalledUploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
+  const stalledUploadSeqRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const sitesDataRef = useRef(sitesData);
   sitesDataRef.current = sitesData;
@@ -191,6 +209,113 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   const isDocRequired = useMemo(() => {
     return isDocumentRequired(formData['التصنيف (مدني)'] || currentClassification);
   }, [formData, currentClassification]);
+
+  const isPermitStalledProofRequired = useMemo(() => {
+    return requiresStalledPermitProof(
+      formData['التصنيف (مدني)'] || currentClassification,
+      formData['نوع المعوق المدني'] || formData['اسباب التعذر'] || formData['اسباب التعّذر']
+    );
+  }, [formData, currentClassification]);
+
+  const handleStalledProofFileSelect = (file: File) => {
+    const seq = ++stalledUploadSeqRef.current;
+    const fileLabel = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+    setPendingStalledFile(file);
+    setUploadingStalledProof(true);
+    setStalledProofUploadFailed(false);
+    setAttachmentWarning('');
+
+    setFormData((prev) => ({
+      ...prev,
+      stalledProofName: fileLabel,
+      stalledProofUrl: '',
+      stalledProofDriveFileId: '',
+      المستند: fileLabel,
+      documentUrl: '',
+      attachmentUrl: '',
+      driveFileId: '',
+      'موقف المرفقات': 'تم الارفاق',
+    }));
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next.stalledProof;
+      delete next._general;
+      return next;
+    });
+
+    stalledUploadPromiseRef.current = uploadStalledProofAttachment(file, 'documents')
+      .then((res) => {
+        if (stalledUploadSeqRef.current === seq) {
+          setUploadingStalledProof(false);
+          if (!res.success || !res.url) {
+            const errText = res.error || STALLED_PROOF_REQUIRED_ERROR;
+            setStalledProofUploadFailed(true);
+            setPendingStalledFile(null);
+            setFormData((prev) => ({
+              ...prev,
+              stalledProofUrl: '',
+              documentUrl: '',
+              attachmentUrl: '',
+            }));
+            setErrors((prev) => ({
+              ...prev,
+              stalledProof: `${STALLED_PROOF_REQUIRED_ERROR} (${errText})`,
+            }));
+            return res;
+          }
+          setStalledProofUploadFailed(false);
+          setPendingStalledFile(null);
+          setFormData((prev) => ({
+            ...prev,
+            stalledProofUrl: res.url || '',
+            stalledProofName: fileLabel,
+            ...(res.fileId ? { stalledProofDriveFileId: res.fileId, driveFileId: res.fileId } : {}),
+            documentUrl: res.url || '',
+            attachmentUrl: res.url || '',
+            المستند: fileLabel,
+          }));
+          setErrors((prev) => {
+            const next = { ...prev };
+            delete next.stalledProof;
+            delete next._general;
+            return next;
+          });
+        }
+        return res;
+      })
+      .catch((err: any) => {
+        const msg = err?.message || STALLED_PROOF_REQUIRED_ERROR;
+        if (stalledUploadSeqRef.current === seq) {
+          setUploadingStalledProof(false);
+          setStalledProofUploadFailed(true);
+          setPendingStalledFile(null);
+          setErrors((prev) => ({
+            ...prev,
+            stalledProof: `${STALLED_PROOF_REQUIRED_ERROR} (${msg})`,
+          }));
+        }
+        return { success: false, error: msg };
+      });
+  };
+
+  const handleRemoveStalledProof = () => {
+    stalledUploadSeqRef.current += 1;
+    stalledUploadPromiseRef.current = null;
+    setPendingStalledFile(null);
+    setUploadingStalledProof(false);
+    setStalledProofUploadFailed(false);
+    setFormData((prev) => ({
+      ...prev,
+      stalledProofUrl: '',
+      stalledProofName: '',
+      stalledProofDriveFileId: '',
+      المستند: '',
+      documentUrl: '',
+      attachmentUrl: '',
+      driveFileId: '',
+      'موقف المرفقات': 'لم يتم الارفاق',
+    }));
+  };
 
   // Filtered site codes for search
   const filteredCodes = useMemo(() => {
@@ -339,6 +464,8 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         'موقف المرفقات': matchedSite.documentStatus || 'لم يتم الارفاق',
         المستند: matchedSite.documentRef || matchedSite.documentName || (matchedSite.documentUrl ? `Doc-Orange-${matchedSite.siteCode}.pdf` : ''),
         documentUrl: matchedSite.documentUrl || matchedSite.attachmentUrl || '',
+        stalledProofUrl: resolveStalledProofUrl(matchedSite) || matchedSite.documentUrl || matchedSite.attachmentUrl || '',
+        stalledProofName: resolveStalledProofName(matchedSite) || matchedSite.documentRef || matchedSite.documentName || '',
         'التاريخ المتوقع للانتهاء': matchedSite.expectedDate || '',
         'تاريخ التسليم': String(
           matchedSite.deliveryDate ||
@@ -352,6 +479,11 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         _id: validRawUuid || matchedSite.id,
       };
 
+      stalledUploadSeqRef.current += 1;
+      stalledUploadPromiseRef.current = null;
+      setPendingStalledFile(null);
+      setUploadingStalledProof(false);
+      setStalledProofUploadFailed(false);
       setMasterRecord(rec);
       setFormData(rec);
       setActiveMode('edit');
@@ -364,6 +496,11 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   // Initialize Blank Form for New Orange Site (all basic fields unlocked & ready)
   const initNewEntry = useCallback(() => {
     setPendingFile(null);
+    stalledUploadSeqRef.current += 1;
+    stalledUploadPromiseRef.current = null;
+    setPendingStalledFile(null);
+    setUploadingStalledProof(false);
+    setStalledProofUploadFailed(false);
     setActiveMode('add');
     setStep('fill-form');
     setErrors({});
@@ -452,6 +589,13 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         (initialRecord as any)['التاريخ الفعلي للانتهاء'] ||
         ''
       ).slice(0, 10);
+      const stalledUrlInit = resolveStalledProofUrl(initialRecord);
+      const stalledNameInit = resolveStalledProofName(initialRecord);
+      stalledUploadSeqRef.current += 1;
+      stalledUploadPromiseRef.current = null;
+      setPendingStalledFile(null);
+      setUploadingStalledProof(false);
+      setStalledProofUploadFailed(false);
       setFormData({
         ...initialRecord,
         ...(canonSec ? {
@@ -460,6 +604,8 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
           'رئاسة القطاعات': canonSec,
           'قطاع التنفيذ': canonSec,
         } : {}),
+        ...(stalledUrlInit ? { stalledProofUrl: stalledUrlInit } : {}),
+        ...(stalledNameInit ? { stalledProofName: stalledNameInit } : {}),
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
@@ -500,6 +646,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
     setErrors((prev) => {
       const next = { ...prev };
       delete next[key as string];
+      delete next.stalledProof;
       delete next._general;
       return next;
     });
@@ -545,6 +692,19 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       newErrors['نوع المعوق المدني'] = 'يرجى اختيار سبب التعذر.';
     }
 
+    // ── MANDATORY STALLED PERMIT PROOF VALIDATION ──
+    if (isPermitStalledProofRequired) {
+      const hasProof = hasValidStalledProofAttachment(formData, {
+        pendingFile: pendingStalledFile,
+        uploading: uploadingStalledProof,
+        uploadFailed: stalledProofUploadFailed,
+      });
+      if (!hasProof) {
+        newErrors.stalledProof = STALLED_PROOF_REQUIRED_ERROR;
+        newErrors._general = STALLED_PROOF_REQUIRED_ERROR;
+      }
+    }
+
     if (Object.keys(newErrors).length > 0) {
       setErrors(newErrors);
       return;
@@ -587,6 +747,45 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
 
       let docUrl = formData.documentUrl || '';
       let driveFileId = String((formData as any).driveFileId || '').trim();
+      let resolvedStalledProofUrl = resolveStalledProofUrl(formData) || docUrl;
+      let resolvedStalledProofName = resolveStalledProofName(formData) || String(formData.المستند || '').trim();
+      let resolvedStalledDriveFileId = String((formData as any).stalledProofDriveFileId || driveFileId || '').trim();
+
+      if (isPermitStalledProofRequired) {
+        if (!resolvedStalledProofUrl && (stalledUploadPromiseRef.current || pendingStalledFile)) {
+          const uploadRes = stalledUploadPromiseRef.current
+            ? await stalledUploadPromiseRef.current
+            : await uploadStalledProofAttachment(pendingStalledFile!, 'documents');
+          stalledUploadPromiseRef.current = null;
+          setUploadingStalledProof(false);
+
+          if (!uploadRes?.success || !uploadRes.url) {
+            const errMsg = uploadRes?.error
+              ? `${STALLED_PROOF_REQUIRED_ERROR} (${uploadRes.error})`
+              : STALLED_PROOF_REQUIRED_ERROR;
+            setStalledProofUploadFailed(true);
+            setPendingStalledFile(null);
+            setErrors({ stalledProof: errMsg, _general: errMsg });
+            setSaving(false);
+            return;
+          }
+
+          resolvedStalledProofUrl = uploadRes.url;
+          resolvedStalledProofName =
+            resolvedStalledProofName || uploadRes.fileName || pendingStalledFile?.name || 'stalled-proof.pdf';
+          resolvedStalledDriveFileId = uploadRes.fileId || resolvedStalledDriveFileId;
+          docUrl = uploadRes.url;
+          if (uploadRes.fileId) driveFileId = uploadRes.fileId;
+          setPendingStalledFile(null);
+          setStalledProofUploadFailed(false);
+        }
+
+        if (!resolvedStalledProofUrl) {
+          setErrors({ stalledProof: STALLED_PROOF_REQUIRED_ERROR, _general: STALLED_PROOF_REQUIRED_ERROR });
+          setSaving(false);
+          return;
+        }
+      }
       let deferredUploadPromise: Promise<UploadAttachmentResult> | null = !docUrl ? uploadPromiseRef.current : null;
       let failedAttachmentError = '';
 
@@ -690,6 +889,9 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         obstacleDetails: finalObstacleDetails,
         documentUrl: docUrl,
         ...(driveFileId ? { driveFileId } : {}),
+        ...(resolvedStalledProofUrl ? { stalledProofUrl: resolvedStalledProofUrl } : {}),
+        ...(resolvedStalledProofName ? { stalledProofName: resolvedStalledProofName } : {}),
+        ...(resolvedStalledDriveFileId ? { stalledProofDriveFileId: resolvedStalledDriveFileId } : {}),
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
@@ -1334,6 +1536,21 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                           className="w-full bg-white border border-rose-300 rounded-lg p-2.5"
                         />
                       </div>
+
+                      {isPermitStalledProofRequired && (
+                        <div className="md:col-span-2 pt-1">
+                          <StalledPermitProofSection
+                            fileName={(formData as any).stalledProofName || formData.المستند}
+                            fileUrl={resolveStalledProofUrl(formData)}
+                            record={formData}
+                            uploading={uploadingStalledProof}
+                            disabled={isBaselineLocked}
+                            error={errors.stalledProof}
+                            onFileSelect={handleStalledProofFileSelect}
+                            onRemove={handleRemoveStalledProof}
+                          />
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -1462,6 +1679,13 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                   className="w-full bg-white border border-slate-300 rounded-xl p-3 text-xs focus:ring-2 focus:ring-orange-300"
                 />
               </div>
+
+              {(errors._general || errors.stalledProof) && (
+                <div className="p-3 bg-rose-50 border-2 border-rose-300 rounded-xl text-rose-800 text-xs font-bold flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  <span>{errors.stalledProof || errors._general}</span>
+                </div>
+              )}
 
               {/* Action Buttons */}
               <div className="pt-3 border-t border-slate-200 flex items-center justify-end gap-2.5">

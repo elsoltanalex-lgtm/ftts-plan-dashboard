@@ -244,9 +244,9 @@ export function mapEtahaRecordToSiteRecord(r: EtahaRecord, index = 0): SiteRecor
     deliveryArea: deliveryStatus || '',
     expectedDate,
     progressPercent,
-    documentUrl: String(d.documentUrl || d.attachmentUrl || '').trim(),
-    attachmentUrl: String(d.attachmentUrl || d.documentUrl || '').trim(),
-    documentName: String(d['المستند'] || d['مستند الإثبات'] || d.documentName || '').trim(),
+    documentUrl: String(d.stalledProofUrl || d.stalled_proof_url || d.documentUrl || d.attachmentUrl || '').trim(),
+    attachmentUrl: String(d.attachmentUrl || d.documentUrl || d.stalledProofUrl || d.stalled_proof_url || '').trim(),
+    documentName: String(d.stalledProofName || d.stalled_proof_name || d['المستند'] || d['مستند الإثبات'] || d.documentName || '').trim(),
     notes: [d['ملحوظه في حاله عدم الانتهاء'], d['اسم ورقم تليفون مدير الادارة'], d.notes].filter(Boolean).join(' | '),
     externalPath,
     internalPath,
@@ -289,120 +289,120 @@ export function useEtahaAPI() {
     const run = (async () => {
       setLoading(true);
       try {
-      const deletedCodes = await fetchCloudDeletedCodes();
+        const deletedCodes = await fetchCloudDeletedCodes();
 
-      // Fetch live from Supabase across dedicated `etaha_records` (if created) AND live `we_records` (company='Availability')
-      const fetchedRows: { row: any; source: string }[] = [];
-      let quotaErr: any = null;
-      for (const client of supabaseClients) {
-        if (getClientQuotaRestriction(client)) {
-          quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
-          break;
-        }
-        let clientFoundAny = false;
-        for (const table of ETAHA_TABLE_CANDIDATES) {
-          if (isTableKnownMissing(client, table)) continue;
-          try {
-            const cols =
-              table === 'we_records'
-                ? 'id, site_code, data, created_at, updated_at'
-                : 'id, code, client_name, branch_name, address, sector, governorate, central, status, classification, "التصنيف", "اسم العميل", "اسم الفرع", "العنوان", "المحافظة", "سنترال الربط", project_type, special_target, data, created_at, updated_at';
-            let query = client.from(table).select(cols).limit(5000);
-            if (table === 'we_records') {
-              query = query.eq('data->>company', 'Availability');
-            }
-            const { data, error: sbError } = await query;
-            if (sbError) {
-              const code = String(sbError?.code || '').trim();
-              const msg = String(sbError?.message || '').toLowerCase();
-              if (code === 'PGRST205' || code === '42P01' || msg.includes('could not find the table')) {
-                markTableMissing(client, table);
-              }
-              if (isQuotaError(sbError)) {
-                markClientQuotaRestricted(client, sbError);
-                quotaErr = sbError;
-                break;
-              }
-            } else if (Array.isArray(data) && data.length > 0) {
-              data.forEach((row: any) => fetchedRows.push({ row, source: table }));
-              clientFoundAny = true;
-            }
-          } catch { }
-        }
-        if (clientFoundAny || quotaErr) break;
-      }
-      if (quotaErr) {
-        setError(formatSupabaseSaveError(quotaErr));
-      } else {
-        setError(null);
-      }
-
-      if (fetchedRows.length > 0) {
-        const baseMap = new Map<string, EtahaRecord>();
-
-        // 1. Seed baseMap from localStorage baseline
-        loadStoredEtahaRecords().forEach((r) => {
-          const c = String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
-          if (c && !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`)) {
-            baseMap.set(c, r);
+        // Fetch live from Supabase across dedicated `etaha_records` (if created) AND live `we_records` (company='Availability')
+        const fetchedRows: { row: any; source: string }[] = [];
+        let quotaErr: any = null;
+        for (const client of supabaseClients) {
+          if (getClientQuotaRestriction(client)) {
+            quotaErr = new Error(getClientQuotaRestriction(client) || 'exceed_egress_quota');
+            break;
           }
-        });
-
-        // 2. Merge authoritative live cloud rows (never auto-pushing stale localStorage rows)
-        fetchedRows.forEach(({ row }) => {
-          const rowData = row.data && typeof row.data === 'object' ? row.data : row;
-          const rawCode =
-            rowData.Code ||
-            rowData.code ||
-            row.Code ||
-            row.code ||
-            row.site_code ||
-            row.id ||
-            '';
-          const code = String(rawCode).trim().toUpperCase().replace(/^ETAH-/, '');
-          if (
-            code &&
-            code !== SYNC_DELETED_CODES_SITE_CODE &&
-            !deletedCodes.has(code) &&
-            !deletedCodes.has(`ETAH-${code}`)
-          ) {
-            const prev = baseMap.get(code);
-            const cleaned: any = { ...(prev || {}), ...rowData };
-            delete cleaned.data;
-            const mergedRow = normalizeEtahaRecordFields({
-              ...cleaned,
-              Code: code,
-              code,
-              _id: isUUID(row.id) ? row.id : (rowData._id || prev?._id),
-              ...(row.created_at ? { _createdAt: row.created_at } : {}),
-              ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
-            });
-            baseMap.set(code, mergedRow);
+          let clientFoundAny = false;
+          for (const table of ETAHA_TABLE_CANDIDATES) {
+            if (isTableKnownMissing(client, table)) continue;
+            try {
+              const cols =
+                table === 'we_records'
+                  ? 'id, site_code, data, created_at, updated_at'
+                  : 'id, code, client_name, branch_name, address, sector, governorate, central, status, classification, "التصنيف", "اسم العميل", "اسم الفرع", "العنوان", "المحافظة", "سنترال الربط", project_type, special_target, data, created_at, updated_at';
+              let query = client.from(table).select(cols).limit(5000);
+              if (table === 'we_records') {
+                query = query.eq('data->>company', 'Availability');
+              }
+              const { data, error: sbError } = await query;
+              if (sbError) {
+                const code = String(sbError?.code || '').trim();
+                const msg = String(sbError?.message || '').toLowerCase();
+                if (code === 'PGRST205' || code === '42P01' || msg.includes('could not find the table')) {
+                  markTableMissing(client, table);
+                }
+                if (isQuotaError(sbError)) {
+                  markClientQuotaRestricted(client, sbError);
+                  quotaErr = sbError;
+                  break;
+                }
+              } else if (Array.isArray(data) && data.length > 0) {
+                data.forEach((row: any) => fetchedRows.push({ row, source: table }));
+                clientFoundAny = true;
+              }
+            } catch { }
           }
-        });
+          if (clientFoundAny || quotaErr) break;
+        }
+        if (quotaErr) {
+          setError(formatSupabaseSaveError(quotaErr));
+        } else {
+          setError(null);
+        }
 
-        const merged = Array.from(baseMap.values()).filter((r) => {
+        if (fetchedRows.length > 0) {
+          const baseMap = new Map<string, EtahaRecord>();
+
+          // 1. Seed baseMap from localStorage baseline
+          loadStoredEtahaRecords().forEach((r) => {
+            const c = String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
+            if (c && !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`)) {
+              baseMap.set(c, r);
+            }
+          });
+
+          // 2. Merge authoritative live cloud rows (never auto-pushing stale localStorage rows)
+          fetchedRows.forEach(({ row }) => {
+            const rowData = row.data && typeof row.data === 'object' ? row.data : row;
+            const rawCode =
+              rowData.Code ||
+              rowData.code ||
+              row.Code ||
+              row.code ||
+              row.site_code ||
+              row.id ||
+              '';
+            const code = String(rawCode).trim().toUpperCase().replace(/^ETAH-/, '');
+            if (
+              code &&
+              code !== SYNC_DELETED_CODES_SITE_CODE &&
+              !deletedCodes.has(code) &&
+              !deletedCodes.has(`ETAH-${code}`)
+            ) {
+              const prev = baseMap.get(code);
+              const cleaned: any = { ...(prev || {}), ...rowData };
+              delete cleaned.data;
+              const mergedRow = normalizeEtahaRecordFields({
+                ...cleaned,
+                Code: code,
+                code,
+                _id: isUUID(row.id) ? row.id : (rowData._id || prev?._id),
+                ...(row.created_at ? { _createdAt: row.created_at } : {}),
+                ...(row.updated_at ? { _updatedAt: row.updated_at } : {}),
+              });
+              baseMap.set(code, mergedRow);
+            }
+          });
+
+          const merged = Array.from(baseMap.values()).filter((r) => {
+            const c = String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
+            return !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`);
+          });
+          saveStoredEtahaRecords(merged);
+          setEtahaRecords(merged);
+          markSessionSynced('etaha_records');
+          return;
+        }
+
+        const localOnlyRecords = loadStoredEtahaRecords().filter((r) => {
           const c = String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
           return !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`);
         });
-        saveStoredEtahaRecords(merged);
-        setEtahaRecords(merged);
-        markSessionSynced('etaha_records');
-        return;
+        setEtahaRecords(localOnlyRecords);
+        if (!quotaErr) markSessionSynced('etaha_records');
+      } catch (err: any) {
+        setError(err?.message || 'Error fetching Etaha records');
+      } finally {
+        setLoading(false);
+        fetchInFlightRef.current = null;
       }
-
-      const localOnlyRecords = loadStoredEtahaRecords().filter((r) => {
-        const c = String(r.Code || r.code || '').trim().toUpperCase().replace(/^ETAH-/, '');
-        return !deletedCodes.has(c) && !deletedCodes.has(`ETAH-${c}`);
-      });
-      setEtahaRecords(localOnlyRecords);
-      if (!quotaErr) markSessionSynced('etaha_records');
-    } catch (err: any) {
-      setError(err?.message || 'Error fetching Etaha records');
-    } finally {
-      setLoading(false);
-      fetchInFlightRef.current = null;
-    }
     })();
 
     fetchInFlightRef.current = run;

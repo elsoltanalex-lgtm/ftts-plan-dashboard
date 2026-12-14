@@ -32,6 +32,8 @@ export function extractGoogleDriveFileId(url: string): string | null {
 }
 
 const URL_FIELD_CANDIDATES = [
+  'stalledProofUrl',
+  'stalled_proof_url',
   'documentUrl',
   'attachmentUrl',
   'attachment_url',
@@ -55,6 +57,8 @@ const URL_FIELD_CANDIDATES = [
 ];
 
 const NAME_FIELD_CANDIDATES = [
+  'stalledProofName',
+  'stalled_proof_name',
   'documentName',
   'file_name',
   'fileName',
@@ -158,6 +162,8 @@ export function getSiteProofDocument(record: any): ProofDocumentInfo | null {
   let foundFileId = '';
   for (const src of sources) {
     const candidateId =
+      src.stalledProofDriveFileId ||
+      src.stalled_proof_drive_file_id ||
       src.driveFileId ||
       src.drive_file_id ||
       src.fileId ||
@@ -333,6 +339,14 @@ export function downloadProofDocument(doc: ProofDocumentInfo): void {
 
 export const AVAILABILITY_FILE_ACCEPT = '.pdf,application/pdf,image/*';
 export const MAX_AVAILABILITY_FILE_BYTES = 15 * 1024 * 1024;
+
+/**
+ * Resolves the permit-stalled proof document for a site record (prefers dedicated stalledProofUrl/Name,
+ * falling back to standard proof fields).
+ */
+export function getSiteStalledProofDocument(record: any): ProofDocumentInfo | null {
+  return getSiteProofDocument(record);
+}
 
 export interface AvailabilityFileValidationResult {
   valid: boolean;

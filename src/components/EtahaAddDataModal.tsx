@@ -6,7 +6,21 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { ETAHA_RAW_RECORDS, type EtahaRecord } from '../data/etahaSites';
 import type { SiteRecord } from '../types/dashboard';
 import { useAuth } from '../context/AuthContext';
-import { uploadAttachment, awaitUploadWithGrace, type UploadAttachmentResult } from '../lib/supabase';
+import {
+  uploadAttachment,
+  uploadStalledProofAttachment,
+  awaitUploadWithGrace,
+  type UploadAttachmentResult,
+} from '../lib/supabase';
+import {
+  STALLED_PERMIT_REASON_OPTIONS,
+  STALLED_PROOF_REQUIRED_ERROR,
+  hasValidStalledProofAttachment,
+  requiresStalledPermitProof,
+  resolveStalledProofName,
+  resolveStalledProofUrl,
+} from '../utils/stalledProofValidation';
+import { StalledPermitProofSection } from './StalledPermitProofSection';
 import {
   AVAILABILITY_FILE_ACCEPT,
   getSiteProofDocument,
@@ -234,6 +248,11 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
   const uploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const [attachmentWarning, setAttachmentWarning] = useState('');
+  const [pendingStalledFile, setPendingStalledFile] = useState<File | null>(null);
+  const [uploadingStalledProof, setUploadingStalledProof] = useState(false);
+  const [stalledProofUploadFailed, setStalledProofUploadFailed] = useState(false);
+  const stalledUploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
+  const stalledUploadSeqRef = useRef(0);
 
   // Bulk Excel Mode State
   const [bulkDownloading, setBulkDownloading] = useState(false);
@@ -537,6 +556,110 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
   const isDeliverySelected = currentClassification === 'تم الانتهاء والتسليم' || currentClassification === 'تم التسليم' || currentDelivery === 'تم التسليم';
   const isBlockedObstacles = currentClassification === 'معوقات' || currentClassification.includes('معوق');
   const isStalled = currentClassification === 'متعذر' || currentClassification === 'متعذرات' || currentClassification === 'تعذر' || currentClassification.includes('تعذر') || currentClassification.includes('متعذر');
+
+  const isPermitStalledProofRequired = useMemo(() => {
+    return requiresStalledPermitProof(
+      currentClassification,
+      formData['سبب المعوق او التعذر'] || formData['تصنيف سبب المسار الخارجي'] || (formData as any).external_reason_category
+    );
+  }, [currentClassification, formData['سبب المعوق او التعذر'], formData['تصنيف سبب المسار الخارجي'], (formData as any).external_reason_category]);
+
+  const handleStalledProofFileSelect = (file: File) => {
+    const seq = ++stalledUploadSeqRef.current;
+    const fileLabel = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+    setPendingStalledFile(file);
+    setUploadingStalledProof(true);
+    setStalledProofUploadFailed(false);
+    setAttachmentWarning('');
+
+    setFormData((prev) => ({
+      ...prev,
+      stalledProofName: fileLabel,
+      stalledProofUrl: '',
+      stalledProofDriveFileId: '',
+      المستند: fileLabel,
+      'مستند الإثبات': fileLabel,
+      documentUrl: '',
+      driveFileId: '',
+    }));
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next.stalledProof;
+      delete next.general;
+      return next;
+    });
+
+    stalledUploadPromiseRef.current = uploadStalledProofAttachment(file, 'documents')
+      .then((res) => {
+        if (stalledUploadSeqRef.current === seq) {
+          setUploadingStalledProof(false);
+          if (!res.success || !res.url) {
+            const errText = res.error || STALLED_PROOF_REQUIRED_ERROR;
+            setStalledProofUploadFailed(true);
+            setPendingStalledFile(null);
+            setFormData((prev) => ({
+              ...prev,
+              stalledProofUrl: '',
+              documentUrl: '',
+            }));
+            setErrors((prev) => ({
+              ...prev,
+              stalledProof: `${STALLED_PROOF_REQUIRED_ERROR} (${errText})`,
+            }));
+            return res;
+          }
+          setStalledProofUploadFailed(false);
+          setPendingStalledFile(null);
+          setFormData((prev) => ({
+            ...prev,
+            stalledProofUrl: res.url || '',
+            stalledProofName: fileLabel,
+            ...(res.fileId ? { stalledProofDriveFileId: res.fileId, driveFileId: res.fileId } : {}),
+            documentUrl: res.url || '',
+            المستند: fileLabel,
+            'مستند الإثبات': fileLabel,
+          }));
+          setErrors((prev) => {
+            const next = { ...prev };
+            delete next.stalledProof;
+            delete next.general;
+            return next;
+          });
+        }
+        return res;
+      })
+      .catch((err: any) => {
+        const msg = err?.message || STALLED_PROOF_REQUIRED_ERROR;
+        if (stalledUploadSeqRef.current === seq) {
+          setUploadingStalledProof(false);
+          setStalledProofUploadFailed(true);
+          setPendingStalledFile(null);
+          setErrors((prev) => ({
+            ...prev,
+            stalledProof: `${STALLED_PROOF_REQUIRED_ERROR} (${msg})`,
+          }));
+        }
+        return { success: false, error: msg };
+      });
+  };
+
+  const handleRemoveStalledProof = () => {
+    stalledUploadSeqRef.current += 1;
+    stalledUploadPromiseRef.current = null;
+    setPendingStalledFile(null);
+    setUploadingStalledProof(false);
+    setStalledProofUploadFailed(false);
+    setFormData((prev) => ({
+      ...prev,
+      stalledProofUrl: '',
+      stalledProofName: '',
+      stalledProofDriveFileId: '',
+      المستند: '',
+      'مستند الإثبات': '',
+      documentUrl: '',
+      driveFileId: '',
+    }));
+  };
 
   // Synchronize state when modal is opened or mode/code changes
   useEffect(() => {
@@ -990,6 +1113,18 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       }
     }
 
+    if (isPermitStalledProofRequired) {
+      const hasStalledProof = hasValidStalledProofAttachment(formData, {
+        pendingFile: pendingStalledFile,
+        uploading: uploadingStalledProof,
+        uploadFailed: stalledProofUploadFailed,
+      });
+      if (!hasStalledProof) {
+        newErrors.stalledProof = STALLED_PROOF_REQUIRED_ERROR;
+        newErrors.general = STALLED_PROOF_REQUIRED_ERROR;
+      }
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -1004,8 +1139,57 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
     try {
       let uploadedDocUrl = '';
       let uploadedDriveFileId = '';
+      let resolvedStalledUrl = '';
+      let resolvedStalledName = '';
       let deferredUploadPromise: Promise<UploadAttachmentResult> | null = uploadPromiseRef.current;
       let failedAttachmentError = '';
+
+      if (isPermitStalledProofRequired) {
+        resolvedStalledUrl = resolveStalledProofUrl(formData);
+        resolvedStalledName = resolveStalledProofName(formData);
+
+        if (!resolvedStalledUrl && (stalledUploadPromiseRef.current || pendingStalledFile)) {
+          const uploadRes = stalledUploadPromiseRef.current
+            ? await stalledUploadPromiseRef.current
+            : await uploadStalledProofAttachment(pendingStalledFile!, 'documents');
+          stalledUploadPromiseRef.current = null;
+          setUploadingStalledProof(false);
+
+          if (!uploadRes?.success || !uploadRes.url) {
+            const errMsg = uploadRes?.error
+              ? `${STALLED_PROOF_REQUIRED_ERROR} (${uploadRes.error})`
+              : STALLED_PROOF_REQUIRED_ERROR;
+            setStalledProofUploadFailed(true);
+            setPendingStalledFile(null);
+            setErrors({ stalledProof: errMsg, general: errMsg });
+            setSaving(false);
+            return;
+          }
+
+          resolvedStalledUrl = uploadRes.url;
+          resolvedStalledName =
+            resolvedStalledName || uploadRes.fileName || pendingStalledFile?.name || 'stalled-proof.pdf';
+          uploadedDocUrl = uploadRes.url;
+          if (uploadRes.fileId) uploadedDriveFileId = uploadRes.fileId;
+          setFormData((prev) => ({
+            ...prev,
+            stalledProofUrl: resolvedStalledUrl,
+            stalledProofName: resolvedStalledName,
+            ...(uploadedDriveFileId ? { stalledProofDriveFileId: uploadedDriveFileId, driveFileId: uploadedDriveFileId } : {}),
+            documentUrl: resolvedStalledUrl,
+            المستند: resolvedStalledName,
+            'مستند الإثبات': resolvedStalledName,
+          }));
+          setPendingStalledFile(null);
+          setStalledProofUploadFailed(false);
+        }
+
+        if (!resolvedStalledUrl) {
+          setErrors({ stalledProof: STALLED_PROOF_REQUIRED_ERROR, general: STALLED_PROOF_REQUIRED_ERROR });
+          setSaving(false);
+          return;
+        }
+      }
 
       if (deferredUploadPromise) {
         const fastRes = await awaitUploadWithGrace(deferredUploadPromise, 1500);
@@ -1032,8 +1216,21 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       }
       const cleanedData: EtahaRecord = {
         ...formData,
+        ...(resolvedStalledUrl ? { stalledProofUrl: resolvedStalledUrl } : {}),
+        ...(resolvedStalledName
+          ? {
+              stalledProofName: resolvedStalledName,
+              المستند: resolvedStalledName,
+              'مستند الإثبات': resolvedStalledName,
+            }
+          : {}),
         ...(uploadedDocUrl ? { documentUrl: uploadedDocUrl } : {}),
-        ...(uploadedDriveFileId ? { driveFileId: uploadedDriveFileId } : {}),
+        ...(uploadedDriveFileId
+          ? {
+              driveFileId: uploadedDriveFileId,
+              ...(resolvedStalledUrl ? { stalledProofDriveFileId: uploadedDriveFileId } : {}),
+            }
+          : {}),
       };
       const paymentDate = String(
         formData['تاريخ السداد والبدء في التنفيذ'] ||
@@ -2435,6 +2632,34 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                       </div>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        {/* اختيار سريع لنوع التعذر (متعذر تصاريح / متعذر تصاريح دخول) */}
+                        <div className="sm:col-span-2">
+                          <label className="block text-xs font-bold text-slate-700 mb-1">
+                            نوع التعذر
+                          </label>
+                          <select
+                            value={
+                              STALLED_PERMIT_REASON_OPTIONS.find(
+                                (opt) => opt === String(formData['سبب المعوق او التعذر'] || '').trim()
+                              ) || ''
+                            }
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val) {
+                                handleInputChange('سبب المعوق او التعذر', val);
+                              }
+                            }}
+                            className="w-full px-3 py-2 bg-white border border-rose-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500/20 cursor-pointer"
+                          >
+                            <option value="">-- اختر نوع التعذر أو اكتب السبب التفصيلي أدناه --</option>
+                            {STALLED_PERMIT_REASON_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
                         {/* تفاصيل أسباب التعذر */}
                         <div className="sm:col-span-2">
                           <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -2479,6 +2704,20 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                             className="w-full px-3 py-2 bg-white border border-rose-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500/20"
                           />
                         </div>
+
+                        {isPermitStalledProofRequired && (
+                          <div className="sm:col-span-2 pt-1">
+                            <StalledPermitProofSection
+                              fileName={(formData as any).stalledProofName || formData.المستند}
+                              fileUrl={resolveStalledProofUrl(formData)}
+                              record={formData}
+                              uploading={uploadingStalledProof}
+                              error={errors.stalledProof}
+                              onFileSelect={handleStalledProofFileSelect}
+                              onRemove={handleRemoveStalledProof}
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}

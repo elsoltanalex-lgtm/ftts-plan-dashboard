@@ -280,9 +280,9 @@ export function mapOrangeRecordToSiteRecord(rawInput: OrangeRecord, index = 0): 
     notes: String(r['الملاحظات'] || '').trim(),
     lat: r['احدثيات خط العرض'] || '',
     lng: r['احدثيات خط الطول'] || '',
-    documentUrl: r.documentUrl || r.attachmentUrl || '',
-    attachmentUrl: r.attachmentUrl || r.documentUrl || '',
-    documentName: r['المستند'] || '',
+    documentUrl: (r as any).stalledProofUrl || r.documentUrl || r.attachmentUrl || '',
+    attachmentUrl: r.attachmentUrl || r.documentUrl || (r as any).stalledProofUrl || '',
+    documentName: (r as any).stalledProofName || r['المستند'] || '',
     specialTarget: Boolean(
       r.specialTarget ??
       r.special_target ??
@@ -571,7 +571,7 @@ export function useOrangeAPI() {
         false
       );
 
-      const docUrl = String(record.documentUrl || (record as any).attachmentUrl || '').trim();
+      const docUrl = String((record as any).stalledProofUrl || record.documentUrl || (record as any).attachmentUrl || '').trim();
       const isInlineDataUrl = docUrl.startsWith('data:');
       const existingRowUuid =
         (record._id && isUUID(record._id) ? record._id : null) ||

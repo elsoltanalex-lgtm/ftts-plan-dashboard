@@ -27,7 +27,8 @@ import {
   ShieldCheck,
   FileCheck2
 } from 'lucide-react';
-import { getSiteProofDocument, type ProofDocumentInfo } from '../utils/proofDocument';
+import { getSiteProofDocument, getSiteStalledProofDocument, type ProofDocumentInfo } from '../utils/proofDocument';
+import { requiresStalledPermitProof } from '../utils/stalledProofValidation';
 import { ProofDocumentModal } from './ProofDocumentModal';
 
 interface WeDataManagerModalProps {
@@ -634,7 +635,14 @@ export const WeDataManagerModal: React.FC<WeDataManagerModalProps> = ({
 
                           {/* View Proof Document (when attached) */}
                           {(() => {
-                            const proofDoc = getSiteProofDocument(r);
+                            const isStalledPermit = requiresStalledPermitProof(
+                              r['التصنيف'],
+                              r['اسباب التعذر'] || (r as any)['اسباب التعّذر'],
+                              r
+                            );
+                            const proofDoc = isStalledPermit
+                              ? getSiteStalledProofDocument(r)
+                              : getSiteProofDocument(r);
                             if (!proofDoc) return null;
                             return (
                               <button
@@ -645,8 +653,11 @@ export const WeDataManagerModal: React.FC<WeDataManagerModalProps> = ({
                                     siteCode: String(r['site code'] || (r as any).site_code || ''),
                                   })
                                 }
-                                className="p-1.5 text-emerald-600 hover:bg-emerald-100 hover:text-emerald-800 rounded transition cursor-pointer"
-                                title={`مستند إثبات الموقف: ${proofDoc.name}`}
+                                className={`p-1.5 rounded transition cursor-pointer ${isStalledPermit
+                                    ? 'text-rose-600 hover:bg-rose-100 hover:text-rose-800'
+                                    : 'text-emerald-600 hover:bg-emerald-100 hover:text-emerald-800'
+                                  }`}
+                                title={`${isStalledPermit ? 'مستند إثبات التعذر' : 'مستند إثبات الموقف'}: ${proofDoc.name}`}
                               >
                                 <FileCheck2 className="w-4 h-4" />
                               </button>

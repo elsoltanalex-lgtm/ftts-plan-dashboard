@@ -25,8 +25,22 @@ import type { SiteRecord } from '../types/dashboard';
 import { fetchSiteRecord, fetchDropdownValues, saveRecord } from '../hooks/useWeAPI';
 import { useAuth } from '../context/AuthContext';
 import { isRecordInSector, normalizeSectorName } from '../utils/sectorPermissions';
-import { uploadAttachment, awaitUploadWithGrace, type UploadAttachmentResult } from '../lib/supabase';
+import {
+  uploadAttachment,
+  uploadStalledProofAttachment,
+  awaitUploadWithGrace,
+  type UploadAttachmentResult,
+} from '../lib/supabase';
 import { getSiteProofDocument, openProofDocumentInNewTab } from '../utils/proofDocument';
+import {
+  STALLED_PERMIT_REASON_OPTIONS,
+  STALLED_PROOF_REQUIRED_ERROR,
+  hasValidStalledProofAttachment,
+  requiresStalledPermitProof,
+  resolveStalledProofName,
+  resolveStalledProofUrl,
+} from '../utils/stalledProofValidation';
+import { StalledPermitProofSection } from './StalledPermitProofSection';
 import {
   findDuplicateInLocalSites,
   checkDuplicateSiteInSupabase,
@@ -105,6 +119,8 @@ const DEFAULT_FALLBACK_DROPDOWNS: Record<string, string[]> = {
     'معوقات',
   ],
   'اسباب التعذر': [
+    'متعذر تصاريح',
+    'متعذر تصاريح دخول',
     'ارتفاع التكلفة',
     'تصاريح',
     'عدم إمكانية',
@@ -559,10 +575,15 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const [attachmentWarning, setAttachmentWarning] = useState('');
+  const [pendingStalledFile, setPendingStalledFile] = useState<File | null>(null);
+  const [uploadingStalledProof, setUploadingStalledProof] = useState(false);
+  const [stalledProofUploadFailed, setStalledProofUploadFailed] = useState(false);
   const sitesDataRef = useRef(sitesData);
   sitesDataRef.current = sitesData;
   const uploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
   const uploadSeqRef = useRef(0);
+  const stalledUploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
+  const stalledUploadSeqRef = useRef(0);
   const initKeyRef = useRef<string>('');
 
   // Admin Toggle for full field editing (defaults to TRUE for admin)
@@ -643,6 +664,111 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
   const isDocRequired = useMemo(() => {
     return isDocumentRequired(currentClassification);
   }, [currentClassification]);
+
+  // Strict conditional permit-stalled proof: only when Classification = "متعذر" & Reason = "متعذر تصاريح" | "متعذر تصاريح دخول"
+  const isPermitStalledProofRequired = useMemo(() => {
+    return requiresStalledPermitProof(currentClassification, currentReason);
+  }, [currentClassification, currentReason]);
+
+  const handleStalledProofFileSelect = (file: File) => {
+    const seq = ++stalledUploadSeqRef.current;
+    const fileLabel = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+    setPendingStalledFile(file);
+    setUploadingStalledProof(true);
+    setStalledProofUploadFailed(false);
+    setAttachmentWarning('');
+
+    setFormData((prev) => ({
+      ...prev,
+      stalledProofName: fileLabel,
+      stalledProofUrl: '',
+      stalledProofDriveFileId: '',
+      'المستند': fileLabel,
+      documentUrl: '',
+      attachmentUrl: '',
+      driveFileId: '',
+    }));
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next.stalledProof;
+      delete next._general;
+      return next;
+    });
+
+    const uploadTask = uploadStalledProofAttachment(file, 'documents')
+      .then((res) => {
+        if (stalledUploadSeqRef.current === seq) {
+          setUploadingStalledProof(false);
+          if (!res.success || !res.url) {
+            const errText = res.error || STALLED_PROOF_REQUIRED_ERROR;
+            setStalledProofUploadFailed(true);
+            setPendingStalledFile(null);
+            setFormData((prev) => ({
+              ...prev,
+              stalledProofUrl: '',
+              documentUrl: '',
+              attachmentUrl: '',
+            }));
+            setErrors((prev) => ({
+              ...prev,
+              stalledProof: `${STALLED_PROOF_REQUIRED_ERROR} (${errText})`,
+            }));
+            return res;
+          }
+          setStalledProofUploadFailed(false);
+          setPendingStalledFile(null);
+          setFormData((prev) => ({
+            ...prev,
+            stalledProofUrl: res.url || '',
+            stalledProofName: fileLabel,
+            ...(res.fileId ? { stalledProofDriveFileId: res.fileId, driveFileId: res.fileId } : {}),
+            documentUrl: res.url || '',
+            attachmentUrl: res.url || '',
+            'المستند': fileLabel,
+          }));
+          setErrors((prev) => {
+            const next = { ...prev };
+            delete next.stalledProof;
+            delete next._general;
+            return next;
+          });
+        }
+        return res;
+      })
+      .catch((err: any) => {
+        const msg = err?.message || STALLED_PROOF_REQUIRED_ERROR;
+        if (stalledUploadSeqRef.current === seq) {
+          setUploadingStalledProof(false);
+          setStalledProofUploadFailed(true);
+          setPendingStalledFile(null);
+          setErrors((prev) => ({
+            ...prev,
+            stalledProof: `${STALLED_PROOF_REQUIRED_ERROR} (${msg})`,
+          }));
+        }
+        return { success: false, error: msg };
+      });
+
+    stalledUploadPromiseRef.current = uploadTask;
+  };
+
+  const handleRemoveStalledProof = () => {
+    stalledUploadSeqRef.current += 1;
+    stalledUploadPromiseRef.current = null;
+    setPendingStalledFile(null);
+    setUploadingStalledProof(false);
+    setStalledProofUploadFailed(false);
+    setFormData((prev) => ({
+      ...prev,
+      stalledProofUrl: '',
+      stalledProofName: '',
+      stalledProofDriveFileId: '',
+      'المستند': '',
+      documentUrl: '',
+      attachmentUrl: '',
+      driveFileId: '',
+    }));
+  };
 
   // Document file upload handler (with automatic cloud upload, image compression & safe metadata fallback)
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1043,9 +1169,9 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
         ...(isMultiPres
           ? {}
           : {
-              'Exc Sectores': newSec,
-              'رئاسة قطاعات التنفيذ': newSec,
-            }),
+            'Exc Sectores': newSec,
+            'رئاسة قطاعات التنفيذ': newSec,
+          }),
         'Exc Zone': 'تنفيذ شبكات ' + newSec,
         'Zone': newSec,
         // reset general and competent admins
@@ -1383,8 +1509,13 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
   const initNewEntry = useCallback((customCode = '') => {
     uploadSeqRef.current += 1;
     uploadPromiseRef.current = null;
+    stalledUploadSeqRef.current += 1;
+    stalledUploadPromiseRef.current = null;
     setPendingFile(null);
     setUploadingDoc(false);
+    setPendingStalledFile(null);
+    setUploadingStalledProof(false);
+    setStalledProofUploadFailed(false);
     setActiveMode('add');
     setStep('fill-form');
     setErrors({});
@@ -1433,8 +1564,13 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
   const handleSelectSiteCode = useCallback(async (code: string) => {
     uploadSeqRef.current += 1;
     uploadPromiseRef.current = null;
+    stalledUploadSeqRef.current += 1;
+    stalledUploadPromiseRef.current = null;
     setPendingFile(null);
     setUploadingDoc(false);
+    setPendingStalledFile(null);
+    setUploadingStalledProof(false);
+    setStalledProofUploadFailed(false);
     setLoading(true);
     setErrors({});
     setSuccessMessage('');
@@ -1477,6 +1613,8 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
         const centralVal = record['السنترال'] || inMemorySite?.central || '';
         const docUrlVal = record.documentUrl || record.attachmentUrl || inMemorySite?.documentUrl || '';
         const docVal = record['المستند'] || inMemorySite?.documentRef || (docUrlVal ? `Doc-${normCode}.pdf` : '');
+        const stalledUrlVal = resolveStalledProofUrl(record) || docUrlVal;
+        const stalledNameVal = resolveStalledProofName(record) || docVal;
 
         const isSpecial = Boolean(
           record.specialTarget ??
@@ -1505,12 +1643,12 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
           'Sectores': execSecVal,
           'Sectore': execSecVal,
           ...(!cleanFetchedRec['رئاسة قطاعات التنفيذ'] ||
-          (!String(cleanFetchedRec['رئاسة قطاعات التنفيذ']).includes('الشرقية والغربية') &&
-            !String(cleanFetchedRec['رئاسة قطاعات التنفيذ']).includes('القاهرة الكبرى والجيزة'))
+            (!String(cleanFetchedRec['رئاسة قطاعات التنفيذ']).includes('الشرقية والغربية') &&
+              !String(cleanFetchedRec['رئاسة قطاعات التنفيذ']).includes('القاهرة الكبرى والجيزة'))
             ? {
-                'رئاسة قطاعات التنفيذ': execSecVal,
-                'Exc Sectores': execSecVal,
-              }
+              'رئاسة قطاعات التنفيذ': execSecVal,
+              'Exc Sectores': execSecVal,
+            }
             : {}),
           'الادارة العامة لتنفيذ الشبكات': genAdminVal,
           'الادارة العامة للمنطقة': genAdminVal,
@@ -1523,6 +1661,8 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
           'السنترال': centralVal,
           documentUrl: docUrlVal,
           attachmentUrl: docUrlVal,
+          ...(stalledUrlVal ? { stalledProofUrl: stalledUrlVal } : {}),
+          ...(stalledNameVal ? { stalledProofName: stalledNameVal } : {}),
         };
         if (docVal) {
           initial['المستند'] = docVal;
@@ -1675,8 +1815,13 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
 
       uploadSeqRef.current += 1;
       uploadPromiseRef.current = null;
+      stalledUploadSeqRef.current += 1;
+      stalledUploadPromiseRef.current = null;
       setPendingFile(null);
       setUploadingDoc(false);
+      setPendingStalledFile(null);
+      setUploadingStalledProof(false);
+      setStalledProofUploadFailed(false);
       setMasterRecord(initialRecord);
       setActiveMode('edit');
 
@@ -1706,6 +1851,8 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
       const centralVal = initialRecord['السنترال'] || inMemorySite?.central || '';
       const docUrlVal = initialRecord.documentUrl || initialRecord.attachmentUrl || inMemorySite?.documentUrl || '';
       const docVal = initialRecord['المستند'] || inMemorySite?.documentRef || (docUrlVal ? `Doc-${normCode}.pdf` : '');
+      const stalledUrlVal = resolveStalledProofUrl(initialRecord) || docUrlVal;
+      const stalledNameVal = resolveStalledProofName(initialRecord) || docVal;
 
       const isSpecialInit = Boolean(
         initialRecord.specialTarget ??
@@ -1736,12 +1883,12 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
         'Sectores': execSecVal,
         'Sectore': execSecVal,
         ...(!cleanInitRec['رئاسة قطاعات التنفيذ'] ||
-        (!String(cleanInitRec['رئاسة قطاعات التنفيذ']).includes('الشرقية والغربية') &&
-          !String(cleanInitRec['رئاسة قطاعات التنفيذ']).includes('القاهرة الكبرى والجيزة'))
+          (!String(cleanInitRec['رئاسة قطاعات التنفيذ']).includes('الشرقية والغربية') &&
+            !String(cleanInitRec['رئاسة قطاعات التنفيذ']).includes('القاهرة الكبرى والجيزة'))
           ? {
-              'رئاسة قطاعات التنفيذ': execSecVal,
-              'Exc Sectores': execSecVal,
-            }
+            'رئاسة قطاعات التنفيذ': execSecVal,
+            'Exc Sectores': execSecVal,
+          }
           : {}),
         'الادارة العامة لتنفيذ الشبكات': genAdminVal,
         'الادارة العامة للمنطقة': genAdminVal,
@@ -1754,6 +1901,8 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
         'السنترال': centralVal,
         documentUrl: docUrlVal,
         attachmentUrl: docUrlVal,
+        ...(stalledUrlVal ? { stalledProofUrl: stalledUrlVal } : {}),
+        ...(stalledNameVal ? { stalledProofName: stalledNameVal } : {}),
         'التصنيف': normalizeClassification(recordedTasneef),
         'اسباب التعذر': normalizeWeObstacleReason(initialRecord['اسباب التعذر'] || (initialRecord as any)['اسباب التعّذر'] || inMemorySite?.obstacleReason || ''),
         'الملاحظات': initialRecord['الملاحظات'] || inMemorySite?.notes || '',
@@ -1810,15 +1959,16 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
       [csvColumn]: csvColumn === 'site code' ? String(value || '').toUpperCase() : value,
     }));
 
-    if (csvColumn === 'التصنيف' || csvColumn === 'Site Status') {
-      if (!isDocumentRequired(value)) {
-        setErrors((prev) => {
-          if (!prev['المستند']) return prev;
-          const next = { ...prev };
+    if (csvColumn === 'التصنيف' || csvColumn === 'Site Status' || csvColumn === 'اسباب التعذر') {
+      setErrors((prev) => {
+        const next = { ...prev };
+        if (csvColumn !== 'اسباب التعذر' && !isDocumentRequired(value)) {
           delete next['المستند'];
-          return next;
-        });
-      }
+        }
+        delete next.stalledProof;
+        delete next._general;
+        return next;
+      });
     }
 
     if (errors[csvColumn]) {
@@ -1897,6 +2047,19 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
       const doc = String(formData['المستند'] || masterRecord?.['المستند'] || '').trim();
       if (!doc) {
         newErrors['المستند'] = 'إرفاق مستند إثبات وتوثيق الموقف الحالي إلزامي لهذه الحالة (* مطلوب)';
+      }
+    }
+
+    // Strict conditional permit-stalled proof requirement:
+    // Required if classification = "متعذر" AND reason = "متعذر تصاريح" or "متعذر تصاريح دخول"
+    if (isPermitStalledProofRequired) {
+      const hasProof = hasValidStalledProofAttachment(formData, {
+        pendingFile: pendingStalledFile,
+        uploading: uploadingStalledProof,
+        uploadFailed: stalledProofUploadFailed,
+      });
+      if (!hasProof) {
+        newErrors.stalledProof = STALLED_PROOF_REQUIRED_ERROR;
       }
     }
 
@@ -2024,6 +2187,52 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
       dataToSave['تاريخ التسليم'] = manualDeliveryDate;
       dataToSave['التاريخ الفعلى للانتهاء'] = manualDeliveryDate;
       (dataToSave as any).deliveryDate = manualDeliveryDate;
+
+      // Permit-stalled strict blocking gate: await Google Drive upload and block Save until proof URL succeeds
+      if (isPermitStalledProofRequired) {
+        let resolvedStalledUrl = resolveStalledProofUrl(dataToSave);
+        let resolvedStalledName = resolveStalledProofName(dataToSave);
+
+        if (!resolvedStalledUrl && (stalledUploadPromiseRef.current || pendingStalledFile)) {
+          const uploadRes = stalledUploadPromiseRef.current
+            ? await stalledUploadPromiseRef.current
+            : await uploadStalledProofAttachment(pendingStalledFile!, 'documents');
+          stalledUploadPromiseRef.current = null;
+          setUploadingStalledProof(false);
+
+          if (!uploadRes?.success || !uploadRes.url) {
+            const errMsg = uploadRes?.error
+              ? `${STALLED_PROOF_REQUIRED_ERROR} (${uploadRes.error})`
+              : STALLED_PROOF_REQUIRED_ERROR;
+            setStalledProofUploadFailed(true);
+            setPendingStalledFile(null);
+            setErrors({ stalledProof: errMsg, _general: errMsg });
+            setSaving(false);
+            return;
+          }
+
+          resolvedStalledUrl = uploadRes.url;
+          resolvedStalledName =
+            resolvedStalledName || uploadRes.fileName || pendingStalledFile?.name || 'stalled-proof.pdf';
+          dataToSave['stalledProofUrl'] = resolvedStalledUrl;
+          dataToSave['stalledProofName'] = resolvedStalledName;
+          dataToSave['documentUrl'] = resolvedStalledUrl;
+          dataToSave['attachmentUrl'] = resolvedStalledUrl;
+          dataToSave['المستند'] = resolvedStalledName;
+          if (uploadRes.fileId) {
+            dataToSave['stalledProofDriveFileId'] = uploadRes.fileId;
+            dataToSave['driveFileId'] = uploadRes.fileId;
+          }
+          setPendingStalledFile(null);
+          setStalledProofUploadFailed(false);
+        }
+
+        if (!resolvedStalledUrl) {
+          setErrors({ stalledProof: STALLED_PROOF_REQUIRED_ERROR, _general: STALLED_PROOF_REQUIRED_ERROR });
+          setSaving(false);
+          return;
+        }
+      }
 
       // Non-blocking attachment check: give in-flight Drive upload up to 1.5s, never aborting Supabase site save
       let deferredUploadPromise: Promise<UploadAttachmentResult> | null = uploadPromiseRef.current;
@@ -2178,9 +2387,14 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
   const resetForm = () => {
     uploadSeqRef.current += 1;
     uploadPromiseRef.current = null;
+    stalledUploadSeqRef.current += 1;
+    stalledUploadPromiseRef.current = null;
     initKeyRef.current = '';
     setPendingFile(null);
     setUploadingDoc(false);
+    setPendingStalledFile(null);
+    setUploadingStalledProof(false);
+    setStalledProofUploadFailed(false);
     setAttachmentWarning('');
     setStep('select-site');
     setActiveMode('edit');
@@ -3102,6 +3316,9 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
                                 className="border-2 border-rose-300 bg-white text-slate-800 rounded-xl px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-rose-400 font-bold shadow-xs w-full cursor-pointer"
                               >
                                 <option value="">-- اختر سبب التعذر --</option>
+                                {STALLED_PERMIT_REASON_OPTIONS.map((opt) => (
+                                  <option key={opt} value={opt}>{opt}</option>
+                                ))}
                                 <option value="ارتفاع التكلفة">ارتفاع التكلفة</option>
                                 <option value="تصاريح">تصاريح</option>
                                 <option value="عدم إمكانية">عدم إمكانية</option>
@@ -3113,6 +3330,24 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
                                 <option value="بعد المسافة">بعد المسافة</option>
                                 <option value="تعديل مسار">تعديل مسار</option>
                                 <option value="أخرى">أخرى</option>
+                                {formData['اسباب التعذر'] &&
+                                  ![
+                                    ...STALLED_PERMIT_REASON_OPTIONS,
+                                    'ارتفاع التكلفة',
+                                    'تصاريح',
+                                    'عدم إمكانية',
+                                    'تصاريح مرور',
+                                    'تصاريح سكة حديد',
+                                    'اعتراض مالك',
+                                    'اعتراض أهالي',
+                                    'التنسيق مع جهات حكومية',
+                                    'بعد المسافة',
+                                    'تعديل مسار',
+                                    'أخرى',
+                                    'لا يوجد تعذر',
+                                  ].includes(formData['اسباب التعذر']) && (
+                                    <option value={formData['اسباب التعذر']}>{formData['اسباب التعذر']}</option>
+                                  )}
                               </select>
                             </div>
 
@@ -3240,6 +3475,20 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
                               className="border-2 border-rose-300 rounded-xl px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-rose-400 bg-rose-50/20 font-medium shadow-xs"
                             />
                           </div>
+
+                          {/* إثبات موقف التعذر الإلزامي لحالة متعذر تصاريح / متعذر تصاريح دخول */}
+                          {isPermitStalledProofRequired && (
+                            <StalledPermitProofSection
+                              fileName={formData.stalledProofName || formData['المستند']}
+                              fileUrl={resolveStalledProofUrl(formData)}
+                              record={formData}
+                              uploading={uploadingStalledProof}
+                              disabled={isReadOnly}
+                              error={errors.stalledProof}
+                              onFileSelect={handleStalledProofFileSelect}
+                              onRemove={handleRemoveStalledProof}
+                            />
+                          )}
                         </div>
                       )}
 
@@ -3916,6 +4165,19 @@ export const WeAddDataModal: React.FC<WeAddDataModalProps> = ({
                       </div>
                     </div>
                   </div>
+
+                  {isPermitStalledProofRequired && (
+                    <StalledPermitProofSection
+                      fileName={formData.stalledProofName || formData['المستند']}
+                      fileUrl={resolveStalledProofUrl(formData)}
+                      record={formData}
+                      uploading={uploadingStalledProof}
+                      disabled={isReadOnly}
+                      error={errors.stalledProof}
+                      onFileSelect={handleStalledProofFileSelect}
+                      onRemove={handleRemoveStalledProof}
+                    />
+                  )}
 
                   {/* ──────────────────────────────────────────────────────────── */}
                   {/* حقل إرفاق مستند إثبات الموقف الحالي (شرطي للحالات المحددة)  */}

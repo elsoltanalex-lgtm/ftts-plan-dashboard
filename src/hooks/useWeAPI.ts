@@ -75,28 +75,28 @@ export function normalizeRecord(row: Record<string, any>): WeRecord {
   const { data: _stripTopData, ...topWithoutData } = rawRow as Record<string, any>;
 
   const siteCode = base['site code'] || rawRow['site code'] || rawRow.site_code || rawRow['Site code'] || '';
-  const docUrl = base.documentUrl || rawRow.documentUrl || base.attachmentUrl || rawRow.attachmentUrl || '';
-  const docName = base['المستند'] || rawRow['المستند'] || (docUrl ? `Doc-${siteCode}.pdf` : '');
+  const docUrl = base.stalledProofUrl || rawRow.stalledProofUrl || base.documentUrl || rawRow.documentUrl || base.attachmentUrl || rawRow.attachmentUrl || '';
+  const docName = base.stalledProofName || base['المستند'] || rawRow['المستند'] || (docUrl ? `Doc-${siteCode}.pdf` : '');
   const isSpecial = isWeSpecialTarget(rawRow);
 
   const preserveExactSector = Boolean(base._preserveExactSector || rawRow._preserveExactSector);
   const rawExcSector = String(
     base['قطاع التنفيذ'] ||
-      base['Exc sector'] ||
-      base['Sectores'] ||
-      rawRow['Exc sector'] ||
-      rawRow['Sectores'] ||
-      rawRow['قطاع التنفيذ'] ||
-      base['Sectore'] ||
-      rawRow['Sectore'] ||
-      ''
+    base['Exc sector'] ||
+    base['Sectores'] ||
+    rawRow['Exc sector'] ||
+    rawRow['Sectores'] ||
+    rawRow['قطاع التنفيذ'] ||
+    base['Sectore'] ||
+    rawRow['Sectore'] ||
+    ''
   ).trim();
   const rawPresidency = String(
     base['رئاسة قطاعات التنفيذ'] ||
-      rawRow['رئاسة قطاعات التنفيذ'] ||
-      base['Exc Sectores'] ||
-      rawRow['Exc Sectores'] ||
-      ''
+    rawRow['رئاسة قطاعات التنفيذ'] ||
+    base['Exc Sectores'] ||
+    rawRow['Exc Sectores'] ||
+    ''
   ).trim();
 
   const effectiveExecRaw = (rawExcSector && rawExcSector !== 'غير محدد') ? rawExcSector : rawPresidency;
@@ -112,11 +112,11 @@ export function normalizeRecord(row: Record<string, any>): WeRecord {
     ...base,
     ...(normExcSector
       ? {
-          'Exc sector': normExcSector,
-          'قطاع التنفيذ': normExcSector,
-          Sectores: normExcSector,
-          Sectore: normExcSector,
-        }
+        'Exc sector': normExcSector,
+        'قطاع التنفيذ': normExcSector,
+        Sectores: normExcSector,
+        Sectore: normExcSector,
+      }
       : {}),
     ...(normPresidency ? { 'رئاسة قطاعات التنفيذ': normPresidency, 'Exc Sectores': normPresidency } : {}),
     specialTarget: isSpecial,
@@ -878,7 +878,7 @@ export async function saveRecord(
 
     const isSpecial = isWeSpecialTarget(record);
 
-    const docUrl = String(record.documentUrl || (record as any).attachmentUrl || '').trim();
+    const docUrl = String((record as any).stalledProofUrl || record.documentUrl || (record as any).attachmentUrl || '').trim();
     const isInlineDataUrl = docUrl.startsWith('data:');
     // Avoid duplicating large Base64 data URLs across two keys in the JSONB payload
     const safeAttachmentUrl = isInlineDataUrl ? '' : docUrl;
@@ -903,16 +903,16 @@ export async function saveRecord(
     const { data: _stripIncomingData, ...cleanRecord } = record as any;
     const rawIncomingExec = String(
       cleanRecord['قطاع التنفيذ'] ||
-        cleanRecord['Exc sector'] ||
-        cleanRecord['Sectores'] ||
-        cleanRecord['Sectore'] ||
-        cleanRecord.sector ||
-        ''
+      cleanRecord['Exc sector'] ||
+      cleanRecord['Sectores'] ||
+      cleanRecord['Sectore'] ||
+      cleanRecord.sector ||
+      ''
     ).trim();
     const rawIncomingPres = String(
       cleanRecord['رئاسة قطاعات التنفيذ'] ||
-        cleanRecord['Exc Sectores'] ||
-        ''
+      cleanRecord['Exc Sectores'] ||
+      ''
     ).trim();
     const preserveExactSectorSave = Boolean(cleanRecord._preserveExactSector);
     const resolvedExecSector = rawIncomingExec
@@ -920,27 +920,27 @@ export async function saveRecord(
       : (preserveExactSectorSave ? rawIncomingPres : normalizeSectorName(rawIncomingPres));
     const resolvedPresidency = rawIncomingPres
       ? (preserveExactSectorSave
+        ? rawIncomingPres
+        : isExplicitMultiSectorPresidency(rawIncomingPres)
           ? rawIncomingPres
-          : isExplicitMultiSectorPresidency(rawIncomingPres)
-            ? rawIncomingPres
-            : (resolvedExecSector || normalizeSectorName(rawIncomingPres)))
+          : (resolvedExecSector || normalizeSectorName(rawIncomingPres)))
       : resolvedExecSector;
 
     const fullData: WeRecord = {
       ...cleanRecord,
       ...(resolvedExecSector
         ? {
-            'قطاع التنفيذ': resolvedExecSector,
-            'Exc sector': resolvedExecSector,
-            Sectores: resolvedExecSector,
-            Sectore: resolvedExecSector,
-          }
+          'قطاع التنفيذ': resolvedExecSector,
+          'Exc sector': resolvedExecSector,
+          Sectores: resolvedExecSector,
+          Sectore: resolvedExecSector,
+        }
         : {}),
       ...(resolvedPresidency
         ? {
-            'رئاسة قطاعات التنفيذ': resolvedPresidency,
-            'Exc Sectores': resolvedPresidency,
-          }
+          'رئاسة قطاعات التنفيذ': resolvedPresidency,
+          'Exc Sectores': resolvedPresidency,
+        }
         : {}),
       ...(activity ? { 'التصنيف': activity, classification: activity } : {}),
       'اسباب التعذر': unifiedWeReason,

@@ -7,7 +7,21 @@ import type { VodafoneRecord } from '../types/vodafone';
 import type { SiteRecord } from '../types/dashboard';
 import { VODAFONE_RAW_RECORDS } from '../data/vodafoneSites';
 import { useAuth } from '../context/AuthContext';
-import { uploadAttachment, awaitUploadWithGrace, type UploadAttachmentResult } from '../lib/supabase';
+import {
+  uploadAttachment,
+  uploadStalledProofAttachment,
+  awaitUploadWithGrace,
+  type UploadAttachmentResult,
+} from '../lib/supabase';
+import {
+  STALLED_PERMIT_REASON_OPTIONS,
+  STALLED_PROOF_REQUIRED_ERROR,
+  hasValidStalledProofAttachment,
+  requiresStalledPermitProof,
+  resolveStalledProofName,
+  resolveStalledProofUrl,
+} from '../utils/stalledProofValidation';
+import { StalledPermitProofSection } from './StalledPermitProofSection';
 import {
   findDuplicateInLocalSites,
   checkDuplicateSiteInSupabase,
@@ -62,6 +76,7 @@ export const VODAFONE_OFFICIAL_CLASSIFICATIONS = [
 ];
 
 export const VODAFONE_OFFICIAL_UNFEASIBLE_REASONS = [
+  ...STALLED_PERMIT_REASON_OPTIONS,
   'تكلفه مرتفعه',
   'رفض استخراج تصاريح',
   'عدم امكانية التنفيذ',
@@ -124,8 +139,13 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [attachmentWarning, setAttachmentWarning] = useState('');
   const [isCustomStalledReason, setIsCustomStalledReason] = useState(false);
+  const [pendingStalledFile, setPendingStalledFile] = useState<File | null>(null);
+  const [uploadingStalledProof, setUploadingStalledProof] = useState(false);
+  const [stalledProofUploadFailed, setStalledProofUploadFailed] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const uploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
+  const stalledUploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
+  const stalledUploadSeqRef = useRef(0);
 
   // Master records list for Vodafone (official dataset + any live loaded records)
   const vodafoneMasterList = useMemo<VodafoneRecord[]>(() => {
@@ -317,6 +337,113 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
     );
   }, [normClassification]);
 
+  const isPermitStalledProofRequired = useMemo(() => {
+    return requiresStalledPermitProof(
+      normClassification,
+      formData['اسباب التعذر'] || formData['اسباب التعّذر']
+    );
+  }, [normClassification, formData['اسباب التعذر'], formData['اسباب التعّذر']]);
+
+  const handleStalledProofFileSelect = (file: File) => {
+    const seq = ++stalledUploadSeqRef.current;
+    const fileLabel = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+    setPendingStalledFile(file);
+    setUploadingStalledProof(true);
+    setStalledProofUploadFailed(false);
+    setAttachmentWarning('');
+
+    setFormData((prev) => ({
+      ...prev,
+      stalledProofName: fileLabel,
+      stalledProofUrl: '',
+      stalledProofDriveFileId: '',
+      'المستند': fileLabel,
+      documentUrl: '',
+      attachmentUrl: '',
+      driveFileId: '',
+      'موقف المرفقات': 'تم الارفاق',
+    }));
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next.stalledProof;
+      delete next._general;
+      return next;
+    });
+
+    stalledUploadPromiseRef.current = uploadStalledProofAttachment(file, 'documents')
+      .then((res) => {
+        if (stalledUploadSeqRef.current === seq) {
+          setUploadingStalledProof(false);
+          if (!res.success || !res.url) {
+            const errText = res.error || STALLED_PROOF_REQUIRED_ERROR;
+            setStalledProofUploadFailed(true);
+            setPendingStalledFile(null);
+            setFormData((prev) => ({
+              ...prev,
+              stalledProofUrl: '',
+              documentUrl: '',
+              attachmentUrl: '',
+            }));
+            setErrors((prev) => ({
+              ...prev,
+              stalledProof: `${STALLED_PROOF_REQUIRED_ERROR} (${errText})`,
+            }));
+            return res;
+          }
+          setStalledProofUploadFailed(false);
+          setPendingStalledFile(null);
+          setFormData((prev) => ({
+            ...prev,
+            stalledProofUrl: res.url || '',
+            stalledProofName: fileLabel,
+            ...(res.fileId ? { stalledProofDriveFileId: res.fileId, driveFileId: res.fileId } : {}),
+            documentUrl: res.url || '',
+            attachmentUrl: res.url || '',
+            'المستند': fileLabel,
+          }));
+          setErrors((prev) => {
+            const next = { ...prev };
+            delete next.stalledProof;
+            delete next._general;
+            return next;
+          });
+        }
+        return res;
+      })
+      .catch((err: any) => {
+        const msg = err?.message || STALLED_PROOF_REQUIRED_ERROR;
+        if (stalledUploadSeqRef.current === seq) {
+          setUploadingStalledProof(false);
+          setStalledProofUploadFailed(true);
+          setPendingStalledFile(null);
+          setErrors((prev) => ({
+            ...prev,
+            stalledProof: `${STALLED_PROOF_REQUIRED_ERROR} (${msg})`,
+          }));
+        }
+        return { success: false, error: msg };
+      });
+  };
+
+  const handleRemoveStalledProof = () => {
+    stalledUploadSeqRef.current += 1;
+    stalledUploadPromiseRef.current = null;
+    setPendingStalledFile(null);
+    setUploadingStalledProof(false);
+    setStalledProofUploadFailed(false);
+    setFormData((prev) => ({
+      ...prev,
+      stalledProofUrl: '',
+      stalledProofName: '',
+      stalledProofDriveFileId: '',
+      'المستند': '',
+      documentUrl: '',
+      attachmentUrl: '',
+      driveFileId: '',
+      'موقف المرفقات': 'لم يتم الارفاق',
+    }));
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -409,6 +536,8 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
           false
         );
         const docUrl = initialRecord.documentUrl || (initialRecord as any).attachmentUrl || '';
+        const stalledUrl = resolveStalledProofUrl(initialRecord) || docUrl;
+        const stalledName = resolveStalledProofName(initialRecord) || initialRecord['المستند'] || (docUrl ? `Doc-${initialRecord['Site code'] || ''}.pdf` : '');
         const initDelDate = String(
           initialRecord['تاريخ التسليم'] ||
           (initialRecord as any)['تاريخ التسليم '] ||
@@ -430,6 +559,8 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
           'اسباب المعوق': obstacleVal,
           documentUrl: docUrl,
           attachmentUrl: docUrl,
+          ...(stalledUrl ? { stalledProofUrl: stalledUrl } : {}),
+          ...(stalledName ? { stalledProofName: stalledName } : {}),
           'المستند': initialRecord['المستند'] || (docUrl ? `Doc-${initialRecord['Site code'] || ''}.pdf` : ''),
         });
         setStep('fill-form');
@@ -440,6 +571,11 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
       }
     }
     setIsCustomStalledReason(false);
+    stalledUploadSeqRef.current += 1;
+    stalledUploadPromiseRef.current = null;
+    setPendingStalledFile(null);
+    setUploadingStalledProof(false);
+    setStalledProofUploadFailed(false);
     setErrors({});
     setSuccessMessage('');
   }, [isOpen, mode, initialSiteCode, initialRecord]);
@@ -494,6 +630,8 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
         raw['اسباب التعذر'] || raw['اسباب التعّذر'] || (raw as any)['أسباب التعذر']
       );
       const docUrl = raw?.documentUrl || (raw as any)?.attachmentUrl || site?.documentUrl || site?.attachmentUrl || '';
+      const stalledUrl = resolveStalledProofUrl(raw) || docUrl;
+      const stalledName = resolveStalledProofName(raw) || raw['المستند'] || site?.documentName || (docUrl ? `Doc-${norm}.pdf` : '');
       setFormData({
         ...raw,
         specialTarget: isSpecial,
@@ -504,6 +642,8 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
         'اسباب المعوق': obstacleVal,
         documentUrl: docUrl,
         attachmentUrl: docUrl,
+        ...(stalledUrl ? { stalledProofUrl: stalledUrl } : {}),
+        ...(stalledName ? { stalledProofName: stalledName } : {}),
         'المستند': raw['المستند'] || site?.documentName || (docUrl ? `Doc-${norm}.pdf` : ''),
       });
     } else {
@@ -587,6 +727,7 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
       const next = { ...prev };
       delete next['التصنيف'];
       if (!willBeStalled) delete next['اسباب التعذر'];
+      if (!willBeStalled) delete next.stalledProof;
       if (!willBeObstacle) delete next['اسباب المعوق'];
       if (willBeFinishedOrStalled) delete next['التاريخ المتوقع للانتهاء'];
       if (!willRequireDoc) delete next['المستند'];
@@ -673,6 +814,18 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
       }
     }
 
+    // Conditional: إثبات موقف التعذر (متعذر تصاريح / متعذر تصاريح دخول)
+    if (isPermitStalledProofRequired) {
+      const hasStalledProof = hasValidStalledProofAttachment(formData, {
+        pendingFile: pendingStalledFile,
+        uploading: uploadingStalledProof,
+        uploadFailed: stalledProofUploadFailed,
+      });
+      if (!hasStalledProof) {
+        newErrors.stalledProof = STALLED_PROOF_REQUIRED_ERROR;
+      }
+    }
+
     const fieldErrorMessages = Object.values(newErrors).filter(Boolean);
     if (fieldErrorMessages.length > 0) {
       newErrors._general = `تعذر حفظ بيانات الموقع — يرجى استكمال المطلوب أولاً: ${fieldErrorMessages.join(' | ')}`;
@@ -716,6 +869,45 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
 
       let docUrl = formData.documentUrl || '';
       let submitDriveFileId = String((formData as any).driveFileId || '').trim();
+      let resolvedStalledProofUrl = resolveStalledProofUrl(formData) || docUrl;
+      let resolvedStalledProofName = resolveStalledProofName(formData) || String(formData['المستند'] || '').trim();
+      let resolvedStalledDriveFileId = String((formData as any).stalledProofDriveFileId || submitDriveFileId || '').trim();
+
+      if (isPermitStalledProofRequired) {
+        if (!resolvedStalledProofUrl && (stalledUploadPromiseRef.current || pendingStalledFile)) {
+          const uploadRes = stalledUploadPromiseRef.current
+            ? await stalledUploadPromiseRef.current
+            : await uploadStalledProofAttachment(pendingStalledFile!, 'documents');
+          stalledUploadPromiseRef.current = null;
+          setUploadingStalledProof(false);
+
+          if (!uploadRes?.success || !uploadRes.url) {
+            const errMsg = uploadRes?.error
+              ? `${STALLED_PROOF_REQUIRED_ERROR} (${uploadRes.error})`
+              : STALLED_PROOF_REQUIRED_ERROR;
+            setStalledProofUploadFailed(true);
+            setPendingStalledFile(null);
+            setErrors({ stalledProof: errMsg, _general: errMsg });
+            setSaving(false);
+            return;
+          }
+
+          resolvedStalledProofUrl = uploadRes.url;
+          resolvedStalledProofName =
+            resolvedStalledProofName || uploadRes.fileName || pendingStalledFile?.name || 'stalled-proof.pdf';
+          resolvedStalledDriveFileId = uploadRes.fileId || resolvedStalledDriveFileId;
+          docUrl = uploadRes.url;
+          if (uploadRes.fileId) submitDriveFileId = uploadRes.fileId;
+          setPendingStalledFile(null);
+          setStalledProofUploadFailed(false);
+        }
+
+        if (!resolvedStalledProofUrl) {
+          setErrors({ stalledProof: STALLED_PROOF_REQUIRED_ERROR, _general: STALLED_PROOF_REQUIRED_ERROR });
+          setSaving(false);
+          return;
+        }
+      }
       let deferredUploadPromise: Promise<UploadAttachmentResult> | null = !docUrl ? uploadPromiseRef.current : null;
       let failedAttachmentError = '';
 
@@ -777,6 +969,9 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
         deliveryDate: manualDelDate,
         documentUrl: docUrl,
         ...(submitDriveFileId ? { driveFileId: submitDriveFileId } : {}),
+        ...(resolvedStalledProofUrl ? { stalledProofUrl: resolvedStalledProofUrl } : {}),
+        ...(resolvedStalledProofName ? { stalledProofName: resolvedStalledProofName } : {}),
+        ...(resolvedStalledDriveFileId ? { stalledProofDriveFileId: resolvedStalledDriveFileId } : {}),
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,
@@ -1380,6 +1575,7 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
                               setErrors((prev) => {
                                 const next = { ...prev };
                                 delete next['اسباب التعذر'];
+                                delete next.stalledProof;
                                 delete next._general;
                                 return next;
                               });
@@ -1411,6 +1607,7 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
                               setErrors((prev) => {
                                 const next = { ...prev };
                                 delete next['اسباب التعذر'];
+                                delete next.stalledProof;
                                 delete next._general;
                                 return next;
                               });
@@ -1423,6 +1620,20 @@ export const VodafoneAddDataModal: React.FC<VodafoneAddDataModalProps> = ({
 
                         {errors['اسباب التعذر'] && (
                           <p className="text-[10px] text-rose-500 mt-1 font-bold">{errors['اسباب التعذر']}</p>
+                        )}
+
+                        {isPermitStalledProofRequired && (
+                          <div className="pt-2">
+                            <StalledPermitProofSection
+                              fileName={(formData as any).stalledProofName || formData['المستند']}
+                              fileUrl={resolveStalledProofUrl(formData)}
+                              record={formData}
+                              uploading={uploadingStalledProof}
+                              error={errors.stalledProof}
+                              onFileSelect={handleStalledProofFileSelect}
+                              onRemove={handleRemoveStalledProof}
+                            />
+                          </div>
                         )}
                       </div>
                     );

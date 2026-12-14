@@ -128,6 +128,8 @@ export const ORANGE_APPROVED_CLASSIFICATIONS = [
 
 // Stall & Obstacle Reasons for Orange
 export const ORANGE_STALL_REASONS = [
+  'متعذر تصاريح',
+  'متعذر تصاريح دخول',
   'رفض استخراج تصاريح',
   'معوقات تصاريح دخول',
   'تكلفه مرتفعه',
