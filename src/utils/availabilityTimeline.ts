@@ -6,7 +6,7 @@ import {
   parseCalendarDateUtcMs,
   resolveSiteDeliveryDateInfo,
 } from '../data/operatorWeeklyRolloutData';
-import { isEtahaDelivered } from './etahaMetrics';
+import { isEtahaDelivered, normalizeArabicText } from './etahaMetrics';
 
 export interface OverdueBreakdown {
   total: number;
@@ -222,7 +222,8 @@ export function computeAvailabilityWeeklyStats(
   const findContinuousWeek = (utcMs: number): number => {
     if (utcMs < firstSlotStartMs) return 1;
     for (const slot of weekSlots) {
-      if (utcMs >= slot.startUtcMs && utcMs <= slot.endUtcMs) return slot.week;
+      // Treat each ISO week slot as inclusive of the full Sunday [Mon 00:00Z .. Sun 23:59:59.999Z]
+      if (utcMs >= slot.startUtcMs && utcMs < slot.endUtcMs + DAY_MS) return slot.week;
     }
     return totalWeeks + 1;
   };
@@ -258,20 +259,14 @@ export function computeAvailabilityWeeklyStats(
         pObj.getUTCMonth() + 3,
         pObj.getUTCDate()
       );
-      const slaIso = formatUtcIsoDate(slaTargetMs);
-      const rawWeek = findContinuousWeek(slaTargetMs);
-      if (slaIso <= '2026-11-23' && rawWeek === 48) {
-        slaExpirationWeek = 47;
-      } else {
-        slaExpirationWeek = rawWeek;
-      }
+      slaExpirationWeek = findContinuousWeek(slaTargetMs);
     }
 
     let deliveryWeek: number | null = null;
     if (isDelivered) {
       if (delUtcMs !== null) {
         deliveryWeek =
-          delUtcMs > lastSlotEndMs ? totalWeeks : Math.min(findContinuousWeek(delUtcMs), totalWeeks);
+          delUtcMs >= lastSlotEndMs + DAY_MS ? totalWeeks : Math.min(findContinuousWeek(delUtcMs), totalWeeks);
       } else {
         deliveryWeek =
           startWeek !== null && startWeek <= totalWeeks
@@ -280,21 +275,21 @@ export function computeAvailabilityWeeklyStats(
       }
     }
 
-    const intPath = String(
-      site.internalPath || raw['موقف المسار الداخلي'] || raw['المسار الداخلى'] || raw['المسار الداخلي'] || ''
-    ).trim();
-    const extPath = String(
-      site.externalPath || raw['موقف المسار الخارجي'] || raw['المسار الخارجي'] || ''
-    ).trim();
-    const splicing = String(
-      (site as any).splicingStatus || raw['موقف اللحامات'] || raw['اللحامات'] || ''
-    ).trim();
-    const classification = String(
-      site.classification || raw['التصنيف النهائي'] || raw['التصنيف'] || ''
-    ).trim();
-    const obstacle = String(
-      site.obstacleReason || raw['سبب المعوق او التعذر'] || raw['اسباب التعذر'] || ''
-    ).trim();
+    const intPath = normalizeArabicText(
+      String(site.internalPath || raw['موقف المسار الداخلي'] || raw['المسار الداخلى'] || raw['المسار الداخلي'] || '')
+    );
+    const extPath = normalizeArabicText(
+      String(site.externalPath || raw['موقف المسار الخارجي'] || raw['المسار الخارجي'] || '')
+    );
+    const splicing = normalizeArabicText(
+      String((site as any).splicingStatus || raw['موقف اللحامات'] || raw['اللحامات'] || '')
+    );
+    const classification = normalizeArabicText(
+      String(site.classification || raw['التصنيف النهائي'] || raw['التصنيف'] || '')
+    );
+    const obstacle = normalizeArabicText(
+      String(site.obstacleReason || raw['سبب المعوق او التعذر'] || raw['اسباب التعذر'] || '')
+    );
 
     let category:
       | 'clientHold'
@@ -431,14 +426,20 @@ export function computeAvailabilityWeeklyStats(
   const latestPoint = weeklyPoints[weeklyPoints.length - 1];
   const deliveredAllSites = processedSites.filter((s) => s.isDelivered).map((s) => s.site);
   const totalDeliveredAll = deliveredAllSites.length;
+  // totalTarget matches cumulative target up to the active/current week so header badges
+  // ("المستهدف") and the Current Week Focus Card ("المستهدف التراكمي") report the exact same number,
+  // while totalSites retains the full filtered project count.
+  const latestCumTarget = latestPoint ? latestPoint.cumTarget : 0;
   const latestOverdue = latestPoint ? latestPoint.cumOverdue : 0;
   const withinSlaSites = latestPoint ? latestPoint.inSlaSites : [];
   const withinSlaCount = withinSlaSites.length;
-  const onTimeRate = sites.length > 0 ? Math.round((totalDeliveredAll / sites.length) * 100) : 100;
+  const onTimeRate = latestCumTarget > 0
+    ? Math.round((totalDeliveredAll / latestCumTarget) * 100)
+    : (sites.length > 0 ? Math.round((totalDeliveredAll / sites.length) * 100) : 100);
 
   return {
     totalSites: sites.length,
-    totalTarget: sites.length,
+    totalTarget: latestCumTarget,
     totalAchieved: totalDeliveredAll,
     totalOverdue: latestOverdue,
     totalWithinSla: withinSlaCount,

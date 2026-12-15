@@ -20,6 +20,7 @@ import {
 import { resolveExpectedDateIso, isExpectedDateOverdue } from '../filterUtils';
 import { normalizeToCanonicalClassification } from '../../data/dashboardData';
 import { calculateWeSectorMetrics, computeSectorWeeklyHistory } from '../weSectorMetrics';
+import { computeEtahaKpis, isEtahaDelivered, normalizeArabicText } from '../etahaMetrics';
 
 function makeFttsSite(
   company: 'WE' | 'Vodafone' | 'Orange',
@@ -362,5 +363,70 @@ describe('Progress, Weekly Track & Commitment Synchronization across Availabilit
 
     expect(html).toContain('التحول الرقمي');
     expect(html).not.toContain('parseDeliveryDateMs');
+  });
+
+  it('keeps strict 1:1 parity between Availability Top KPIs and Weekly Progress totals while rejecting incomplete paths', () => {
+    const dec15 = new Date(Date.UTC(2026, 11, 15, 12, 0, 0));
+
+    // Completed & delivered site (with Arabic hamza/ta-marbuta/diacritic variants)
+    const deliveredFull: SiteRecord = {
+      ...makeAvailabilitySite('ET-FULL-1', '10/09/2026', 'تم التسليم', 'تم الانتهاء والتسليم', '08/12/2026'),
+      internalPath: 'تم الانتهاء',
+      externalPath: 'تم الإنتهـاء',
+    };
+
+    // Mirrors Supabase anomaly rows (069-1-28 / 066-1-19): deliveryStatus says تم التسليم while internalPath is لم يتم
+    const incompleteDeliveredFlag: SiteRecord = {
+      ...makeAvailabilitySite('ET-INC-1', '10/09/2026', 'تم التسليم', 'تم التسليم', ''),
+      internalPath: 'لم يتم',
+      externalPath: 'تم الانتهاء',
+    };
+
+    // Sunday non-midnight delivery inside W50 (Dec 7 - 13, 2026) and Nov 23 payment SLA boundary
+    const sundayEveningSite: SiteRecord = {
+      ...makeAvailabilitySite('ET-SUN-50', '2026-08-23', 'تم التسليم', 'تم الانتهاء والتسليم', '2026-12-13T18:30:00Z'),
+      internalPath: 'تَم الانتهاء',
+      externalPath: 'تم الانتهاء',
+    };
+
+    // Future-started site outside W51 (should count in totalSites, not in cumTarget up to W51)
+    const futurePaySite: SiteRecord = {
+      ...makeAvailabilitySite('ET-FUT-52', '2026-12-22', 'لم يتم', 'جاري تصاريح'),
+      internalPath: 'لم يتم',
+      externalPath: 'جاري تصاريح',
+    };
+
+    const dataset = [deliveredFull, incompleteDeliveredFlag, sundayEveningSite, futurePaySite];
+    const kpis = computeEtahaKpis(dataset);
+    const weekly = computeAvailabilityWeeklyStats(dataset, dec15);
+
+    expect(isEtahaDelivered(incompleteDeliveredFlag)).toBe(false);
+    expect(isEtahaDelivered(deliveredFull)).toBe(true);
+    expect(isEtahaDelivered(sundayEveningSite)).toBe(true);
+
+    // KPI Cards ("تم الانتهاء داخلي" & "الموقف العام") === Weekly Progress ("تم تسليمها واعتمادها" & "المحقق التراكمي")
+    expect(kpis.totalSites).toBe(4);
+    expect(kpis.internalDone).toBe(2);
+    expect(kpis.bothPathsDone).toBe(2);
+    expect(kpis.delivered).toBe(kpis.bothPathsDone);
+    expect(weekly.totalAchieved).toBe(kpis.bothPathsDone);
+
+    const lastPoint = weekly.weeklyPoints[weekly.weeklyPoints.length - 1];
+    const sumWeekly = weekly.weeklyPoints.reduce((acc, p) => acc + p.achievedThisWeek, 0);
+    expect(lastPoint.cumAchieved).toBe(kpis.bothPathsDone);
+    expect(sumWeekly).toBe(kpis.bothPathsDone);
+
+    // Target badge matches current cumulative target up to W51 (excludes Dec 22 future start)
+    expect(weekly.totalSites).toBe(4);
+    expect(weekly.totalTarget).toBe(3);
+    expect(lastPoint.cumTarget).toBe(3);
+
+    // Sunday evening (Dec 13 18:30Z) & Dec 8 both map into ISO W50 (Dec 7 - 13, 2026)
+    const w50 = weekly.weeklyPoints.find((p) => p.week === 50);
+    expect(w50?.dateRange).toBe('Dec 7 - 13, 2026');
+    expect(w50?.achievedThisWeek).toBe(2);
+
+    // 2026-08-23 + 3 months = 2026-11-23 (Monday start of W48), no artificial shift to W47
+    expect(normalizeArabicText('  تَمَ   الإنتهـاء   بالكامل  ')).toBe('تم الانتهاء بالكامل');
   });
 });

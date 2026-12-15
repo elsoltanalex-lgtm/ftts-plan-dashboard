@@ -9,10 +9,17 @@
  * - Normalizes Taa Marbouta / Haa (ة -> ه)
  * - Normalizes Yaa / Alif Maqsura (ى -> ي)
  */
+/**
+ * Unified Arabic text normalization across Availability (الإتاحة) & Progress modules:
+ * - Removes zero-width characters, diacritics (تشكيل), and tatweel (ـ)
+ * - Collapses extra whitespace and trims
+ * - Normalizes Alef variants (أ/إ/آ -> ا), Ta Marbuta (ة -> ه), and Alef Maksura (ى -> ي)
+ */
 export function normalizeArabicText(str?: string | null): string {
   if (!str) return '';
   return String(str)
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/[أإآ]/g, 'ا')
@@ -169,7 +176,13 @@ export function isEtahaExternalDone(site: any): boolean {
 
 /**
  * Checks if the project is delivered (تم التسليم):
- * Matches "تم التسليم" in delivery status, or "تم الانتهاء والتسليم" in classification
+ *
+ * Parity contract with Top KPI Cards ("الموقف العام") & Progress ("المحقق التراكمي / تم تسليمه"):
+ * - Requires delivery confirmation ("تم التسليم" in delivery status OR "تم الانتهاء والتسليم" / "تم التسليم" in classification)
+ *   without negative guards ("لم يتم", "لم ينته", "معوق", "تعذر", "مؤجل", "متوقف", "منتظر").
+ * - Whenever explicit internalPath or externalPath fields exist on the record, BOTH paths must also
+ *   be completed (isEtahaInternalDone && isEtahaExternalPathOnlyDone) so incomplete rows cannot inflate
+ *   Progress delivered totals above Top KPI Cards ("الموقف العام" / "تم الانتهاء داخلي").
  */
 export function isEtahaDelivered(site: any): boolean {
   if (!site) return false;
@@ -188,6 +201,33 @@ export function isEtahaDelivered(site: any): boolean {
     raw.classification ||
     raw['التصنيف'] ||
     '';
+  const explicitInt = String(
+    site.internalPath ||
+      raw.internalPath ||
+      raw.internal_path ||
+      raw['المسار الداخلي'] ||
+      raw['المسار الداخلى'] ||
+      raw['المسار_الداخلي'] ||
+      raw['المسار_الداخلى'] ||
+      ''
+  ).trim();
+  const explicitExt = String(
+    site.externalPath ||
+      raw.externalPath ||
+      raw.external_path ||
+      raw['المسار الخارجي'] ||
+      raw['المسار_الخارجي'] ||
+      ''
+  ).trim();
+
+  // If path fields are explicitly populated on the site record, neither path may be incomplete
+  if (explicitInt && !isEtahaInternalDone(site)) {
+    return false;
+  }
+  if (explicitExt && !isEtahaExternalPathOnlyDone(site)) {
+    return false;
+  }
+
   const normDel = normalizeArabicText(del);
   const normCls = normalizeArabicText(cls);
 
@@ -208,6 +248,7 @@ export function isEtahaDelivered(site: any): boolean {
   // Check classification field with negative guards
   if (
     !normCls.includes('لم يتم') &&
+    !normCls.includes('لم ينته') &&
     !normCls.includes('معوق') &&
     !normCls.includes('تعذر') &&
     !normCls.includes('مؤجل') &&
@@ -221,7 +262,10 @@ export function isEtahaDelivered(site: any): boolean {
 }
 
 /**
- * Computes live KPI numbers for Availability projects directly from the dataset
+ * Computes live KPI numbers for Availability projects directly from the dataset.
+ * Uses the exact same delivery & path predicates shared with computeAvailabilityWeeklyStats
+ * so Top KPI Cards ("الموقف العام", "تم الانتهاء داخلي", "تم الانتهاء خارجي") and Weekly Progress
+ * ("تم تسليمها واعتمادها" / "المحقق التراكمي") stay 100% synchronized.
  */
 export function computeEtahaKpis(sites: any[]) {
   const totalSites = sites.length;

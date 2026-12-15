@@ -2925,10 +2925,10 @@ export const Dashboard: React.FC = () => {
               )}
             </div>
 
-            {/* 8. Weekly Performance Tracking Line Chart (Positioned at the VERY BOTTOM, dynamically bound to top filters) */}
+            {/* 8. Weekly Performance Tracking Line Chart (Positioned at the VERY BOTTOM, bound 1:1 to kpiScopeSites in Availability so Top Cards & Progress match identically) */}
             <div className="mb-8">
               <WeeklyPerformanceLineChart
-                sites={filteredSites}
+                sites={activeScope === 'ETAHA' || activeScope === 'AVAILABILITY' ? kpiScopeSites : filteredSites}
                 filters={filters}
                 activeScope={activeScope}
                 onInspectSites={(title, inspectSites) => {
