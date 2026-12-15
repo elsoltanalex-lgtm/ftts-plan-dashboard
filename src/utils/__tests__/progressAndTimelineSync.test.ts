@@ -126,11 +126,11 @@ describe('Progress, Weekly Track & Commitment Synchronization across Availabilit
       'لم يتم',
       'معوقات'
     );
-    // Delivered via "تم الانتهاء والتسليم" classification even if deliveryStatus says جاري تصاريح
+    // Delivered via "تم الانتهاء والتسليم" classification when deliveryStatus is completed ("تم الانتهاء")
     const deliveredClsSite = makeAvailabilitySite(
       'ET-DEL-CLS',
       '24/08/2026',
-      'جاري تصاريح',
+      'تم الانتهاء',
       'تم الانتهاء والتسليم',
       '03/12/2026'
     );
@@ -416,10 +416,11 @@ describe('Progress, Weekly Track & Commitment Synchronization across Availabilit
     expect(lastPoint.cumAchieved).toBe(kpis.bothPathsDone);
     expect(sumWeekly).toBe(kpis.bothPathsDone);
 
-    // Target badge matches current cumulative target up to W51 (excludes Dec 22 future start)
+    // Target badge & cumTarget reflect the complete filtered scope (4 sites === totalSites)
     expect(weekly.totalSites).toBe(4);
-    expect(weekly.totalTarget).toBe(3);
-    expect(lastPoint.cumTarget).toBe(3);
+    expect(weekly.totalTarget).toBe(4);
+    expect(lastPoint.cumTarget).toBe(4);
+    expect(lastPoint.targetSites.map((s) => s.siteCode)).toHaveLength(4);
 
     // Sunday evening (Dec 13 18:30Z) & Dec 8 both map into ISO W50 (Dec 7 - 13, 2026)
     const w50 = weekly.weeklyPoints.find((p) => p.week === 50);
@@ -428,5 +429,70 @@ describe('Progress, Weekly Track & Commitment Synchronization across Availabilit
 
     // 2026-08-23 + 3 months = 2026-11-23 (Monday start of W48), no artificial shift to W47
     expect(normalizeArabicText('  تَمَ   الإنتهـاء   بالكامل  ')).toBe('تم الانتهاء بالكامل');
+  });
+
+  it('excludes جاري تصاريح from achieved & last-5-weeks lists, includes full scope target, and checks 3-month SLA vs reference date', () => {
+    const dec15 = new Date(Date.UTC(2026, 11, 15, 12, 0, 0));
+
+    // Permits in progress on deliveryStatus -> must NEVER enter achievedSites or deliveredLast5WeeksSites even if classification says تم الانتهاء والتسليم
+    const permitConflictSite: SiteRecord = {
+      ...makeAvailabilitySite('045-1-32', '2026-12-22', 'جاري تصاريح', 'تم الانتهاء والتسليم', '2026-12-08'),
+      internalPath: 'تم الانتهاء',
+      externalPath: 'تم الانتهاء',
+    };
+
+    // Delivered within last 5 weeks (W49: Dec 3, 2026)
+    const genuineRecentDel: SiteRecord = {
+      ...makeAvailabilitySite('065-1-73', '2026-10-14', 'تم التسليم', 'تم الانتهاء والتسليم', '2026-12-03'),
+      internalPath: 'تم الانتهاء',
+      externalPath: 'تم الانتهاء',
+    };
+
+    // Delivered historically without explicit deliveryDate (fallback paymentDate Nov 18 must NOT put it in last-5-weeks)
+    const historicalNoDelDate: SiteRecord = {
+      ...makeAvailabilitySite('ET-NODEL-DATE', '2026-11-18', 'تم التسليم', 'تم التسليم', ''),
+      internalPath: 'تم الانتهاء',
+      externalPath: 'تم الانتهاء',
+    };
+
+    // Started Sep 17 -> 3-month SLA ends Dec 17 (NOT yet overdue on Dec 15!)
+    const notYetOverdueSite = makeAvailabilitySite('048-1-48', '2026-09-17', 'جاري تصاريح', 'جاري تصاريح');
+
+    // Started Sep 14 -> 3-month SLA ended Dec 14 (< Dec 15 -> overdue on Dec 15!)
+    const strictlyOverdueSite = makeAvailabilitySite('048-1-44', '2026-09-14', 'جاري تصاريح', 'جاري تصاريح');
+
+    // Site missing start date (should count in totalSites & cumTarget, never in overdueSites)
+    const undatedSite = makeAvailabilitySite('069-1-29', '', 'لم يتم', 'تصاريح');
+
+    const sites = [
+      permitConflictSite,
+      genuineRecentDel,
+      historicalNoDelDate,
+      notYetOverdueSite,
+      strictlyOverdueSite,
+      undatedSite,
+    ];
+
+    const stats = computeAvailabilityWeeklyStats(sites, dec15);
+    const latest = stats.weeklyPoints[stats.weeklyPoints.length - 1];
+
+    // 1. Cumulative Target matches total filtered scope (6 === 6)
+    expect(stats.totalSites).toBe(6);
+    expect(stats.totalTarget).toBe(6);
+    expect(latest.cumTarget).toBe(6);
+    expect(latest.targetSites).toHaveLength(6);
+
+    // 2. Excludes "جاري تصاريح" from cumulative achieved & rolling 5-week lists
+    expect(isEtahaDelivered(permitConflictSite)).toBe(false);
+    expect(latest.cumAchieved).toBe(2);
+    expect(latest.achievedSites.map((s) => s.siteCode)).toEqual(['065-1-73', 'ET-NODEL-DATE']);
+
+    // 3. Rolling 5-week window strictly requires actual deliveryDate inside last 5 weeks
+    expect(latest.deliveredLast5Weeks).toBe(1);
+    expect(latest.deliveredLast5WeeksSites.map((s) => s.siteCode)).toEqual(['065-1-73']);
+
+    // 4. 3-month overdue evaluated accurately against asOfDate (Dec 15) from work start date
+    expect(latest.cumOverdue).toBe(1);
+    expect(latest.overdueSites.map((s) => s.siteCode)).toEqual(['048-1-44']);
   });
 });

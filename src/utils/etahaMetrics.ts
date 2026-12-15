@@ -174,15 +174,36 @@ export function isEtahaExternalDone(site: any): boolean {
   return isExtCompleted || isClsCompleted;
 }
 
+function hasPendingOrBlockedEtahaText(norm: string): boolean {
+  if (!norm) return false;
+  return (
+    norm.includes('لم يتم') ||
+    norm.includes('لم ينته') ||
+    norm.includes('جاري') ||
+    norm.includes('تصاريح') ||
+    norm.includes('تصريح') ||
+    norm.includes('معوق') ||
+    norm.includes('تعذر') ||
+    norm.includes('متعذر') ||
+    norm.includes('مؤجل') ||
+    norm.includes('متوقف') ||
+    norm.includes('منتظر') ||
+    norm.includes('تحت ') ||
+    norm.includes('قيد ')
+  );
+}
+
 /**
- * Checks if the project is delivered (تم التسليم):
+ * Checks if the project is genuinely delivered (تم التسليم):
  *
- * Parity contract with Top KPI Cards ("الموقف العام") & Progress ("المحقق التراكمي / تم تسليمه"):
- * - Requires delivery confirmation ("تم التسليم" in delivery status OR "تم الانتهاء والتسليم" / "تم التسليم" in classification)
- *   without negative guards ("لم يتم", "لم ينته", "معوق", "تعذر", "مؤجل", "متوقف", "منتظر").
- * - Whenever explicit internalPath or externalPath fields exist on the record, BOTH paths must also
- *   be completed (isEtahaInternalDone && isEtahaExternalPathOnlyDone) so incomplete rows cannot inflate
- *   Progress delivered totals above Top KPI Cards ("الموقف العام" / "تم الانتهاء داخلي").
+ * Parity rules shared across Availability Weekly Progress ("المحقق التراكمي / تم تسليمه",
+ * "المسلمة آخر 5 أسابيع") and Dashboard filters:
+ * - Rejects any record where internalPath or externalPath is explicitly populated and incomplete.
+ * - Rejects any record whose deliveryStatus ("موقف التسليم") OR classification ("التصنيف") indicates
+ *   in-progress, pending permits ("جاري تصاريح"), obstacles, or non-delivery — preventing partially
+ *   updated records from leaking into delivered lists.
+ * - Requires positive confirmation ("تم التسليم" / "مسلم" / "تم" in delivery status, OR
+ *   "تم الانتهاء والتسليم" / "تم التسليم" / "تسليم" in classification).
  */
 export function isEtahaDelivered(site: any): boolean {
   if (!site) return false;
@@ -231,30 +252,18 @@ export function isEtahaDelivered(site: any): boolean {
   const normDel = normalizeArabicText(del);
   const normCls = normalizeArabicText(cls);
 
-  // Check delivery status field with negative guards
-  if (
-    !normDel.includes('لم يتم') &&
-    !normDel.includes('لم ينته') &&
-    !normDel.includes('معوق') &&
-    !normDel.includes('تعذر') &&
-    !normDel.includes('مؤجل') &&
-    !normDel.includes('متوقف') &&
-    !normDel.includes('منتظر') &&
-    (normDel.includes('تم التسليم') || normDel === 'مسلم' || normDel === 'تم')
-  ) {
+  // Strict guard: never treat "جاري تصاريح" or any incomplete/blocked delivery status or classification as delivered
+  if (hasPendingOrBlockedEtahaText(normDel) || hasPendingOrBlockedEtahaText(normCls)) {
+    return false;
+  }
+
+  // Positive check on delivery status field
+  if (normDel.includes('تم التسليم') || normDel === 'مسلم' || normDel === 'تم') {
     return true;
   }
 
-  // Check classification field with negative guards
-  if (
-    !normCls.includes('لم يتم') &&
-    !normCls.includes('لم ينته') &&
-    !normCls.includes('معوق') &&
-    !normCls.includes('تعذر') &&
-    !normCls.includes('مؤجل') &&
-    !normCls.includes('متوقف') &&
-    (normCls.includes('تم الانتهاء والتسليم') || normCls.includes('تم التسليم') || normCls === 'تسليم')
-  ) {
+  // Positive check on classification field
+  if (normCls.includes('تم الانتهاء والتسليم') || normCls.includes('تم التسليم') || normCls === 'تسليم') {
     return true;
   }
 

@@ -214,6 +214,7 @@ export function computeAvailabilityWeeklyStats(
   asOfDate: Date = new Date(),
   maxWeekOverride?: number
 ): AvailabilityWeeklyStats {
+  const refUtcMs = Date.UTC(asOfDate.getFullYear(), asOfDate.getMonth(), asOfDate.getDate());
   const weekSlots = buildAvailabilityWeekSlots(asOfDate, maxWeekOverride);
   const totalWeeks = Math.max(1, weekSlots.length);
   const firstSlotStartMs = weekSlots[0].startUtcMs;
@@ -232,34 +233,47 @@ export function computeAvailabilityWeeklyStats(
     const raw = site.rawRecord || {};
     const pVal =
       site.paymentAndStartDate ||
+      raw['تاريخ البدء في العمل'] ||
+      raw['تاريخ البدء فى العمل'] ||
       raw['تاريخ السداد والبدء في التنفيذ'] ||
       raw['تاريخ السداد و البدء فى التنفيذ'] ||
       raw['تاريخ السداد والبدء فى التنفيذ'] ||
       raw['تاريخ السداد'] ||
+      raw['تاريخ البدء'] ||
       raw.paymentAndStartDate ||
       raw.payment_and_start_date;
 
     const pUtcMs = parseCalendarDateUtcMs(pVal);
+    const createdUtcMs = parseCalendarDateUtcMs(
+      site.createdAt || raw._createdAt || raw.created_at
+    );
     const delInfo = resolveSiteDeliveryDateInfo(site);
     const delUtcMs = delInfo.ms;
 
     // Unified delivery check shared 1:1 with EtahaKpiCards and Dashboard filters
     const isDelivered = isEtahaDelivered(site);
 
-    let startWeek: number | null = null;
-    if (pUtcMs !== null) {
-      startWeek = findContinuousWeek(pUtcMs);
-    }
+    // Explicit start week strictly for elapsed-work / 3-month SLA tracking
+    const startWeek: number | null = pUtcMs !== null ? findContinuousWeek(pUtcMs) : null;
 
-    let slaExpirationWeek = totalWeeks + 999;
+    // Cumulative target week places every project in the current scope into the timeline (clamped
+    // at current week for undated/post-week items) so latestPoint.cumTarget === sites.length (388)
+    const targetWeek: number =
+      pUtcMs !== null
+        ? Math.min(findContinuousWeek(pUtcMs), totalWeeks)
+        : createdUtcMs !== null
+          ? Math.min(findContinuousWeek(createdUtcMs), totalWeeks)
+          : totalWeeks;
+
+    // Exact 3-calendar-month SLA expiration date computed in UTC from work/payment start date
+    let slaTargetMs: number | null = null;
     if (pUtcMs !== null) {
       const pObj = new Date(pUtcMs);
-      const slaTargetMs = Date.UTC(
+      slaTargetMs = Date.UTC(
         pObj.getUTCFullYear(),
         pObj.getUTCMonth() + 3,
         pObj.getUTCDate()
       );
-      slaExpirationWeek = findContinuousWeek(slaTargetMs);
     }
 
     let deliveryWeek: number | null = null;
@@ -322,7 +336,9 @@ export function computeAvailabilityWeeklyStats(
     return {
       site,
       startWeek,
-      slaExpirationWeek,
+      targetWeek,
+      slaTargetMs,
+      delUtcMs,
       isDelivered,
       deliveryWeek,
       category,
@@ -364,9 +380,20 @@ export function computeAvailabilityWeeklyStats(
 
   for (const slot of weekSlots) {
     const w = slot.week;
-    const targetMatches = processedSites.filter((s) => s.startWeek !== null && s.startWeek <= w);
+    // For the active live week, evaluate 3-month SLA against today's actual calendar date (refUtcMs)
+    // instead of the future Sunday end-of-week so upcoming SLA dates are never marked overdue early.
+    const slotEndInclusiveMs = slot.endUtcMs + DAY_MS - 1;
+    const weekCutoffMs =
+      w === totalWeeks && maxWeekOverride === undefined
+        ? Math.min(refUtcMs, slotEndInclusiveMs)
+        : slotEndInclusiveMs;
+    const isDeliveredAsOfWeek = (s: (typeof processedSites)[number]) =>
+      s.isDelivered &&
+      (s.delUtcMs !== null ? s.delUtcMs <= slotEndInclusiveMs : s.deliveryWeek !== null && s.deliveryWeek <= w);
+
+    const targetMatches = processedSites.filter((s) => s.targetWeek <= w);
     const targetSites = targetMatches.map((s) => s.site);
-    const targetThisWeek = processedSites.filter((s) => s.startWeek === w).length;
+    const targetThisWeek = processedSites.filter((s) => s.targetWeek === w).length;
 
     const achievedMatches = processedSites.filter(
       (s) => s.isDelivered && s.deliveryWeek !== null && s.deliveryWeek <= w
@@ -376,22 +403,35 @@ export function computeAvailabilityWeeklyStats(
       (s) => s.isDelivered && s.deliveryWeek === w
     ).length;
 
+    // Rolling 5-week delivery window anchored strictly on actual delivery date (delUtcMs)
+    const window5StartMs = weekSlots[Math.max(0, w - 5)].startUtcMs;
     const deliveredLast5WeeksMatches = processedSites.filter(
-      (s) => s.isDelivered && s.deliveryWeek !== null && s.deliveryWeek >= Math.max(1, w - 4) && s.deliveryWeek <= w
+      (s) =>
+        s.isDelivered &&
+        s.delUtcMs !== null &&
+        s.delUtcMs >= window5StartMs &&
+        s.delUtcMs <= slotEndInclusiveMs
     );
     const deliveredLast5WeeksSites = deliveredLast5WeeksMatches.map((s) => s.site);
 
     const overdueMatches = processedSites.filter(
-      (s) => s.slaExpirationWeek <= w && (!s.isDelivered || (s.deliveryWeek !== null && s.deliveryWeek > w))
+      (s) =>
+        s.slaTargetMs !== null &&
+        s.slaTargetMs < weekCutoffMs &&
+        !isDeliveredAsOfWeek(s)
     );
     const overdueSites = overdueMatches.map((s) => s.site);
     const overdueThisWeek = processedSites.filter(
-      (s) => s.slaExpirationWeek === w && (!s.isDelivered || (s.deliveryWeek !== null && s.deliveryWeek > w))
+      (s) =>
+        s.slaTargetMs !== null &&
+        s.slaTargetMs < weekCutoffMs &&
+        (w === 1 ? true : s.slaTargetMs >= slot.startUtcMs) &&
+        !isDeliveredAsOfWeek(s)
     ).length;
     const overdueBreakdown = buildBreakdown(overdueMatches);
 
     const startedUndeliveredMatches = processedSites.filter(
-      (s) => s.startWeek !== null && s.startWeek <= w && (!s.isDelivered || (s.deliveryWeek !== null && s.deliveryWeek > w))
+      (s) => s.startWeek !== null && s.startWeek <= w && !isDeliveredAsOfWeek(s)
     );
     const startedUndeliveredSites = startedUndeliveredMatches.map((s) => s.site);
     const overdueSet = new Set(overdueSites);
@@ -426,10 +466,9 @@ export function computeAvailabilityWeeklyStats(
   const latestPoint = weeklyPoints[weeklyPoints.length - 1];
   const deliveredAllSites = processedSites.filter((s) => s.isDelivered).map((s) => s.site);
   const totalDeliveredAll = deliveredAllSites.length;
-  // totalTarget matches cumulative target up to the active/current week so header badges
-  // ("المستهدف") and the Current Week Focus Card ("المستهدف التراكمي") report the exact same number,
-  // while totalSites retains the full filtered project count.
-  const latestCumTarget = latestPoint ? latestPoint.cumTarget : 0;
+  // totalTarget matches cumulative target at the current week (=== sites.length = 388) so header badges,
+  // Hover Tooltip, Focus Cards, and "مشروعات النطاق المفلتر" stay 100% aligned.
+  const latestCumTarget = latestPoint ? latestPoint.cumTarget : sites.length;
   const latestOverdue = latestPoint ? latestPoint.cumOverdue : 0;
   const withinSlaSites = latestPoint ? latestPoint.inSlaSites : [];
   const withinSlaCount = withinSlaSites.length;

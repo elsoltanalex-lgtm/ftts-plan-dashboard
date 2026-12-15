@@ -46,6 +46,7 @@ import {
   type OperatorWeekAggregated,
 } from '../data/operatorWeeklyRolloutData';
 import { isDigitalTransformationOverallDone } from '../hooks/useTahawolAPI';
+import { isEtahaDelivered } from '../utils/etahaMetrics';
 import {
   getWeekNumber,
   computeAvailabilityWeeklyStats,
@@ -439,13 +440,13 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
       selectedOperator === 'All'
         ? sites
         : sites.filter((s) => {
-            const comp = String(s.company || '').trim().toLowerCase();
-            if (!comp) return true;
-            if (selectedOperator === 'WE') return comp.includes('we');
-            if (selectedOperator === 'Vodafone') return comp.includes('voda');
-            if (selectedOperator === 'Orange') return comp.includes('orange');
-            return true;
-          });
+          const comp = String(s.company || '').trim().toLowerCase();
+          if (!comp) return true;
+          if (selectedOperator === 'WE') return comp.includes('we');
+          if (selectedOperator === 'Vodafone') return comp.includes('voda');
+          if (selectedOperator === 'Orange') return comp.includes('orange');
+          return true;
+        });
 
     const activeDepts = Array.isArray(activeDeptFilter)
       ? activeDeptFilter.filter(Boolean)
@@ -454,16 +455,16 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
         : [];
     return activeDepts.length > 0
       ? companyFiltered.filter((s) => {
-          const rawDept = String(
-            s.generalAdmin ||
-              s.rawRecord?.['الادارة العامة المنفذة'] ||
-              s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] ||
-              s.rawRecord?.['الادارة العامة'] ||
-              ''
-          ).trim();
-          const cAdmin = toCanonicalDepartment(rawDept);
-          return activeDepts.some((ad) => toCanonicalDepartment(ad) === cAdmin);
-        })
+        const rawDept = String(
+          s.generalAdmin ||
+          s.rawRecord?.['الادارة العامة المنفذة'] ||
+          s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] ||
+          s.rawRecord?.['الادارة العامة'] ||
+          ''
+        ).trim();
+        const cAdmin = toCanonicalDepartment(rawDept);
+        return activeDepts.some((ad) => toCanonicalDepartment(ad) === cAdmin);
+      })
       : companyFiltered;
   }, [isFttsOperatorMode, sites, selectedOperator, activeDeptFilter]);
 
@@ -1305,7 +1306,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                     onClick={() =>
                       openInspection(
                         'المستهدف التراكمي',
-                        'المشروعات التي بدأ سدادها وتنفيذها حتى نهاية هذا الأسبوع',
+                        'إجمالي المشروعات المستهدفة في النطاق الحالي حتى نهاية هذا الأسبوع',
                         hoveredAvailabilityWeek.week,
                         hoveredAvailabilityWeek.targetSites
                       )
@@ -2043,7 +2044,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                       <Eye className="w-3.5 h-3.5 text-sky-400 group-hover:text-sky-600" />
                     </div>
                     <span className="text-[10px] text-sky-700 block mt-0.5">
-                      سداد وبدء التنفيذ حتى نهاية الأسبوع
+                      إجمالي مستهدف النطاق حتى نهاية الأسبوع
                     </span>
                   </div>
 
@@ -2902,7 +2903,7 @@ export const WeeklyPerformanceLineChart: React.FC<WeeklyPerformanceLineChartProp
                           raw['موقف_التسليم'] ||
                           (s.status === 'تم التسليم' ? 'تم التسليم' : 'لم يتم')
                         ).trim();
-                        const isDel = delStatus === 'تم التسليم';
+                        const isDel = isEtahaDelivered(s);
                         const dDate = resolveSiteDeliveryDateInfo(s).iso || '—';
                         const intPath = s.internalPath || raw['موقف المسار الداخلي'] || '—';
                         const extPath = s.externalPath || raw['موقف المسار الخارجي'] || '—';
