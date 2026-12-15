@@ -39,7 +39,7 @@ import {
   toCanonicalDepartment,
   getOperatorWeeklyRollout,
   generateDynamicOperatorWeeks,
-  parseCalendarDateUtcMs,
+  parseDeliveryDateMs,
   resolveSiteDeliveryDateInfo,
   computeOperatorDeliveryWindowsForWeek,
   type OperatorWeeklySummary,

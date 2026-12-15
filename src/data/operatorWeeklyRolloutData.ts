@@ -1427,43 +1427,65 @@ const DAY_MS = 86_400_000;
  * Excel serial numbers, and Date objects.
  */
 export function parseCalendarDateUtcMs(val: unknown): number | null {
-  if (val == null || val === '') return null;
-  if (val instanceof Date) {
-    if (Number.isNaN(val.getTime())) return null;
-    return Date.UTC(val.getFullYear(), val.getMonth(), val.getDate());
-  }
-  if (typeof val === 'number' && val > 30000 && val < 60000) {
-    return Date.UTC(1899, 11, 30 + Math.floor(val));
-  }
-  const str = String(val).trim();
-  if (!str || str === '-' || str === '0' || str === 'N/A' || str === 'null' || str === 'undefined') {
+  try {
+    if (val == null || val === '') return null;
+    if (val instanceof Date) {
+      if (Number.isNaN(val.getTime())) return null;
+      return Date.UTC(val.getFullYear(), val.getMonth(), val.getDate());
+    }
+    if (typeof val === 'number') {
+      if (!Number.isFinite(val)) return null;
+      if (val > 30000 && val < 60000) {
+        return Date.UTC(1899, 11, 30 + Math.floor(val));
+      }
+      // Unix timestamp in milliseconds
+      if (val >= 946_684_800_000 && val <= 4_102_444_800_000) {
+        const dt = new Date(val);
+        if (!Number.isNaN(dt.getTime())) {
+          return Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
+        }
+      }
+      // Unix timestamp in seconds
+      if (val >= 946_684_800 && val <= 4_102_444_800) {
+        const dt = new Date(val * 1000);
+        if (!Number.isNaN(dt.getTime())) {
+          return Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate());
+        }
+      }
+      return null;
+    }
+    const str = String(val).trim();
+    if (!str || str === '-' || str === '0' || str === 'N/A' || str === 'null' || str === 'undefined') {
+      return null;
+    }
+    // YYYY-MM-DD or YYYY/MM/DD (with optional time suffix)
+    const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (isoMatch) {
+      const y = Number(isoMatch[1]);
+      const m = Number(isoMatch[2]);
+      const d = Number(isoMatch[3]);
+      if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return Date.UTC(y, m - 1, d);
+      }
+    }
+    // DD/MM/YYYY or DD-MM-YYYY
+    const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+    if (dmyMatch) {
+      const d = Number(dmyMatch[1]);
+      const m = Number(dmyMatch[2]);
+      const y = Number(dmyMatch[3]);
+      if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return Date.UTC(y, m - 1, d);
+      }
+    }
+    const fallback = new Date(str);
+    if (!Number.isNaN(fallback.getTime())) {
+      return Date.UTC(fallback.getFullYear(), fallback.getMonth(), fallback.getDate());
+    }
+    return null;
+  } catch {
     return null;
   }
-  // YYYY-MM-DD or YYYY/MM/DD (with optional time suffix)
-  const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
-  if (isoMatch) {
-    const y = Number(isoMatch[1]);
-    const m = Number(isoMatch[2]);
-    const d = Number(isoMatch[3]);
-    if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return Date.UTC(y, m - 1, d);
-    }
-  }
-  // DD/MM/YYYY or DD-MM-YYYY
-  const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
-  if (dmyMatch) {
-    const d = Number(dmyMatch[1]);
-    const m = Number(dmyMatch[2]);
-    const y = Number(dmyMatch[3]);
-    if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return Date.UTC(y, m - 1, d);
-    }
-  }
-  const fallback = new Date(str);
-  if (!Number.isNaN(fallback.getTime())) {
-    return Date.UTC(fallback.getFullYear(), fallback.getMonth(), fallback.getDate());
-  }
-  return null;
 }
 
 export interface ResolvedDeliveryDateInfo {
@@ -1567,8 +1589,18 @@ export function resolveSiteDeliveryDateInfo(site: SiteRecord): ResolvedDeliveryD
   return { ms: null, iso: '', source: 'none' };
 }
 
-export function parseDeliveryDateMs(site: SiteRecord): number | null {
-  return resolveSiteDeliveryDateInfo(site).ms;
+export function parseDeliveryDateMs(
+  input: SiteRecord | string | number | Date | null | undefined
+): number | null {
+  try {
+    if (input == null || input === '') return null;
+    if (input instanceof Date || typeof input === 'string' || typeof input === 'number') {
+      return parseCalendarDateUtcMs(input);
+    }
+    return resolveSiteDeliveryDateInfo(input).ms;
+  } catch {
+    return null;
+  }
 }
 
 export interface WeDeliveryWindowBucket {

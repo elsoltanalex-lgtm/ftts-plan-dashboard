@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import type { SiteRecord } from '../../types/dashboard';
+import { WeeklyPerformanceLineChart } from '../../components/WeeklyPerformanceLineChart';
 import {
   getIsoWeekRangeUtcMs,
   getWeekNumber,
@@ -279,5 +282,85 @@ describe('Progress, Weekly Track & Commitment Synchronization across Availabilit
     const history = computeSectorWeeklyHistory(weSites, metrics.weeksPassed, metrics.currentYear);
     expect(history).toHaveLength(metrics.weeksPassed);
     expect(history[history.length - 1].cumulativeCompleted).toBe(2);
+  });
+
+  it('safely handles null/undefined/Date/string/timestamp in parseDeliveryDateMs and renders Digital Transformation (TAHAWOL) WeeklyPerformanceLineChart without errors', () => {
+    expect(parseDeliveryDateMs(null)).toBeNull();
+    expect(parseDeliveryDateMs(undefined)).toBeNull();
+    expect(parseDeliveryDateMs('')).toBeNull();
+    expect(parseDeliveryDateMs('not-a-date')).toBeNull();
+    expect(parseDeliveryDateMs('2026-12-14')).toBe(Date.UTC(2026, 11, 14));
+    expect(parseDeliveryDateMs('14/12/2026')).toBe(Date.UTC(2026, 11, 14));
+    expect(parseDeliveryDateMs(new Date(2026, 11, 14, 9, 30, 0))).toBe(Date.UTC(2026, 11, 14));
+    expect(parseDeliveryDateMs(Date.UTC(2026, 11, 14, 15, 0, 0))).toBe(Date.UTC(2026, 11, 14));
+
+    const tahawolSites: SiteRecord[] = [
+      {
+        id: 'DT-001',
+        siteCode: '03-20-1650-31',
+        siteName: 'وزارة العدل - محكمة',
+        company: 'Digital Transformation',
+        status: 'تم التنفيذ',
+        classification: 'تم الانتهاء خارجي و داخلي',
+        linksCount: 1,
+        sector: 'قطاع تنفيذ شبكات الغربيه',
+        generalAdmin: 'تنفيذ شبكات وسط الدلتا',
+        competentAdmin: 'الغربية',
+        central: 'طنطا',
+        obstacleReason: '',
+        expectedDate: '2026-12-31',
+        progressPercent: 100,
+        deliveryDate: '2026-12-10',
+        rawRecord: {
+          'الكود': '03-20-1650-31',
+          'المسار الخارجي': 'تم التنفيذ',
+          'المسار الداخلى': 'تم التنفيذ',
+          'تاريخ التسليم': '2026-12-10',
+        },
+      },
+      {
+        id: 'DT-002',
+        siteCode: '03-20-1650-32',
+        siteName: 'وزارة الصحة - وحدة صحية',
+        company: 'Digital Transformation',
+        status: 'جاري الاستكمال',
+        classification: 'جاري مسار خارجي',
+        linksCount: 1,
+        sector: 'قطاع تنفيذ شبكات الغربيه',
+        generalAdmin: 'تنفيذ شبكات وسط الدلتا',
+        competentAdmin: 'الغربية',
+        central: 'طنطا',
+        obstacleReason: '',
+        expectedDate: '2026-12-31',
+        progressPercent: 30,
+        rawRecord: {
+          'الكود': '03-20-1650-32',
+          'المسار الخارجي': 'جاري اعمال مدني',
+          'المسار الداخلى': 'لم يتم الانتهاء من المسار الخارجي',
+        },
+      },
+    ];
+
+    const html = renderToStaticMarkup(
+      React.createElement(WeeklyPerformanceLineChart, {
+        sites: tahawolSites,
+        filters: {
+          company: 'All',
+          sector: 'All',
+          generalAdmin: 'All',
+          competentAdmin: 'All',
+          central: 'All',
+          classification: 'All',
+          obstacleReason: 'All',
+          status: 'All',
+          expectedDate: '',
+          searchQuery: '',
+        },
+        activeScope: 'TAHAWOL',
+      })
+    );
+
+    expect(html).toContain('التحول الرقمي');
+    expect(html).not.toContain('parseDeliveryDateMs');
   });
 });
