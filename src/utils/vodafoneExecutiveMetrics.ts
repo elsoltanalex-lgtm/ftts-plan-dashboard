@@ -261,3 +261,145 @@ export function buildVodafoneBarSegments(counts: VodafoneStageCounts): VodafoneS
     };
   });
 }
+
+export type VodafoneDecemberSectorKey = 'east' | 'west' | 'alex_coast';
+
+export interface VodafoneWeeklyMilestone {
+  weekKey: 'W2' | 'W3' | 'W4';
+  labelAr: string;
+  shortLabel: string;
+  target: number;
+  achieved: number;
+  remaining: number;
+  achievementRate: number;
+  cumulativeTargetOffset: number;
+  checkpointSites: number;
+  markerRightPercent: number;
+  colorHex: string;
+}
+
+export interface VodafoneSectorWeeklyPlan {
+  sectorKey: VodafoneDecemberSectorKey;
+  sectorLabelAr: string;
+  monthLabelAr: string;
+  currentCompleted: number;
+  totalSites: number;
+  totalPlanTarget: number;
+  totalPlanAchieved: number;
+  totalPlanRate: number;
+  weeks: VodafoneWeeklyMilestone[];
+}
+
+const VODAFONE_DEC_RAW_TARGETS: Record<
+  VodafoneDecemberSectorKey,
+  {
+    sectorLabelAr: string;
+    weeks: { weekKey: 'W2' | 'W3' | 'W4'; labelAr: string; target: number; achieved: number; colorHex: string }[];
+  }
+> = {
+  east: {
+    sectorLabelAr: 'قطاع الشرقية',
+    weeks: [
+      { weekKey: 'W2', labelAr: 'الأسبوع الثاني', target: 9, achieved: 5, colorHex: '#0F766E' },
+      { weekKey: 'W3', labelAr: 'الأسبوع الثالث', target: 10, achieved: 0, colorHex: '#4338CA' },
+      { weekKey: 'W4', labelAr: 'الأسبوع الرابع', target: 11, achieved: 0, colorHex: '#7E22CE' },
+    ],
+  },
+  west: {
+    sectorLabelAr: 'قطاع الغربية',
+    weeks: [
+      { weekKey: 'W2', labelAr: 'الأسبوع الثاني', target: 8, achieved: 1, colorHex: '#0F766E' },
+      { weekKey: 'W3', labelAr: 'الأسبوع الثالث', target: 8, achieved: 0, colorHex: '#4338CA' },
+      { weekKey: 'W4', labelAr: 'الأسبوع الرابع', target: 8, achieved: 0, colorHex: '#7E22CE' },
+    ],
+  },
+  alex_coast: {
+    sectorLabelAr: 'قطاع إسكندرية والساحل',
+    weeks: [
+      { weekKey: 'W2', labelAr: 'الأسبوع الثاني', target: 3, achieved: 1, colorHex: '#0F766E' },
+      { weekKey: 'W3', labelAr: 'الأسبوع الثالث', target: 3, achieved: 0, colorHex: '#4338CA' },
+      { weekKey: 'W4', labelAr: 'الأسبوع الرابع', target: 4, achieved: 0, colorHex: '#7E22CE' },
+    ],
+  },
+};
+
+/**
+ * Matches Arabic sector display names (after full Arabic normalization) to the canonical
+ * Vodafone December Weekly Plan sector keys.
+ */
+export function matchVodafoneDecemberSectorKey(sectorName: string): VodafoneDecemberSectorKey | null {
+  const norm = normalizeVodafoneArabicText(sectorName);
+  if (!norm) return null;
+  if (norm.includes('اسكندريه') || norm.includes('ساحل') || norm.includes('مطروح')) {
+    return 'alex_coast';
+  }
+  if (norm.includes('شرق')) {
+    return 'east';
+  }
+  if (norm.includes('غرب')) {
+    return 'west';
+  }
+  return null;
+}
+
+/**
+ * Computes December weekly targets (W2, W3, W4), achievement percentages, and RTL bar marker
+ * positions strictly for Vodafone's "رئاسات القطاعات" level without altering existing site counts.
+ */
+export function getVodafoneDecemberSectorPlan(
+  sectorName: string,
+  currentCompleted: number,
+  totalSites: number
+): VodafoneSectorWeeklyPlan | null {
+  const sectorKey = matchVodafoneDecemberSectorKey(sectorName);
+  if (!sectorKey) return null;
+
+  const cfg = VODAFONE_DEC_RAW_TARGETS[sectorKey];
+  const w2Achieved = cfg.weeks[0]?.achieved ?? 0;
+  // W2 achieved sites are already part of currentCompleted, so cumulative weekly target
+  // checkpoints sit relative to the pre-W2 baseline along the total-sites RTL axis.
+  const preW2Baseline = Math.max(0, currentCompleted - w2Achieved);
+
+  let runningTarget = 0;
+  let lastPct = -Infinity;
+  const weeks: VodafoneWeeklyMilestone[] = cfg.weeks.map((w) => {
+    runningTarget += w.target;
+    const checkpointSites = Math.min(totalSites || runningTarget, preW2Baseline + runningTarget);
+    const rawPct = totalSites > 0 ? Number(((checkpointSites / totalSites) * 100).toFixed(2)) : 0;
+    const clampedPct = Math.min(98.5, Math.max(2, rawPct));
+    const markerRightPercent =
+      lastPct >= 0 && clampedPct - lastPct < 5.5
+        ? Math.min(98.5, Number((lastPct + 5.5).toFixed(2)))
+        : clampedPct;
+    lastPct = markerRightPercent;
+
+    return {
+      weekKey: w.weekKey,
+      labelAr: w.labelAr,
+      shortLabel: w.weekKey,
+      target: w.target,
+      achieved: w.achieved,
+      remaining: Math.max(0, w.target - w.achieved),
+      achievementRate: w.target > 0 ? Number(((w.achieved / w.target) * 100).toFixed(1)) : 0,
+      cumulativeTargetOffset: runningTarget,
+      checkpointSites,
+      markerRightPercent,
+      colorHex: w.colorHex,
+    };
+  });
+
+  const totalPlanTarget = weeks.reduce((sum, w) => sum + w.target, 0);
+  const totalPlanAchieved = weeks.reduce((sum, w) => sum + w.achieved, 0);
+
+  return {
+    sectorKey,
+    sectorLabelAr: cfg.sectorLabelAr,
+    monthLabelAr: 'مستهدفات ديسمبر الأسبوعية',
+    currentCompleted,
+    totalSites,
+    totalPlanTarget,
+    totalPlanAchieved,
+    totalPlanRate: totalPlanTarget > 0 ? Number(((totalPlanAchieved / totalPlanTarget) * 100).toFixed(1)) : 0,
+    weeks,
+  };
+}

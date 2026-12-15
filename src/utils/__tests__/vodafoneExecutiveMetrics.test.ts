@@ -5,6 +5,8 @@ import {
   classifyVodafoneStage,
   computeVodafoneStageCounts,
   buildVodafoneBarSegments,
+  matchVodafoneDecemberSectorKey,
+  getVodafoneDecemberSectorPlan,
 } from '../vodafoneExecutiveMetrics';
 
 function makeVdfSite(siteCode: string, tasneef: string): SiteRecord {
@@ -115,5 +117,49 @@ describe('Vodafone RTL 6-Stage Bright Executive & Hierarchical Progress Bar Metr
     expect(segments.map((s) => s.widthPercent)).toEqual([30, 20, 10, 10, 10, 20]);
     const widthSum = segments.reduce((acc, s) => acc + s.widthPercent, 0);
     expect(widthSum).toBeCloseTo(100, 1);
+  });
+
+  it('computes December weekly sector targets (W2, W3, W4) for Vodafone sectors with Arabic normalization', () => {
+    expect(matchVodafoneDecemberSectorKey('قطاع الشرقية')).toBe('east');
+    expect(matchVodafoneDecemberSectorKey('  الشرقيه ')).toBe('east');
+    expect(matchVodafoneDecemberSectorKey('قطاع الغربية')).toBe('west');
+    expect(matchVodafoneDecemberSectorKey('الغربية')).toBe('west');
+    expect(matchVodafoneDecemberSectorKey('قطاع إسكندرية والساحل')).toBe('alex_coast');
+    expect(matchVodafoneDecemberSectorKey('إسكندرية و الساحل')).toBe('alex_coast');
+    expect(matchVodafoneDecemberSectorKey('قطاعات الإسكندرية والساحل الشمالي')).toBe('alex_coast');
+    expect(matchVodafoneDecemberSectorKey('غير محدد')).toBeNull();
+
+    const eastPlan = getVodafoneDecemberSectorPlan('قطاع الشرقية', 19, 150)!;
+    expect(eastPlan.currentCompleted).toBe(19);
+    expect(eastPlan.totalPlanTarget).toBe(30);
+    expect(eastPlan.totalPlanAchieved).toBe(5);
+    expect(eastPlan.weeks.map((w) => [w.weekKey, w.target, w.achieved, w.achievementRate])).toEqual([
+      ['W2', 9, 5, 55.6],
+      ['W3', 10, 0, 0],
+      ['W4', 11, 0, 0],
+    ]);
+    expect(eastPlan.weeks[0].checkpointSites).toBe(23);
+    expect(eastPlan.weeks[1].checkpointSites).toBe(33);
+    expect(eastPlan.weeks[2].checkpointSites).toBe(44);
+    expect(eastPlan.weeks[0].markerRightPercent).toBeLessThan(eastPlan.weeks[1].markerRightPercent);
+    expect(eastPlan.weeks[1].markerRightPercent).toBeLessThan(eastPlan.weeks[2].markerRightPercent);
+
+    const westPlan = getVodafoneDecemberSectorPlan('قطاع الغربية', 66, 150)!;
+    expect(westPlan.currentCompleted).toBe(66);
+    expect(westPlan.totalPlanTarget).toBe(24);
+    expect(westPlan.weeks.map((w) => [w.weekKey, w.target, w.achieved, w.achievementRate])).toEqual([
+      ['W2', 8, 1, 12.5],
+      ['W3', 8, 0, 0],
+      ['W4', 8, 0, 0],
+    ]);
+
+    const alexPlan = getVodafoneDecemberSectorPlan('إسكندرية و الساحل', 17, 65)!;
+    expect(alexPlan.currentCompleted).toBe(17);
+    expect(alexPlan.totalPlanTarget).toBe(10);
+    expect(alexPlan.weeks.map((w) => [w.weekKey, w.target, w.achieved, w.achievementRate])).toEqual([
+      ['W2', 3, 1, 33.3],
+      ['W3', 3, 0, 0],
+      ['W4', 4, 0, 0],
+    ]);
   });
 });

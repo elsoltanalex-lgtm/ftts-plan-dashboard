@@ -14,6 +14,7 @@ import {
   computeVodafoneStageCounts,
   buildVodafoneBarSegments,
   normalizeVodafoneArabicText,
+  getVodafoneDecemberSectorPlan,
   VODAFONE_STAGE_ORDER,
   type VodafoneStageCounts,
   type VodafoneStageKey,
@@ -305,6 +306,10 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
   // Default to General Administrations (الإدارات العامة) matching the report image
   const [activeTab, setActiveTab] = useState<OrganizationalTabKey>('generalAdmins');
   const [hoveredSegment, setHoveredSegment] = useState<{ rowId: string; key: VodafoneStageKey } | null>(null);
+  const [hoveredWeekMilestone, setHoveredWeekMilestone] = useState<{
+    rowId: string;
+    weekKey: 'W2' | 'W3' | 'W4';
+  } | null>(null);
 
   // Hierarchical Drill-down States:
   const [drilledSector, setDrilledSector] = useState<string | null>(null);
@@ -660,33 +665,33 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
   const handleExportCsv = () => {
     const headers = isVodafoneReport
       ? [
-          'اسم القطاع / الإدارة',
-          'التبعية / القطاع الأب',
-          'المستوى التنظيمي',
-          'إجمالي المواقع',
-          'نسبة الإنجاز %',
-          'ما تم الانتهاء',
-          'جاري مدني (شامل التصاريح)',
-          'جاري كهربي',
-          'جاري معاينة',
-          'المعوقات',
-          'المتعذرات',
-        ]
+        'اسم القطاع / الإدارة',
+        'التبعية / القطاع الأب',
+        'المستوى التنظيمي',
+        'إجمالي المواقع',
+        'نسبة الإنجاز %',
+        'ما تم الانتهاء',
+        'جاري مدني (شامل التصاريح)',
+        'جاري كهربي',
+        'جاري معاينة',
+        'المعوقات',
+        'المتعذرات',
+      ]
       : [
-          'اسم القطاع / الإدارة',
-          'التبعية / القطاع الأب',
-          'المستوى التنظيمي',
-          'إجمالي التارجت',
-          'المحقق الإجمالي',
-          'نسبة الإنجاز %',
-          'مسلّم بشهادة PAT',
-          'منفذ طرف المنطقة',
-          'منفذ بدون شهادة',
-          'المتبقي الإجمالي',
-          'جاري العمل',
-          'جاري التصاريح',
-          'المتعذرات والمعوقات',
-        ];
+        'اسم القطاع / الإدارة',
+        'التبعية / القطاع الأب',
+        'المستوى التنظيمي',
+        'إجمالي التارجت',
+        'المحقق الإجمالي',
+        'نسبة الإنجاز %',
+        'مسلّم بشهادة PAT',
+        'منفذ طرف المنطقة',
+        'منفذ بدون شهادة',
+        'المتبقي الإجمالي',
+        'جاري العمل',
+        'جاري التصاريح',
+        'المتعذرات والمعوقات',
+      ];
 
     const rows: string[][] = [];
 
@@ -836,15 +841,79 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
         {/* 2. Center: Stacked Horizontal Progress Bar */}
         {isVodafoneReport ? (() => {
           const vdfSegments = buildVodafoneBarSegments(row.vdfCounts);
+          const decemberPlan =
+            activeTab === 'sectors' && row.typeLevel === 'sector'
+              ? getVodafoneDecemberSectorPlan(row.name, row.vdfCounts.completed, row.vdfCounts.total)
+              : null;
           const activeHover =
             hoveredSegment && hoveredSegment.rowId === row.id
               ? vdfSegments.find((seg) => seg.key === hoveredSegment.key) || null
               : null;
+          const activeWeekHover =
+            decemberPlan && hoveredWeekMilestone && hoveredWeekMilestone.rowId === row.id
+              ? decemberPlan.weeks.find((w) => w.weekKey === hoveredWeekMilestone.weekKey) || null
+              : null;
 
           return (
-            <div className="flex-1 min-w-[260px] relative px-1 sm:px-2">
-              {/* Interactive Hover Tooltip Badge */}
-              {activeHover && (
+            <div
+              className="flex-1 min-w-[260px] relative px-1 sm:px-2"
+              onMouseLeave={() => {
+                setHoveredSegment((prev) => (prev?.rowId === row.id ? null : prev));
+                setHoveredWeekMilestone((prev) => (prev?.rowId === row.id ? null : prev));
+              }}
+            >
+              {/* Interactive Hover Tooltip Badge (Stage Segment OR December Weekly Milestone) */}
+              {activeWeekHover && decemberPlan ? (
+                <div className="pointer-events-none absolute -top-28 sm:-top-24 left-1/2 -translate-x-1/2 z-30 w-[min(92vw,440px)] bg-slate-950/95 text-white text-[11px] p-2.5 rounded-xl shadow-xl border border-slate-700/90 backdrop-blur-xs">
+                  <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-slate-800">
+                    <span className="font-extrabold text-emerald-300 flex items-center gap-1.5">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                      <span>{decemberPlan.sectorLabelAr} — {decemberPlan.monthLabelAr}</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-slate-300 font-bold">
+                      الإنجاز الكلي: {decemberPlan.currentCompleted}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 font-mono text-[10px]">
+                    {decemberPlan.weeks.map((wk) => {
+                      const isFocused = wk.weekKey === activeWeekHover.weekKey;
+                      return (
+                        <div
+                          key={wk.weekKey}
+                          className={`rounded-lg p-1.5 border ${isFocused
+                              ? 'bg-slate-800/95 border-teal-400/70 shadow-xs'
+                              : 'bg-slate-900/80 border-slate-800/90'
+                            }`}
+                        >
+                          <div className="flex items-center justify-between font-bold mb-0.5">
+                            <span className="font-sans text-white">{wk.labelAr}</span>
+                            <span
+                              className="px-1 rounded text-[9px] text-white"
+                              style={{ backgroundColor: wk.colorHex }}
+                            >
+                              {wk.weekKey}
+                            </span>
+                          </div>
+                          <div className="text-slate-300 flex justify-between">
+                            <span className="font-sans">المستهدف:</span>
+                            <strong className="text-sky-300">{wk.target}</strong>
+                          </div>
+                          <div className="text-slate-300 flex justify-between">
+                            <span className="font-sans">المحقق:</span>
+                            <strong className="text-emerald-300">{wk.achieved}</strong>
+                          </div>
+                          <div className="text-slate-300 flex justify-between">
+                            <span className="font-sans">التحقيق:</span>
+                            <strong className={wk.achievementRate > 0 ? 'text-amber-300' : 'text-slate-400'}>
+                              {wk.achievementRate}%
+                            </strong>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : activeHover ? (
                 <div className="pointer-events-none absolute -top-9 left-1/2 -translate-x-1/2 z-20 whitespace-nowrap bg-slate-900/95 text-white text-[11px] font-bold px-3 py-1 rounded-full shadow-lg border border-slate-700 flex items-center gap-2">
                   <span
                     className="w-2.5 h-2.5 rounded-full shrink-0"
@@ -858,43 +927,131 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
                     ({activeHover.widthPercent.toFixed(1)}%)
                   </span>
                 </div>
+              ) : null}
+
+              {/* Top Vertical Milestone Labels Track (Vodafone Sectors Only) */}
+              {decemberPlan && (
+                <div dir="rtl" className="relative h-5 w-full mb-1 select-none">
+                  {decemberPlan.weeks.map((wk) => (
+                    <div
+                      key={wk.weekKey}
+                      style={{ right: `${wk.markerRightPercent}%` }}
+                      onMouseEnter={() => {
+                        setHoveredSegment(null);
+                        setHoveredWeekMilestone({ rowId: row.id, weekKey: wk.weekKey });
+                      }}
+                      className="absolute bottom-0 translate-x-1/2 z-10 cursor-pointer flex flex-col items-center group/pin"
+                    >
+                      <span
+                        className="px-1.5 py-0.5 rounded text-[9px] font-mono font-black text-white shadow-xs whitespace-nowrap transition-transform group-hover/pin:scale-110 leading-none"
+                        style={{ backgroundColor: wk.colorHex }}
+                        title={`${wk.labelAr} (${wk.weekKey}): مستهدف ${wk.target} | محقق ${wk.achieved} (${wk.achievementRate}%)`}
+                      >
+                        {wk.weekKey}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
 
-              {/* Stacked Horizontal RTL Progress Bar (Rightmost: Completed -> Civil -> Electrical -> Survey -> Obstacles -> Leftmost: Stalled) */}
-              <div
-                dir="rtl"
-                className="h-7 sm:h-8 w-full bg-slate-100 rounded-full overflow-hidden flex relative shadow-inner border border-slate-300/80 select-none"
-                onMouseLeave={() =>
-                  setHoveredSegment((prev) => (prev?.rowId === row.id ? null : prev))
-                }
-              >
-                {vdfSegments.map((seg, segIdx) => {
-                  if (seg.count <= 0 || seg.widthPercent <= 0) return null;
-                  const pctDisplay = seg.widthPercent.toFixed(1);
-                  return (
-                    <div
-                      key={seg.key}
-                      style={{
-                        width: `${seg.widthPercent}%`,
-                        backgroundColor: seg.hex,
-                      }}
-                      className={`h-full flex items-center justify-center ${seg.textOnBar} font-mono font-black text-xs sm:text-sm transition-all duration-200 cursor-pointer overflow-hidden hover:brightness-110 ${
-                        segIdx > 0 ? 'border-r border-white/35' : ''
-                      }`}
-                      title={`${seg.labelAr} (${seg.labelEn}): ${seg.count} موقع (${pctDisplay}%)`}
-                      onMouseEnter={() => setHoveredSegment({ rowId: row.id, key: seg.key })}
-                      onClick={() => onOpenDetailsModal && onOpenDetailsModal(seg.filterStatus, row.name)}
-                    >
-                      {seg.widthPercent >= 5.5 ? seg.count : null}
-                    </div>
-                  );
-                })}
+              {/* Stacked Horizontal RTL Progress Bar + Overlaid Vertical Milestone Reference Lines */}
+              <div className="relative w-full">
+                <div
+                  dir="rtl"
+                  className="h-7 sm:h-8 w-full bg-slate-100 rounded-full overflow-hidden flex relative shadow-inner border border-slate-300/80 select-none"
+                >
+                  {vdfSegments.map((seg, segIdx) => {
+                    if (seg.count <= 0 || seg.widthPercent <= 0) return null;
+                    const pctDisplay = seg.widthPercent.toFixed(1);
+                    return (
+                      <div
+                        key={seg.key}
+                        style={{
+                          width: `${seg.widthPercent}%`,
+                          backgroundColor: seg.hex,
+                        }}
+                        className={`h-full flex items-center justify-center ${seg.textOnBar} font-mono font-black text-xs sm:text-sm transition-all duration-200 cursor-pointer overflow-hidden hover:brightness-110 ${segIdx > 0 ? 'border-r border-white/35' : ''
+                          }`}
+                        title={`${seg.labelAr} (${seg.labelEn}): ${seg.count} موقع (${pctDisplay}%)`}
+                        onMouseEnter={() => {
+                          setHoveredWeekMilestone(null);
+                          setHoveredSegment({ rowId: row.id, key: seg.key });
+                        }}
+                        onClick={() => onOpenDetailsModal && onOpenDetailsModal(seg.filterStatus, row.name)}
+                      >
+                        {seg.widthPercent >= 5.5 ? seg.count : null}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Vertical Milestone Reference Markers across the RTL Progress Bar */}
+                {decemberPlan && (
+                  <div dir="rtl" className="pointer-events-none absolute inset-0 overflow-visible">
+                    {decemberPlan.weeks.map((wk) => (
+                      <div
+                        key={wk.weekKey}
+                        style={{
+                          right: `${wk.markerRightPercent}%`,
+                          borderColor: wk.colorHex,
+                        }}
+                        onMouseEnter={() => {
+                          setHoveredSegment(null);
+                          setHoveredWeekMilestone({ rowId: row.id, weekKey: wk.weekKey });
+                        }}
+                        className="pointer-events-auto absolute -top-1 -bottom-0.5 translate-x-1/2 w-[2px] border-r-2 border-dashed opacity-85 hover:opacity-100 cursor-pointer z-10"
+                        title={`${wk.labelAr} (${wk.weekKey}): مستهدف ${wk.target} | محقق ${wk.achieved} (${wk.achievementRate}%)`}
+                      >
+                        <span
+                          className="absolute -top-1 -right-[4px] w-2 h-2 rounded-full border border-white shadow-2xs"
+                          style={{ backgroundColor: wk.colorHex }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Exact Sum Breakdown Subtext (100% matches row.target) */}
               <div className="text-slate-600 text-[11px] font-mono mt-1.5 text-center font-medium truncate">
                 منتهي: {row.vdfCounts.completed} • مدني: {row.vdfCounts.civil} • كهربي: {row.vdfCounts.electrical} • معاينة: {row.vdfCounts.survey} • معوقات: {row.vdfCounts.obstacles} • متعذرات: {row.vdfCounts.stalled}
               </div>
+
+              {/* Vodafone Sectors Only: Compact December Weekly Targets & Progress Badges */}
+              {decemberPlan && (
+                <div className="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-center gap-1.5 flex-wrap text-[10px]">
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold font-mono">
+                    الإنجاز الكلي: {decemberPlan.currentCompleted}
+                  </span>
+                  {decemberPlan.weeks.map((wk) => (
+                    <div
+                      key={wk.weekKey}
+                      onMouseEnter={() => {
+                        setHoveredSegment(null);
+                        setHoveredWeekMilestone({ rowId: row.id, weekKey: wk.weekKey });
+                      }}
+                      className="px-2 py-0.5 rounded-md bg-slate-50 hover:bg-slate-100 border border-slate-200 flex items-center gap-1.5 font-mono cursor-pointer transition-colors"
+                      title={`${wk.labelAr} (${wk.weekKey}): مستهدف ${wk.target} • محقق ${wk.achieved} • التحقيق ${wk.achievementRate}%`}
+                    >
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: wk.colorHex }}
+                      />
+                      <span className="font-bold text-slate-800">{wk.weekKey}</span>
+                      <span className="font-sans text-slate-500">({wk.labelAr})</span>
+                      {wk.achieved > 0 ? (
+                        <span className="font-bold text-emerald-700">
+                          {wk.achieved}/{wk.target} ({wk.achievementRate}%)
+                        </span>
+                      ) : (
+                        <span className="font-bold text-indigo-700">
+                          مستهدف {wk.target}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           );
         })() : (
