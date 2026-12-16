@@ -154,4 +154,33 @@ describe('Stalled permit proof conditional rule & mandatory validation', () => {
     expect(merged).toContain('متعذر تصاريح دخول');
     expect(merged.filter((x) => x.includes('تصاريح')).length).toBe(2);
   });
+
+  it('blocks transition into "متعذر تصاريح" from reusing a previous non-stalled documentUrl unless explicit stalledProofUrl is attached', () => {
+    const previousStatusRecord = {
+      'التصنيف': 'متعذر',
+      'اسباب التعذر': 'متعذر تصاريح',
+      documentUrl: 'https://drive.google.com/file/d/1PreviousCivilDoc/view',
+      attachmentUrl: 'https://drive.google.com/file/d/1PreviousCivilDoc/view',
+      'المستند': 'previous-civil-doc.pdf',
+    };
+
+    // With allowLegacyDocumentFallback=false (transitioning from another status), old documentUrl does NOT satisfy stalled proof
+    expect(
+      hasValidStalledProofAttachment(previousStatusRecord, {
+        allowLegacyDocumentFallback: false,
+      })
+    ).toBe(false);
+
+    // Once user uploads an explicit stalled permit proof, validation succeeds
+    expect(
+      hasValidStalledProofAttachment(
+        {
+          ...previousStatusRecord,
+          stalledProofUrl: 'https://drive.google.com/file/d/1NewPermitProof/view',
+          stalledProofName: 'permit-refusal.pdf',
+        },
+        { allowLegacyDocumentFallback: false }
+      )
+    ).toBe(true);
+  });
 });

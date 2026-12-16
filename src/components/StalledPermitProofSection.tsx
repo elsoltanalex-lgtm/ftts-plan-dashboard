@@ -23,6 +23,8 @@ export interface StalledPermitProofSectionProps {
   uploading?: boolean;
   disabled?: boolean;
   error?: string;
+  title?: string;
+  badgeText?: string;
   onFileSelect: (file: File) => void;
   onRemove: () => void;
 }
@@ -34,6 +36,8 @@ export const StalledPermitProofSection: React.FC<StalledPermitProofSectionProps>
   uploading = false,
   disabled = false,
   error,
+  title,
+  badgeText,
   onFileSelect,
   onRemove,
 }) => {
@@ -72,11 +76,11 @@ export const StalledPermitProofSection: React.FC<StalledPermitProofSectionProps>
         <div className="flex items-center gap-2 min-w-0">
           <FileCheck2 className="w-4 h-4 text-rose-700 shrink-0" />
           <label className="text-xs sm:text-sm font-extrabold text-slate-900">
-            {STALLED_PROOF_SECTION_TITLE}
+            {title || STALLED_PROOF_SECTION_TITLE}
           </label>
         </div>
         <span className="text-[11px] font-extrabold bg-rose-100 text-rose-800 px-2.5 py-0.5 rounded-full border border-rose-300 shrink-0">
-          إلزامي (Required)
+          {badgeText || 'إلزامي (Required)'}
         </span>
       </div>
 

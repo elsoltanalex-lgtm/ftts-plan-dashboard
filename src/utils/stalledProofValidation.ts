@@ -145,26 +145,37 @@ function isUsableUrl(value: unknown): value is string {
 /**
  * Resolves the stored stalled-proof URL (dedicated column/field first, then approved attachment fields).
  */
-export function resolveStalledProofUrl(record: any): string {
+export function resolveStalledProofUrl(
+  record: any,
+  options?: { allowLegacyDocumentFallback?: boolean }
+): string {
   if (!record || typeof record !== 'object') return '';
+  const allowLegacy = options?.allowLegacyDocumentFallback !== false;
   const sources = [
     record,
     record.rawRecord && typeof record.rawRecord === 'object' ? record.rawRecord : null,
     record.data && typeof record.data === 'object' ? record.data : null,
   ].filter(Boolean);
 
-  const urlKeys = [
-    'stalledProofUrl',
-    'stalled_proof_url',
-    'documentUrl',
-    'attachmentUrl',
-    'attachment_url',
-    'document_url',
-    'proofUrl',
-    'proof_url',
-    'fileUrl',
-    'file_url',
-  ];
+  const urlKeys = allowLegacy
+    ? [
+        'stalledProofUrl',
+        'stalled_proof_url',
+        'documentUrl',
+        'attachmentUrl',
+        'attachment_url',
+        'document_url',
+        'proofUrl',
+        'proof_url',
+        'fileUrl',
+        'file_url',
+      ]
+    : [
+        'stalledProofUrl',
+        'stalled_proof_url',
+        'proofUrl',
+        'proof_url',
+      ];
 
   for (const src of sources) {
     for (const key of urlKeys) {
@@ -181,24 +192,33 @@ export function resolveStalledProofUrl(record: any): string {
 /**
  * Resolves the display filename of the stored stalled-proof document.
  */
-export function resolveStalledProofName(record: any): string {
+export function resolveStalledProofName(
+  record: any,
+  options?: { allowLegacyDocumentFallback?: boolean }
+): string {
   if (!record || typeof record !== 'object') return '';
+  const allowLegacy = options?.allowLegacyDocumentFallback !== false;
   const sources = [
     record,
     record.rawRecord && typeof record.rawRecord === 'object' ? record.rawRecord : null,
     record.data && typeof record.data === 'object' ? record.data : null,
   ].filter(Boolean);
 
-  const nameKeys = [
-    'stalledProofName',
-    'stalled_proof_name',
-    'المستند',
-    'documentName',
-    'fileName',
-    'file_name',
-    'attachmentName',
-    'attachment_name',
-  ];
+  const nameKeys = allowLegacy
+    ? [
+        'stalledProofName',
+        'stalled_proof_name',
+        'المستند',
+        'documentName',
+        'fileName',
+        'file_name',
+        'attachmentName',
+        'attachment_name',
+      ]
+    : [
+        'stalledProofName',
+        'stalled_proof_name',
+      ];
 
   for (const src of sources) {
     for (const key of nameKeys) {
@@ -222,12 +242,15 @@ export function hasValidStalledProofAttachment(
     pendingFile?: File | null;
     uploading?: boolean;
     uploadFailed?: boolean;
+    allowLegacyDocumentFallback?: boolean;
   }
 ): boolean {
   if (options?.uploadFailed) return false;
   if (options?.pendingFile) return true;
   if (options?.uploading) return true;
-  const existingUrl = resolveStalledProofUrl(record);
+  const existingUrl = resolveStalledProofUrl(record, {
+    allowLegacyDocumentFallback: options?.allowLegacyDocumentFallback,
+  });
   return Boolean(existingUrl);
 }
 
