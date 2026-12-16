@@ -381,6 +381,7 @@ export const Dashboard: React.FC = () => {
   const [orangeEditingSiteCode, setOrangeEditingSiteCode] = useState<string | undefined>(undefined);
   const [orangeEditingRecord, setOrangeEditingRecord] = useState<OrangeRecord | null>(null);
   const [orangeModalMode, setOrangeModalMode] = useState<'add' | 'edit'>('edit');
+  const [orangeFocusAttachment, setOrangeFocusAttachment] = useState(false);
 
   // Vodafone specific UI states & live dataset
   const {
@@ -3076,7 +3077,7 @@ export const Dashboard: React.FC = () => {
               }
               : undefined
           }
-          onEditSite={!canEditAny ? undefined : (siteCode) => {
+          onEditSite={!canEditAny ? undefined : (siteCode, editOptions) => {
             try {
               const targetCode = String(siteCode || '').trim().toUpperCase();
               if (!targetCode) return;
@@ -3146,6 +3147,7 @@ export const Dashboard: React.FC = () => {
                 setOrangeEditingSiteCode(targetCode);
                 setOrangeEditingRecord(orgRec);
                 setOrangeModalMode('edit');
+                setOrangeFocusAttachment(Boolean(editOptions?.focusAttachment));
                 setIsOrangeAddDataOpen(true);
                 return;
               }
@@ -3383,6 +3385,7 @@ export const Dashboard: React.FC = () => {
           setIsOrangeAddDataOpen(false);
           setOrangeEditingSiteCode(undefined);
           setOrangeEditingRecord(null);
+          setOrangeFocusAttachment(false);
         }}
         title="نافذة تعديل موقع Orange"
       >
@@ -3392,12 +3395,14 @@ export const Dashboard: React.FC = () => {
             setIsOrangeAddDataOpen(false);
             setOrangeEditingSiteCode(undefined);
             setOrangeEditingRecord(null);
+            setOrangeFocusAttachment(false);
           }}
           allSiteCodes={authorizedOrangeSites.map((s) => s.siteCode)}
           initialSiteCode={orangeEditingSiteCode}
           initialRecord={orangeEditingRecord}
           mode={orangeModalMode}
           sitesData={authorizedOrangeSites}
+          focusAttachmentSection={orangeFocusAttachment}
           onSave={async (record) => {
             const perm = checkMutationPermission(orangeModalMode === 'add' ? 'add' : 'edit', record);
             if (!perm.allowed) {

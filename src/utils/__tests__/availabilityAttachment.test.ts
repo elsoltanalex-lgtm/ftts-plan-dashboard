@@ -129,8 +129,10 @@ describe('Availability (الإتاحة) PDF & Image Attachment Support', () => {
     expect(webViewDoc?.url).toBe('https://drive.google.com/file/d/1Y-vbR94tFBlz2cU8ET8MUA9RYGK0YUlu/view?usp=drivesdk');
     expect(webViewDoc?.previewUrl).toBe('https://drive.google.com/file/d/1Y-vbR94tFBlz2cU8ET8MUA9RYGK0YUlu/preview');
 
-    // 3. Orange site genuinely missing URL/fileId in DB -> detected cleanly as metadata-only
+    // 3. Orange site genuinely missing URL/fileId in DB -> detected cleanly as metadata-only (UUID id must NOT trigger fake Drive URL)
     const metaOnlyOrange = mapOrangeRecordToSiteRecord({
+      id: 'a32bb422-ef07-4829-b2eb-8c5bb80c9bbf',
+      _id: 'a32bb422-ef07-4829-b2eb-8c5bb80c9bbf',
       'Site code': '0413DE',
       المستند: '0413DE.pdf (3747.7 KB)',
       'موقف المرفقات': 'تم الارفاق',
@@ -138,5 +140,33 @@ describe('Availability (الإتاحة) PDF & Image Attachment Support', () => {
     } as any);
     expect(getSiteProofDocument(metaOnlyOrange)).toBeNull();
     expect(getSiteDocumentMetadataOnly(metaOnlyOrange)).toEqual({ name: '0413DE.pdf (3747.7 KB)' });
+
+    // 4. Orange site with nested attachments array or custom attachment link field -> resolves link instead of "مرفق بدون رابط"
+    const nestedArrayOrange = mapOrangeRecordToSiteRecord({
+      'Site code': '0739AL',
+      المستند: '0739AL.pdf (1064.0 KB)',
+      attachments: [
+        {
+          name: '0739AL.pdf',
+          webViewLink: 'https://drive.google.com/file/d/1ZxyWVutsRqPonMlKjIh/view?usp=sharing',
+        },
+      ],
+    } as any);
+    const arrayDoc = getSiteProofDocument(nestedArrayOrange);
+    expect(arrayDoc).not.toBeNull();
+    expect(arrayDoc?.fileId).toBe('1ZxyWVutsRqPonMlKjIh');
+    expect(arrayDoc?.url).toBe('https://drive.google.com/file/d/1ZxyWVutsRqPonMlKjIh/view?usp=drivesdk');
+    expect(getSiteDocumentMetadataOnly(nestedArrayOrange)).toBeNull();
+
+    // 5. Embedded Drive link inside custom PDF/jawaab field
+    const customFieldOrange = mapOrangeRecordToSiteRecord({
+      'Site code': '0233AL',
+      'رابط الجواب': 'تم الرفع: https://drive.google.com/open?id=1AbCdEfGhIjKlMnOpQrSt',
+      المستند: '0233AL.pdf',
+    } as any);
+    const customDoc = getSiteProofDocument(customFieldOrange);
+    expect(customDoc).not.toBeNull();
+    expect(customDoc?.fileId).toBe('1AbCdEfGhIjKlMnOpQrSt');
+    expect(customDoc?.previewUrl).toBe('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrSt/preview');
   });
 });

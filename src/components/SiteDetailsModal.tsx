@@ -45,7 +45,7 @@ interface SiteDetailsModalProps {
   onClose: () => void;
   sites: SiteRecord[];
   activeStatusFilter?: string | string[];
-  onEditSite?: (siteCode: string) => void;
+  onEditSite?: (siteCode: string, options?: { focusAttachment?: boolean }) => void;
   onAddNewSite?: () => void;
   onDeleteSite?: (site: SiteRecord) => Promise<boolean | void> | void;
   onDeleteBulkSites?: (siteCodes: string[]) => Promise<{ success: boolean; count?: number; error?: string } | void>;
@@ -74,6 +74,7 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
 }) => {
   const { user, canEditRecord } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
+  const [onlyMissingAttachmentUrl, setOnlyMissingAttachmentUrl] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [siteToDelete, setSiteToDelete] = useState<SiteRecord | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -110,9 +111,29 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
     return sites.filter((site) => isRecordInSector(user.sector, site));
   }, [sites, user]);
 
-  const filteredSites = authorizedSites.filter((site) =>
-    matchesSiteSearchQuery(site, searchTerm)
-  );
+  const isMissingOrangeAttachmentUrl = (site: SiteRecord): boolean => {
+    if (!site || site.company !== 'Orange') return false;
+    const isPermitStalledSite = requiresStalledPermitProof(
+      site.classification || site.status,
+      site.obstacleReason || site.obstacleType,
+      site
+    );
+    const proofDoc = isPermitStalledSite
+      ? getSiteStalledProofDocument(site)
+      : getSiteProofDocument(site);
+    return !proofDoc && Boolean(getSiteDocumentMetadataOnly(site));
+  };
+
+  const missingOrangeAttachmentCount = useMemo(() => {
+    return authorizedSites.filter(isMissingOrangeAttachmentUrl).length;
+  }, [authorizedSites]);
+
+  const effectiveMissingFilter = onlyMissingAttachmentUrl && missingOrangeAttachmentCount > 0;
+
+  const filteredSites = authorizedSites.filter((site) => {
+    if (effectiveMissingFilter && !isMissingOrangeAttachmentUrl(site)) return false;
+    return matchesSiteSearchQuery(site, searchTerm);
+  });
 
   const totalPages = Math.ceil(filteredSites.length / pageSize) || 1;
   const pagedSites = filteredSites.slice(
@@ -292,6 +313,24 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 w-full sm:w-auto justify-end flex-wrap">
+            {missingOrangeAttachmentCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOnlyMissingAttachmentUrl((v) => !v);
+                  setCurrentPage(1);
+                }}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded-lg border transition-colors shadow-2xs cursor-pointer ${
+                  effectiveMissingFilter
+                    ? 'bg-amber-600 text-white border-amber-700'
+                    : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-300'
+                }`}
+                title="تصفية مواقع أورنج التي بها اسم مرفق مسجل بدون رابط عرض في قاعدة البيانات"
+              >
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                <span>مرفق بدون رابط ({missingOrangeAttachmentCount})</span>
+              </button>
+            )}
             {/* Download Delete Template */}
             <button
               type="button"
@@ -793,7 +832,7 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                           const code = site?.siteCode ? String(site.siteCode).trim() : '';
                                           if (code) {
                                             onClose();
-                                            onEditSite(code);
+                                            onEditSite(code, { focusAttachment: true });
                                           }
                                         }
                                       }}
@@ -983,7 +1022,7 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                                     const code = site?.siteCode ? String(site.siteCode).trim() : '';
                                                     if (code) {
                                                       onClose();
-                                                      onEditSite(code);
+                                                      onEditSite(code, { focusAttachment: true });
                                                     }
                                                   }
                                                 }}

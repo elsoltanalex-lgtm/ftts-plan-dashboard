@@ -42,6 +42,18 @@ const URL_FIELD_CANDIDATES = [
   'attachmentUrl',
   'attachment_url',
   'document_url',
+  'docUrl',
+  'doc_url',
+  'docLink',
+  'doc_link',
+  'fileLink',
+  'file_link',
+  'driveUrl',
+  'drive_url',
+  'driveLink',
+  'drive_link',
+  'shareLink',
+  'share_link',
   'webViewLink',
   'web_view_link',
   'viewUrl',
@@ -60,6 +72,10 @@ const URL_FIELD_CANDIDATES = [
   'fileData',
   'attachment_base64',
   'document_base64',
+  'attachments',
+  'files',
+  'documents',
+  'المرفقات',
   'attachment',
   'document',
   'مستند الموقف',
@@ -72,6 +88,106 @@ const URL_FIELD_CANDIDATES = [
   'url',
   'link',
 ];
+
+const DRIVE_ID_CANDIDATE_KEYS = [
+  'stalledProofDriveFileId',
+  'stalled_proof_drive_file_id',
+  'driveFileId',
+  'drive_file_id',
+  'driveId',
+  'drive_id',
+  'fileId',
+  'file_id',
+  'googleDriveFileId',
+  'google_drive_file_id',
+];
+
+const ATTACHMENT_KEY_HINT_REGEX =
+  /(url|link|href|attach|doc|file|drive|proof|pdf|view|download|share|مرفق|مستند|رابط|ملف|جواب)/i;
+
+const EMBEDDED_URL_REGEX = /(https?:\/\/[^\s"'<>]+|data:[^;\s]+;base64,[A-Za-z0-9+/=]+)/i;
+
+function isValidDriveIdCandidate(val: unknown): val is string {
+  if (typeof val !== 'string') return false;
+  const s = val.trim();
+  // Exclude UUIDs with hyphens 8-4-4-4-12 and short strings; Google Drive IDs are typically 15+ URL-safe chars
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return false;
+  return /^[a-zA-Z0-9_-]{15,}$/.test(s);
+}
+
+function extractUrlAndIdFromUnknown(
+  val: unknown,
+  depth = 0
+): { url?: string; fileId?: string; name?: string } {
+  if (val == null || depth > 2) return {};
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return {};
+    if (isValidDocumentUrl(trimmed)) {
+      return { url: trimmed, fileId: extractGoogleDriveFileId(trimmed) || undefined };
+    }
+    const embedded = trimmed.match(EMBEDDED_URL_REGEX);
+    if (embedded && embedded[1] && isValidDocumentUrl(embedded[1])) {
+      return {
+        url: embedded[1].trim(),
+        fileId: extractGoogleDriveFileId(embedded[1]) || undefined,
+      };
+    }
+    return {};
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      const hit = extractUrlAndIdFromUnknown(item, depth + 1);
+      if (hit.url || hit.fileId) return hit;
+    }
+    return {};
+  }
+  if (typeof val === 'object') {
+    const obj = val as Record<string, any>;
+    let foundFileId: string | undefined;
+    for (const idKey of ['driveFileId', 'drive_file_id', 'fileId', 'file_id', 'driveId', 'id']) {
+      if (isValidDriveIdCandidate(obj[idKey])) {
+        foundFileId = obj[idKey].trim();
+        break;
+      }
+    }
+    const nameCandidate =
+      typeof obj.name === 'string' && obj.name.trim()
+        ? obj.name.trim()
+        : typeof obj.fileName === 'string' && obj.fileName.trim()
+          ? obj.fileName.trim()
+          : undefined;
+    for (const uKey of [
+      'url',
+      'webViewLink',
+      'web_view_link',
+      'viewUrl',
+      'view_url',
+      'previewUrl',
+      'preview_url',
+      'downloadUrl',
+      'download_url',
+      'pdfUrl',
+      'href',
+      'link',
+      'documentUrl',
+      'attachmentUrl',
+    ]) {
+      const nested = extractUrlAndIdFromUnknown(obj[uKey], depth + 1);
+      if (nested.url) {
+        return {
+          url: nested.url,
+          fileId: nested.fileId || foundFileId,
+          name: nameCandidate || nested.name,
+        };
+      }
+    }
+    if (foundFileId) {
+      return { fileId: foundFileId, name: nameCandidate };
+    }
+  }
+  return {};
+}
 
 const NAME_FIELD_CANDIDATES = [
   'stalledProofName',
@@ -149,46 +265,64 @@ export function getSiteProofDocument(record: any): ProofDocumentInfo | null {
   }
 
   let foundFileId = '';
+  let foundEmbeddedName = '';
   for (const src of sources) {
-    const candidateId =
-      src.stalledProofDriveFileId ||
-      src.stalled_proof_drive_file_id ||
-      src.driveFileId ||
-      src.drive_file_id ||
-      src.fileId ||
-      src.file_id ||
-      src.attachmentMeta?.fileId;
-    if (typeof candidateId === 'string' && candidateId.trim()) {
-      foundFileId = candidateId.trim();
-      break;
+    for (const idKey of DRIVE_ID_CANDIDATE_KEYS) {
+      const candidateId = src[idKey];
+      if (isValidDriveIdCandidate(candidateId)) {
+        foundFileId = candidateId.trim();
+        break;
+      }
     }
+    if (!foundFileId && isValidDriveIdCandidate(src.attachmentMeta?.fileId)) {
+      foundFileId = src.attachmentMeta.fileId.trim();
+    }
+    if (foundFileId) break;
   }
 
   let foundUrl = '';
+  // Pass 1: Known priority attachment/link/array fields
   for (const src of sources) {
     for (const key of URL_FIELD_CANDIDATES) {
-      const val = src[key];
-      if (isValidDocumentUrl(val)) {
-        foundUrl = val.trim();
+      const extracted = extractUrlAndIdFromUnknown(src[key]);
+      if (extracted.url) {
+        foundUrl = extracted.url;
+        if (!foundFileId && extracted.fileId) foundFileId = extracted.fileId;
+        if (!foundEmbeddedName && extracted.name) foundEmbeddedName = extracted.name;
         break;
       }
-      // Handle nested object attachment `{ url, webViewLink, viewUrl, fileId, name }`
-      if (val && typeof val === 'object') {
-        const nestedCandidate = val.url || val.webViewLink || val.viewUrl || val.previewUrl || val.downloadUrl;
-        if (isValidDocumentUrl(nestedCandidate)) {
-          foundUrl = String(nestedCandidate).trim();
-          if (!foundFileId && typeof val.fileId === 'string' && val.fileId.trim()) {
-            foundFileId = val.fileId.trim();
-          }
-          break;
-        }
+      if (!foundFileId && extracted.fileId) {
+        foundFileId = extracted.fileId;
+        if (!foundEmbeddedName && extracted.name) foundEmbeddedName = extracted.name;
       }
     }
     if (foundUrl) break;
   }
 
-  // Reconstruct canonical Google Drive URL when only driveFileId / fileId was saved
-  if (!foundUrl && foundFileId && /^[a-zA-Z0-9_-]{12,}$/.test(foundFileId)) {
+  // Pass 2: Exhaustive scan across ALL keys on source objects that hint attachment/link/file/Drive ID
+  if (!foundUrl) {
+    for (const src of sources) {
+      for (const [key, val] of Object.entries(src)) {
+        if (!ATTACHMENT_KEY_HINT_REGEX.test(key)) continue;
+        const extracted = extractUrlAndIdFromUnknown(val);
+        if (extracted.url) {
+          foundUrl = extracted.url;
+          if (!foundFileId && extracted.fileId) foundFileId = extracted.fileId;
+          if (!foundEmbeddedName && extracted.name) foundEmbeddedName = extracted.name;
+          break;
+        }
+        if (!foundFileId && /(drive|file).*id/i.test(key) && isValidDriveIdCandidate(val)) {
+          foundFileId = String(val).trim();
+        } else if (!foundFileId && extracted.fileId) {
+          foundFileId = extracted.fileId;
+        }
+      }
+      if (foundUrl) break;
+    }
+  }
+
+  // Pass 3: Reconstruct canonical Google Drive URL when only driveFileId / fileId was saved anywhere
+  if (!foundUrl && foundFileId && isValidDriveIdCandidate(foundFileId)) {
     foundUrl = `https://drive.google.com/file/d/${foundFileId}/view?usp=drivesdk`;
   }
 
@@ -237,6 +371,7 @@ export function getSiteProofDocument(record: any): ProofDocumentInfo | null {
 
   const name =
     foundName ||
+    foundEmbeddedName ||
     (isGoogleDrive
       ? `${siteCode ? `مستند-${siteCode}` : 'مستند'}.pdf`
       : extractNameFromUrl(canonicalUrl, siteCode));

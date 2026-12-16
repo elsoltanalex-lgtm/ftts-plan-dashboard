@@ -74,6 +74,7 @@ export interface OrangeAddDataModalProps {
   mode?: 'add' | 'edit';
   sitesData?: SiteRecord[];
   onSwitchToBulk?: () => void;
+  focusAttachmentSection?: boolean;
 }
 
 export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
@@ -86,6 +87,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   mode = 'edit',
   sitesData = [],
   onSwitchToBulk,
+  focusAttachmentSection = false,
 }) => {
   const { user, isAdmin, canEditRecord } = useAuth();
   const [activeMode, setActiveMode] = useState<'add' | 'edit'>(mode);
@@ -123,6 +125,9 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   const stalledUploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
   const stalledUploadSeqRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const attachmentSectionRef = useRef<HTMLDivElement | null>(null);
+  const attachmentActionRef = useRef<HTMLButtonElement | null>(null);
+  const [highlightAttachmentFocus, setHighlightAttachmentFocus] = useState(false);
   const sitesDataRef = useRef(sitesData);
   sitesDataRef.current = sitesData;
   const initKeyRef = useRef<string>('');
@@ -727,6 +732,19 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       setSiteCodeSearch('');
     }
   }, [isOpen, initialSiteCode, initialRecord, mode, handleSelectSiteCode, initNewEntry]);
+
+  useEffect(() => {
+    if (!isOpen || !focusAttachmentSection || step !== 'fill-form') {
+      if (!isOpen) setHighlightAttachmentFocus(false);
+      return;
+    }
+    setHighlightAttachmentFocus(true);
+    const timer = setTimeout(() => {
+      attachmentSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      attachmentActionRef.current?.focus();
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [isOpen, focusAttachmentSection, step]);
 
   // Handle Field Changes
   const handleFieldChange = (key: keyof OrangeRecord, value: any) => {
@@ -1708,7 +1726,10 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
 
                 return (
                   <div
-                    className={`border-2 rounded-2xl p-4 sm:p-5 transition ${errors.المستند
+                    ref={attachmentSectionRef}
+                    className={`border-2 rounded-2xl p-4 sm:p-5 transition ${
+                      highlightAttachmentFocus ? 'ring-4 ring-amber-400/75 shadow-md ' : ''
+                    }${errors.المستند
                       ? 'bg-red-50/60 border-red-400 ring-2 ring-red-300'
                       : hasRecordedNameOnly && !isUploadingDoc
                         ? 'bg-amber-50/70 border-amber-300'
@@ -1840,6 +1861,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
 
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <button
+                              ref={attachmentActionRef}
                               type="button"
                               onClick={() => fileInputRef.current?.click()}
                               className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition cursor-pointer shadow-2xs"
