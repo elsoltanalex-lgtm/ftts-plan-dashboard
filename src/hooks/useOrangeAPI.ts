@@ -982,6 +982,7 @@ export function useOrangeAPI() {
       return {
         success: true,
         cloudSaved: true,
+        ...(confirmedRowId ? { id: confirmedRowId } : {}),
         message: `تم الحفظ في قاعدة بيانات Orange بنجاح (${code}) ✅`,
       };
     } catch (err: any) {

@@ -1025,8 +1025,18 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
             if (lateRes?.success && lateRes.url) {
               await onSave({
                 ...payload,
+                ...((res as any)?.id ? { _id: (res as any).id } : {}),
                 documentUrl: lateRes.url,
-                ...(lateRes.fileId ? { driveFileId: lateRes.fileId } : {}),
+                attachmentUrl: lateRes.url,
+                'موقف المرفقات': 'تم الارفاق',
+                'مستند الموقف': payload.المستند,
+                ...(isPermitStalledProofRequired || resolvedStalledProofName ? { stalledProofUrl: lateRes.url } : {}),
+                ...(lateRes.fileId
+                  ? {
+                      driveFileId: lateRes.fileId,
+                      ...(isPermitStalledProofRequired ? { stalledProofDriveFileId: lateRes.fileId } : {}),
+                    }
+                  : {}),
               });
               setPendingFile(null);
             } else if (lateRes && !lateRes.success) {
