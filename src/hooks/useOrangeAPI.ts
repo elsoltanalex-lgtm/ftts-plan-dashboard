@@ -31,6 +31,7 @@ import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/au
 import { BG_SYNC_COOLDOWN_MS, createDebouncedSync, hasFreshSessionSync, markSessionSynced } from '../utils/egressCache';
 import { formatSupabaseSaveError } from '../utils/siteValidation';
 import { normalizeCodeKey } from '../utils/vodafoneNormalizer';
+import { getSiteProofDocument, getSiteDocumentMetadataOnly } from '../utils/proofDocument';
 
 const STORAGE_KEY = 'ftts_orange_records_v3';
 const ORANGE_TABLE_CANDIDATES = ['orange_records', 'orange', 'we_records'];
@@ -280,9 +281,25 @@ export function mapOrangeRecordToSiteRecord(rawInput: OrangeRecord, index = 0): 
     notes: String(r['الملاحظات'] || '').trim(),
     lat: r['احدثيات خط العرض'] || '',
     lng: r['احدثيات خط الطول'] || '',
-    documentUrl: (r as any).stalledProofUrl || r.documentUrl || r.attachmentUrl || '',
-    attachmentUrl: r.attachmentUrl || r.documentUrl || (r as any).stalledProofUrl || '',
-    documentName: (r as any).stalledProofName || r['المستند'] || '',
+    ...(() => {
+      const resolvedDoc = getSiteProofDocument(r);
+      const metaOnly = !resolvedDoc ? getSiteDocumentMetadataOnly(r) : null;
+      const docUrlVal =
+        resolvedDoc?.url ||
+        String((r as any).stalledProofUrl || r.documentUrl || r.attachmentUrl || '').trim();
+      const docNameVal =
+        resolvedDoc?.name ||
+        metaOnly?.name ||
+        String((r as any).stalledProofName || r['المستند'] || (r as any)['مستند الموقف'] || '').trim();
+      const driveIdVal =
+        String((r as any).driveFileId || (r as any).stalledProofDriveFileId || resolvedDoc?.fileId || '').trim();
+      return {
+        documentUrl: docUrlVal,
+        attachmentUrl: docUrlVal,
+        documentName: docNameVal,
+        ...(driveIdVal ? { driveFileId: driveIdVal } : {}),
+      };
+    })(),
     specialTarget: Boolean(
       r.specialTarget ??
       r.special_target ??

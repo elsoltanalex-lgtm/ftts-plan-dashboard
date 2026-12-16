@@ -751,47 +751,59 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                           ? 'bg-rose-600 hover:bg-rose-700 hover:shadow-rose-600/25'
                                           : 'bg-emerald-600 hover:bg-emerald-700 hover:shadow-emerald-600/25'
                                       }`}
-                                      title={`${isPermitStalledSite ? 'مستند إثبات التعذر' : 'عرض المستند'}: ${proofDoc.name}`}
+                                      title={`${isPermitStalledSite ? 'مستند إثبات التعذر' : 'معاينة المستند'}: ${proofDoc.name}`}
                                     >
                                       <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
                                       <span>{isPermitStalledSite ? 'مستند إثبات التعذر' : 'عرض المستند'}</span>
                                     </button>
-                                    {isPermitStalledSite && (
-                                      <a
-                                        href={proofDoc.url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        onClick={(e) => {
-                                          if (proofDoc.isDataUrl) {
-                                            e.preventDefault();
-                                            openProofDocumentInNewTab(proofDoc);
-                                          }
-                                        }}
-                                        className="px-2 py-1 text-[10px] font-bold bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 rounded-lg transition whitespace-nowrap"
-                                        title={`فتح مستند إثبات التعذر في نافذة جديدة (${proofDoc.name})`}
-                                      >
-                                        فتح ↗
-                                      </a>
-                                    )}
+                                    <a
+                                      href={proofDoc.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={(e) => {
+                                        if (proofDoc.isDataUrl) {
+                                          e.preventDefault();
+                                          openProofDocumentInNewTab(proofDoc);
+                                        }
+                                      }}
+                                      className={`px-2 py-1 text-[10px] font-bold rounded-lg border transition whitespace-nowrap ${
+                                        isPermitStalledSite
+                                          ? 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-200'
+                                          : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200'
+                                      }`}
+                                      title={`فتح المستند مباشرة في نافذة جديدة (${proofDoc.name})`}
+                                    >
+                                      فتح ↗
+                                    </a>
                                   </div>
                                 ) : orangeMetaOnly ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      if (onEditSite && user?.role !== 'viewer') {
-                                        const code = site?.siteCode ? String(site.siteCode).trim() : '';
-                                        if (code) {
-                                          onClose();
-                                          onEditSite(code);
+                                  user?.role === 'viewer' ? (
+                                    <span
+                                      className="px-2 py-1 text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-lg inline-flex items-center gap-1 whitespace-nowrap"
+                                      title={`مستند مسجل (${orangeMetaOnly.name}) بدون رابط عرض محفوظ في قاعدة البيانات`}
+                                    >
+                                      <FileText className="w-3 h-3 text-amber-600 shrink-0" />
+                                      <span>مرفق مسجل بدون رابط عرض</span>
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (onEditSite) {
+                                          const code = site?.siteCode ? String(site.siteCode).trim() : '';
+                                          if (code) {
+                                            onClose();
+                                            onEditSite(code);
+                                          }
                                         }
-                                      }
-                                    }}
-                                    className="px-2 py-1 text-[10px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-lg transition cursor-pointer flex items-center gap-1 whitespace-nowrap"
-                                    title={`مستند مسجل (${orangeMetaOnly.name}) — انقر لإعادة رفعه وحفظ نسخة كاملة قابلة للعرض والتنزيل`}
-                                  >
-                                    <FileText className="w-3 h-3 text-amber-600 shrink-0" />
-                                    <span>مرفق مسجل (أعد الرفع للعرض)</span>
-                                  </button>
+                                      }}
+                                      className="px-2 py-1 text-[10px] font-bold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-lg transition cursor-pointer flex items-center gap-1 whitespace-nowrap"
+                                      title={`اسم الملف مسجل فقط (${orangeMetaOnly.name}) بدون رابط عرض في قاعدة البيانات — انقر لإعادة رفعه أو ربط رابطه مباشرة`}
+                                    >
+                                      <FileText className="w-3 h-3 text-amber-600 shrink-0" />
+                                      <span>مرفق بدون رابط (اضغط للربط/الرفع)</span>
+                                    </button>
+                                  )
                                 ) : (
                                   <span
                                     className="px-2 py-1 text-[10px] font-semibold text-slate-300 bg-slate-100/70 border border-slate-200/70 rounded-lg select-none whitespace-nowrap"
@@ -906,9 +918,6 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                     <span className="text-[11px] font-bold text-slate-500 block">المعوقات والمستندات والإحداثيات</span>
                                     <div><strong className="text-slate-600">نوع المعوق المدني:</strong> {raw['نوع المعوق المدني'] && raw['نوع المعوق المدني'] !== '0' ? raw['نوع المعوق المدني'] : 'لا يوجد'}</div>
                                     <div><strong className="text-slate-600">توضيح تفاصيل المعوق:</strong> {raw['توضيح تفاصيل المعوق و المتعذر '] && raw['توضيح تفاصيل المعوق و المتعذر '] !== '0' ? raw['توضيح تفاصيل المعوق و المتعذر '] : 'لا يوجد'}</div>
-                                    <div><strong className="text-slate-600">موقف المرفقات:</strong> <span className="font-semibold text-emerald-700">{raw['موقف المرفقات'] || site.documentStatus}</span></div>
-                                    <div><strong className="text-slate-600">إحداثيات:</strong> {raw['احدثيات خط العرض'] || 'N/A'}, {raw['احدثيات خط الطول'] || 'N/A'}</div>
-                                    <div><strong className="text-slate-600">إجمالي التكلفة:</strong> {raw['اجمالي تكلفة الموقع'] || '0'}</div>
                                     {(() => {
                                       const orgStalled = requiresStalledPermitProof(
                                         raw['التصنيف (مدني)'] || site.classification,
@@ -916,27 +925,76 @@ export const SiteDetailsModal: React.FC<SiteDetailsModalProps> = ({
                                         site
                                       );
                                       const orgDoc = orgStalled ? getSiteStalledProofDocument(site) : getSiteProofDocument(site);
-                                      if (!orgDoc) return null;
+                                      const orgMetaOnly = !orgDoc ? getSiteDocumentMetadataOnly(site) : null;
                                       return (
-                                        <div className="pt-1 flex items-center gap-1.5 flex-wrap">
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setPreviewDoc({
-                                                doc: orgDoc,
-                                                siteCode: String(site.siteCode || ''),
-                                                siteName: String(site.siteName || ''),
-                                                title: orgStalled ? 'مستند إثبات التعذر' : undefined,
-                                              })
-                                            }
-                                            className={`px-2 py-0.5 text-white rounded text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 ${
-                                              orgStalled ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
-                                            }`}
-                                          >
-                                            <FileCheck2 className="w-3 h-3 shrink-0" />
-                                            <span>{orgStalled ? 'مستند إثبات التعذر' : 'معاينة المستند'}</span>
-                                          </button>
-                                        </div>
+                                        <>
+                                          <div>
+                                            <strong className="text-slate-600">موقف المرفقات:</strong>{' '}
+                                            <span className={`font-semibold ${orgDoc ? 'text-emerald-700' : orgMetaOnly ? 'text-amber-700' : 'text-slate-500'}`}>
+                                              {orgDoc
+                                                ? (raw['موقف المرفقات'] || site.documentStatus || 'تم الارفاق')
+                                                : orgMetaOnly
+                                                  ? `مرفق مسجل بدون رابط (${orgMetaOnly.name})`
+                                                  : (raw['موقف المرفقات'] || site.documentStatus || 'لم يتم الارفاق')}
+                                            </span>
+                                          </div>
+                                          <div><strong className="text-slate-600">إحداثيات:</strong> {raw['احدثيات خط العرض'] || 'N/A'}, {raw['احدثيات خط الطول'] || 'N/A'}</div>
+                                          <div><strong className="text-slate-600">إجمالي التكلفة:</strong> {raw['اجمالي تكلفة الموقع'] || '0'}</div>
+                                          {orgDoc ? (
+                                            <div className="pt-1 flex items-center gap-1.5 flex-wrap">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setPreviewDoc({
+                                                    doc: orgDoc,
+                                                    siteCode: String(site.siteCode || ''),
+                                                    siteName: String(site.siteName || ''),
+                                                    title: orgStalled ? 'مستند إثبات التعذر' : undefined,
+                                                  })
+                                                }
+                                                className={`px-2 py-0.5 text-white rounded text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 ${
+                                                  orgStalled ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'
+                                                }`}
+                                              >
+                                                <FileCheck2 className="w-3 h-3 shrink-0" />
+                                                <span>{orgStalled ? 'مستند إثبات التعذر' : 'معاينة المستند'}</span>
+                                              </button>
+                                              <a
+                                                href={orgDoc.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                onClick={(e) => {
+                                                  if (orgDoc.isDataUrl) {
+                                                    e.preventDefault();
+                                                    openProofDocumentInNewTab(orgDoc);
+                                                  }
+                                                }}
+                                                className="px-2 py-0.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded text-[11px] font-bold inline-flex items-center gap-1"
+                                              >
+                                                <span>فتح ↗</span>
+                                              </a>
+                                            </div>
+                                          ) : orgMetaOnly && user?.role !== 'viewer' ? (
+                                            <div className="pt-1">
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  if (onEditSite) {
+                                                    const code = site?.siteCode ? String(site.siteCode).trim() : '';
+                                                    if (code) {
+                                                      onClose();
+                                                      onEditSite(code);
+                                                    }
+                                                  }
+                                                }}
+                                                className="px-2 py-0.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                                              >
+                                                <FileText className="w-3 h-3 shrink-0 text-amber-600" />
+                                                <span>إعادة رفع أو ربط رابط للملف</span>
+                                              </button>
+                                            </div>
+                                          ) : null}
+                                        </>
                                       );
                                     })()}
                                   </div>

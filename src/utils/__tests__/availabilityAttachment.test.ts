@@ -3,9 +3,12 @@ import {
   AVAILABILITY_FILE_ACCEPT,
   MAX_AVAILABILITY_FILE_BYTES,
   getSiteProofDocument,
+  getSiteDocumentMetadataOnly,
+  extractGoogleDriveFileId,
   validateAvailabilityAttachmentFile,
 } from '../proofDocument';
 import { mapEtahaRecordToSiteRecord } from '../../hooks/useEtahaAPI';
+import { mapOrangeRecordToSiteRecord } from '../../hooks/useOrangeAPI';
 
 describe('Availability (الإتاحة) PDF & Image Attachment Support', () => {
   it('exposes the exact accept filter for PDF and all image MIME types', () => {
@@ -96,5 +99,44 @@ describe('Availability (الإتاحة) PDF & Image Attachment Support', () => {
     expect(imageProof?.isImage).toBe(true);
     expect(imageProof?.isPdf).toBe(false);
     expect(imageProof?.mimeType).toBe('image/webp');
+  });
+
+  it('resolves Orange attachments from driveFileId, webViewLink, uc?id links, and distinguishes missing-URL metadata', () => {
+    // 1. Orange site with driveFileId only (documentUrl empty) -> reconstructs viewable Google Drive URLs
+    const driveIdOnlyOrange = mapOrangeRecordToSiteRecord({
+      'Site code': '0111DE',
+      المستند: '111DE 114DE استلام المنطقة.pdf (830.6 KB)',
+      driveFileId: '1WB6Pms2_p2d29NwIDes8xMX5qSze3TBt',
+    } as any);
+    const idDoc = getSiteProofDocument(driveIdOnlyOrange);
+    expect(idDoc).not.toBeNull();
+    expect(idDoc?.isGoogleDrive).toBe(true);
+    expect(idDoc?.fileId).toBe('1WB6Pms2_p2d29NwIDes8xMX5qSze3TBt');
+    expect(idDoc?.url).toBe('https://drive.google.com/file/d/1WB6Pms2_p2d29NwIDes8xMX5qSze3TBt/view?usp=drivesdk');
+    expect(idDoc?.previewUrl).toBe('https://drive.google.com/file/d/1WB6Pms2_p2d29NwIDes8xMX5qSze3TBt/preview');
+    expect(getSiteDocumentMetadataOnly(driveIdOnlyOrange)).toBeNull();
+
+    // 2. Orange site with uc?export=download or open?id Google Drive URL or webViewLink -> normalizes for direct view
+    expect(extractGoogleDriveFileId('https://drive.google.com/open?id=1Y-vbR94tFBlz2cU8ET8MUA9RYGK0YUlu')).toBe(
+      '1Y-vbR94tFBlz2cU8ET8MUA9RYGK0YUlu'
+    );
+    const webViewOrange = mapOrangeRecordToSiteRecord({
+      'Site code': '0589DE',
+      webViewLink: 'https://drive.google.com/uc?id=1Y-vbR94tFBlz2cU8ET8MUA9RYGK0YUlu&export=download',
+      المستند: 'handover.pdf',
+    } as any);
+    const webViewDoc = getSiteProofDocument(webViewOrange);
+    expect(webViewDoc?.url).toBe('https://drive.google.com/file/d/1Y-vbR94tFBlz2cU8ET8MUA9RYGK0YUlu/view?usp=drivesdk');
+    expect(webViewDoc?.previewUrl).toBe('https://drive.google.com/file/d/1Y-vbR94tFBlz2cU8ET8MUA9RYGK0YUlu/preview');
+
+    // 3. Orange site genuinely missing URL/fileId in DB -> detected cleanly as metadata-only
+    const metaOnlyOrange = mapOrangeRecordToSiteRecord({
+      'Site code': '0413DE',
+      المستند: '0413DE.pdf (3747.7 KB)',
+      'موقف المرفقات': 'تم الارفاق',
+      documentUrl: '',
+    } as any);
+    expect(getSiteProofDocument(metaOnlyOrange)).toBeNull();
+    expect(getSiteDocumentMetadataOnly(metaOnlyOrange)).toEqual({ name: '0413DE.pdf (3747.7 KB)' });
   });
 });

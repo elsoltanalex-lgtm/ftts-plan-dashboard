@@ -17,11 +17,15 @@ export interface ProofDocumentInfo {
 export function extractGoogleDriveFileId(url: string): string | null {
   if (!url) return null;
   const trimmed = url.trim();
-  const pathMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  const pathMatch = trimmed.match(/(?:drive|docs)\.google\.com\/(?:file\/d\/|document\/d\/|spreadsheets\/d\/|presentation\/d\/)([a-zA-Z0-9_-]+)/i);
   if (pathMatch && pathMatch[1]) return pathMatch[1];
   try {
     const u = new URL(trimmed);
-    if (u.hostname.includes('drive.google.com') || u.hostname.includes('docs.google.com')) {
+    if (
+      u.hostname.includes('drive.google.com') ||
+      u.hostname.includes('docs.google.com') ||
+      u.hostname.includes('drive.usercontent.google.com')
+    ) {
       const qId = u.searchParams.get('id');
       if (qId && /^[a-zA-Z0-9_-]+$/.test(qId)) return qId;
     }
@@ -38,6 +42,16 @@ const URL_FIELD_CANDIDATES = [
   'attachmentUrl',
   'attachment_url',
   'document_url',
+  'webViewLink',
+  'web_view_link',
+  'viewUrl',
+  'view_url',
+  'previewUrl',
+  'preview_url',
+  'downloadUrl',
+  'download_url',
+  'pdfUrl',
+  'pdf_url',
   'proof_url',
   'proofUrl',
   'file_url',
@@ -48,12 +62,15 @@ const URL_FIELD_CANDIDATES = [
   'document_base64',
   'attachment',
   'document',
+  'مستند الموقف',
   'رابط المستند',
   'رابط المرفق',
   'المرفق',
   'مرفق',
   'المستند',
   'مستند',
+  'url',
+  'link',
 ];
 
 const NAME_FIELD_CANDIDATES = [
@@ -65,6 +82,7 @@ const NAME_FIELD_CANDIDATES = [
   'attachmentName',
   'attachment_name',
   'المستند',
+  'مستند الموقف',
   'اسم المستند',
   'اسم المرفق',
 ];
@@ -130,35 +148,6 @@ export function getSiteProofDocument(record: any): ProofDocumentInfo | null {
     sources.push(record.data);
   }
 
-  let foundUrl = '';
-  for (const src of sources) {
-    for (const key of URL_FIELD_CANDIDATES) {
-      const val = src[key];
-      if (isValidDocumentUrl(val)) {
-        foundUrl = val.trim();
-        break;
-      }
-      // Handle nested object attachment `{ url, name }`
-      if (val && typeof val === 'object' && isValidDocumentUrl(val.url)) {
-        foundUrl = String(val.url).trim();
-        break;
-      }
-    }
-    if (foundUrl) break;
-  }
-
-  if (!foundUrl) return null;
-
-  const siteCode = String(
-    record.siteCode ||
-      record['site code'] ||
-      record['Site code'] ||
-      record.site_code ||
-      record.Code ||
-      record['الكود'] ||
-      ''
-  ).trim();
-
   let foundFileId = '';
   for (const src of sources) {
     const candidateId =
@@ -174,6 +163,46 @@ export function getSiteProofDocument(record: any): ProofDocumentInfo | null {
       break;
     }
   }
+
+  let foundUrl = '';
+  for (const src of sources) {
+    for (const key of URL_FIELD_CANDIDATES) {
+      const val = src[key];
+      if (isValidDocumentUrl(val)) {
+        foundUrl = val.trim();
+        break;
+      }
+      // Handle nested object attachment `{ url, webViewLink, viewUrl, fileId, name }`
+      if (val && typeof val === 'object') {
+        const nestedCandidate = val.url || val.webViewLink || val.viewUrl || val.previewUrl || val.downloadUrl;
+        if (isValidDocumentUrl(nestedCandidate)) {
+          foundUrl = String(nestedCandidate).trim();
+          if (!foundFileId && typeof val.fileId === 'string' && val.fileId.trim()) {
+            foundFileId = val.fileId.trim();
+          }
+          break;
+        }
+      }
+    }
+    if (foundUrl) break;
+  }
+
+  // Reconstruct canonical Google Drive URL when only driveFileId / fileId was saved
+  if (!foundUrl && foundFileId && /^[a-zA-Z0-9_-]{12,}$/.test(foundFileId)) {
+    foundUrl = `https://drive.google.com/file/d/${foundFileId}/view?usp=drivesdk`;
+  }
+
+  if (!foundUrl) return null;
+
+  const siteCode = String(
+    record.siteCode ||
+      record['site code'] ||
+      record['Site code'] ||
+      record.site_code ||
+      record.Code ||
+      record['الكود'] ||
+      ''
+  ).trim();
 
   let foundName = '';
   for (const src of sources) {
@@ -196,20 +225,27 @@ export function getSiteProofDocument(record: any): ProofDocumentInfo | null {
     fileId &&
       (extractedDriveId ||
         foundUrl.includes('drive.google.com') ||
-        foundUrl.includes('docs.google.com'))
+        foundUrl.includes('docs.google.com') ||
+        foundUrl.includes('drive.usercontent.google.com'))
   );
+
+  // Normalize Google Drive links (e.g. uc?export=download&id=...) to a direct viewable URL
+  const canonicalUrl =
+    isGoogleDrive && fileId
+      ? `https://drive.google.com/file/d/${fileId}/view?usp=drivesdk`
+      : foundUrl;
 
   const name =
     foundName ||
     (isGoogleDrive
       ? `${siteCode ? `مستند-${siteCode}` : 'مستند'}.pdf`
-      : extractNameFromUrl(foundUrl, siteCode));
+      : extractNameFromUrl(canonicalUrl, siteCode));
   const mimeType = inferMimeType(foundUrl, name);
   const isImage = mimeType.startsWith('image/');
   const isPdf =
     mimeType === 'application/pdf' ||
     (isGoogleDrive && !isImage && !/\.(docx?|xlsx?|csv|zip|rar)$/i.test(name));
-  const isDataUrl = foundUrl.startsWith('data:');
+  const isDataUrl = canonicalUrl.startsWith('data:');
 
   const previewUrl =
     isGoogleDrive && fileId
@@ -223,7 +259,7 @@ export function getSiteProofDocument(record: any): ProofDocumentInfo | null {
       : undefined;
 
   return {
-    url: foundUrl,
+    url: canonicalUrl,
     name,
     mimeType: isPdf && mimeType === 'application/octet-stream' ? 'application/pdf' : mimeType,
     isImage,

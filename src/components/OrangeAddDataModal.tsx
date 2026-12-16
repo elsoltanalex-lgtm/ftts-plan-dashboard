@@ -26,6 +26,12 @@ import {
   resolveStalledProofUrl,
 } from '../utils/stalledProofValidation';
 import { StalledPermitProofSection } from './StalledPermitProofSection';
+import { ProofDocumentModal } from './ProofDocumentModal';
+import {
+  extractGoogleDriveFileId,
+  getSiteProofDocument,
+  openProofDocumentInNewTab,
+} from '../utils/proofDocument';
 import {
   findDuplicateInLocalSites,
   checkDuplicateSiteInSupabase,
@@ -37,6 +43,7 @@ import {
   Lock,
   CheckCircle2,
   AlertCircle,
+  AlertTriangle,
   X,
   PlusCircle,
   Edit3,
@@ -51,6 +58,10 @@ import {
   FileText,
   FileSpreadsheet,
   ShieldCheck,
+  ExternalLink,
+  Eye,
+  Link2,
+  RefreshCw,
 } from 'lucide-react';
 
 export interface OrangeAddDataModalProps {
@@ -102,6 +113,9 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [isUploadingDoc, setIsUploadingDoc] = useState(false);
   const [attachmentWarning, setAttachmentWarning] = useState('');
+  const [showEditDocPreview, setShowEditDocPreview] = useState(false);
+  const [showManualDriveLinkInput, setShowManualDriveLinkInput] = useState(false);
+  const [manualDriveLinkDraft, setManualDriveLinkDraft] = useState('');
   const [pendingStalledFile, setPendingStalledFile] = useState<File | null>(null);
   const [uploadingStalledProof, setUploadingStalledProof] = useState(false);
   const [stalledProofUploadFailed, setStalledProofUploadFailed] = useState(false);
@@ -330,11 +344,15 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
     if (!file) return;
     setPendingFile(file);
     setIsUploadingDoc(true);
+    setShowManualDriveLinkInput(false);
     const fileName = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
     setFormData((prev) => ({
       ...prev,
       المستند: fileName,
-      'موقف المرفقات': 'تم الارفاق',
+      documentUrl: '',
+      attachmentUrl: '',
+      driveFileId: '',
+      'موقف المرفقات': 'جاري الرفع...',
     }));
     setErrors((prev) => {
       const next = { ...prev };
@@ -348,20 +366,37 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
           setAttachmentWarning('');
           setFormData((prev) => ({
             ...prev,
+            المستند: fileName,
             documentUrl: res.url,
+            attachmentUrl: res.url,
+            'موقف المرفقات': 'تم الارفاق',
             ...(res.fileId ? { driveFileId: res.fileId } : {}),
           }));
           setPendingFile(null);
           return res;
         }
         const errMsg = res.error || 'تعذر رفع ملف المرفق إلى Google Drive.';
-        setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errMsg}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase.`);
+        setFormData((prev) => ({
+          ...prev,
+          documentUrl: '',
+          attachmentUrl: '',
+          driveFileId: '',
+          'موقف المرفقات': 'لم يتم الربط (فشل الرفع)',
+        }));
+        setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errMsg}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase، أو ربط رابط Google Drive مباشرة.`);
         setErrors((prev) => ({ ...prev, 'المستند': errMsg }));
         return res;
       })
       .catch((err: any) => {
         const errMsg = err?.message || 'تعذر رفع ملف المرفق إلى Google Drive.';
-        setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errMsg}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase.`);
+        setFormData((prev) => ({
+          ...prev,
+          documentUrl: '',
+          attachmentUrl: '',
+          driveFileId: '',
+          'موقف المرفقات': 'لم يتم الربط (فشل الرفع)',
+        }));
+        setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errMsg}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase، أو ربط رابط Google Drive مباشرة.`);
         setErrors((prev) => ({ ...prev, 'المستند': errMsg }));
         return { success: false, error: errMsg };
       })
@@ -371,15 +406,60 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
     uploadPromiseRef.current = p;
   };
 
+  const handleApplyManualDriveLink = () => {
+    const rawLink = manualDriveLinkDraft.trim();
+    if (!rawLink) return;
+    const isDriveId = /^[a-zA-Z0-9_-]{18,}$/.test(rawLink);
+    const extractedId = isDriveId ? rawLink : extractGoogleDriveFileId(rawLink);
+    const normalizedUrl = isDriveId
+      ? `https://drive.google.com/file/d/${rawLink}/view?usp=drivesdk`
+      : extractedId
+        ? `https://drive.google.com/file/d/${extractedId}/view?usp=drivesdk`
+        : rawLink;
+
+    const previewCheck = getSiteProofDocument({
+      documentUrl: normalizedUrl,
+      ...(extractedId ? { driveFileId: extractedId } : {}),
+      المستند: formData.المستند || '',
+    });
+    if (!previewCheck) {
+      setErrors((prev) => ({
+        ...prev,
+        'المستند': 'يرجى إدخال رابط HTTPS / Google Drive صالح أو معرّف ملف Google Drive صحيح.',
+      }));
+      return;
+    }
+    setFormData((prev) => ({
+      ...prev,
+      documentUrl: previewCheck.url,
+      attachmentUrl: previewCheck.url,
+      ...(previewCheck.fileId ? { driveFileId: previewCheck.fileId } : {}),
+      المستند: prev.المستند || previewCheck.name,
+      'موقف المرفقات': 'تم الارفاق',
+    }));
+    setPendingFile(null);
+    setAttachmentWarning('');
+    setManualDriveLinkDraft('');
+    setShowManualDriveLinkInput(false);
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next['المستند'];
+      return next;
+    });
+  };
+
   const handleRemoveDocument = () => {
     setPendingFile(null);
     setIsUploadingDoc(false);
     setAttachmentWarning('');
+    setShowManualDriveLinkInput(false);
+    setManualDriveLinkDraft('');
     uploadPromiseRef.current = null;
     setFormData((prev) => ({
       ...prev,
       المستند: '',
       documentUrl: '',
+      attachmentUrl: '',
       driveFileId: '',
       'موقف المرفقات': 'لم يتم الارفاق',
     }));
@@ -429,6 +509,20 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         matchedSite.obstacleDetails ||
         ''
       ).trim();
+      const resolvedMatchedDoc = getSiteProofDocument(matchedSite);
+      const hydratedDocUrl =
+        resolvedMatchedDoc?.url ||
+        matchedSite.documentUrl ||
+        matchedSite.attachmentUrl ||
+        String(rawRec.documentUrl || rawRec.attachmentUrl || '').trim();
+      const hydratedDriveFileId =
+        resolvedMatchedDoc?.fileId ||
+        String(rawRec.driveFileId || rawRec.stalledProofDriveFileId || '').trim();
+      const hydratedDocName =
+        matchedSite.documentRef ||
+        matchedSite.documentName ||
+        resolvedMatchedDoc?.name ||
+        (hydratedDocUrl ? `Doc-Orange-${matchedSite.siteCode}.pdf` : '');
       const rec: OrangeRecord = {
         ...rawRec,
         'Site code': matchedSite.siteCode,
@@ -461,11 +555,13 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         'تاكيد التسليم للمنطقه': matchedSite.deliveryArea || 'لم يتم التسليم',
         'موقف التسليم لاورنچ': matchedSite.deliveryOrange || 'لم يتم التسليم لاورنچ',
         'ملاحظات التسليمات': matchedSite.deliveryNotes || '',
-        'موقف المرفقات': matchedSite.documentStatus || 'لم يتم الارفاق',
-        المستند: matchedSite.documentRef || matchedSite.documentName || (matchedSite.documentUrl ? `Doc-Orange-${matchedSite.siteCode}.pdf` : ''),
-        documentUrl: matchedSite.documentUrl || matchedSite.attachmentUrl || '',
-        stalledProofUrl: resolveStalledProofUrl(matchedSite) || matchedSite.documentUrl || matchedSite.attachmentUrl || '',
-        stalledProofName: resolveStalledProofName(matchedSite) || matchedSite.documentRef || matchedSite.documentName || '',
+        'موقف المرفقات': matchedSite.documentStatus || (hydratedDocUrl ? 'تم الارفاق' : 'لم يتم الارفاق'),
+        المستند: hydratedDocName,
+        documentUrl: hydratedDocUrl,
+        attachmentUrl: hydratedDocUrl,
+        ...(hydratedDriveFileId ? { driveFileId: hydratedDriveFileId } : {}),
+        stalledProofUrl: resolveStalledProofUrl(matchedSite) || hydratedDocUrl,
+        stalledProofName: resolveStalledProofName(matchedSite) || hydratedDocName,
         'التاريخ المتوقع للانتهاء': matchedSite.expectedDate || '',
         'تاريخ التسليم': String(
           matchedSite.deliveryDate ||
@@ -589,15 +685,20 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         (initialRecord as any)['التاريخ الفعلي للانتهاء'] ||
         ''
       ).slice(0, 10);
-      const stalledUrlInit = resolveStalledProofUrl(initialRecord);
-      const stalledNameInit = resolveStalledProofName(initialRecord);
+      const resolvedInitialDoc = getSiteProofDocument(initialRecord);
+      const stalledUrlInit = resolveStalledProofUrl(initialRecord) || resolvedInitialDoc?.url || '';
+      const stalledNameInit = resolveStalledProofName(initialRecord) || resolvedInitialDoc?.name || '';
       stalledUploadSeqRef.current += 1;
       stalledUploadPromiseRef.current = null;
       setPendingStalledFile(null);
       setUploadingStalledProof(false);
       setStalledProofUploadFailed(false);
+      setShowManualDriveLinkInput(false);
+      setManualDriveLinkDraft('');
       setFormData({
         ...initialRecord,
+        ...(resolvedInitialDoc?.url ? { documentUrl: resolvedInitialDoc.url, attachmentUrl: resolvedInitialDoc.url } : {}),
+        ...(resolvedInitialDoc?.fileId ? { driveFileId: resolvedInitialDoc.fileId } : {}),
         ...(canonSec ? {
           'رئاسة قطاعات التنفيذ': canonSec,
           'رئاسة القطاعات ': canonSec,
@@ -745,8 +846,9 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         formData['سبيشال تارجت']
       );
 
-      let docUrl = formData.documentUrl || '';
-      let driveFileId = String((formData as any).driveFileId || '').trim();
+      const resolvedCurrentDoc = getSiteProofDocument(formData);
+      let docUrl = resolvedCurrentDoc?.url || formData.documentUrl || '';
+      let driveFileId = String((formData as any).driveFileId || resolvedCurrentDoc?.fileId || '').trim();
       let resolvedStalledProofUrl = resolveStalledProofUrl(formData) || docUrl;
       let resolvedStalledProofName = resolveStalledProofName(formData) || String(formData.المستند || '').trim();
       let resolvedStalledDriveFileId = String((formData as any).stalledProofDriveFileId || driveFileId || '').trim();
@@ -790,7 +892,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       let failedAttachmentError = '';
 
       if (deferredUploadPromise) {
-        const fastRes = await awaitUploadWithGrace(deferredUploadPromise, 1500);
+        const fastRes = await awaitUploadWithGrace(deferredUploadPromise, 5000);
         if (fastRes) {
           uploadPromiseRef.current = null;
           deferredUploadPromise = null;
@@ -805,7 +907,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       } else if (pendingFile && !docUrl) {
         const retryPromise = uploadAttachment(pendingFile, 'documents');
         deferredUploadPromise = retryPromise;
-        const fastRes = await awaitUploadWithGrace(retryPromise, 1500);
+        const fastRes = await awaitUploadWithGrace(retryPromise, 5000);
         if (fastRes) {
           deferredUploadPromise = null;
           if (fastRes.success && fastRes.url) {
@@ -1598,75 +1700,239 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                 )}
               </div>
 
-              {/* SECTION 3: CONDITIONAL DOCUMENT UPLOAD */}
-              {isDocRequired && (
-                <div
-                  className={`border-2 rounded-2xl p-4 sm:p-5 transition ${errors.المستند
-                    ? 'bg-red-50/60 border-red-400 ring-2 ring-red-300'
-                    : 'bg-emerald-50/40 border-emerald-300'
-                    }`}
-                >
-                  <div className="flex items-center justify-between pb-2 mb-3 border-b border-emerald-200">
-                    <div className="flex items-center gap-2">
-                      <UploadCloud className="w-5 h-5 text-emerald-700" />
-                      <h3 className="font-extrabold text-emerald-950 text-xs sm:text-sm">
-                        📎 مستند إثبات الموقف الحالي (Document Proof Upload):
-                      </h3>
+              {/* SECTION 3: DOCUMENT UPLOAD & EXISTING ATTACHMENT VIEWER */}
+              {(() => {
+                const resolvedFormDoc = getSiteProofDocument(formData);
+                const hasRecordedNameOnly = Boolean(formData.المستند && !resolvedFormDoc);
+                if (!isDocRequired && !resolvedFormDoc && !hasRecordedNameOnly) return null;
+
+                return (
+                  <div
+                    className={`border-2 rounded-2xl p-4 sm:p-5 transition ${errors.المستند
+                      ? 'bg-red-50/60 border-red-400 ring-2 ring-red-300'
+                      : hasRecordedNameOnly && !isUploadingDoc
+                        ? 'bg-amber-50/70 border-amber-300'
+                        : 'bg-emerald-50/40 border-emerald-300'
+                      }`}
+                  >
+                    <input
+                      type="file"
+                      ref={fileInputRef}
+                      onChange={handleFileUpload}
+                      className="hidden"
+                      accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.docx"
+                    />
+
+                    <div className="flex items-center justify-between pb-2 mb-3 border-b border-emerald-200/80 flex-wrap gap-2">
+                      <div className="flex items-center gap-2">
+                        <UploadCloud className="w-5 h-5 text-emerald-700" />
+                        <h3 className="font-extrabold text-emerald-950 text-xs sm:text-sm">
+                          📎 مستند إثبات الموقف الحالي (Document Proof Upload):
+                        </h3>
+                      </div>
+                      {isDocRequired ? (
+                        <span className="text-[11px] font-extrabold bg-red-100 text-red-800 px-2.5 py-0.5 rounded-full border border-red-300">
+                          * إلزامي لهذه الحالة (* مطلوب)
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-bold bg-slate-100 text-slate-700 px-2.5 py-0.5 rounded-full border border-slate-200">
+                          مرفق الموقع
+                        </span>
+                      )}
                     </div>
-                    <span className="text-[11px] font-extrabold bg-red-100 text-red-800 px-2.5 py-0.5 rounded-full border border-red-300">
-                      * إلزامي لهذه الحالة (* مطلوب)
-                    </span>
-                  </div>
 
-                  {errors.المستند && (
-                    <p className="text-xs font-bold text-red-700 mb-3 flex items-center gap-1.5">
-                      <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
-                      <span>{errors.المستند}</span>
-                    </p>
-                  )}
+                    {errors.المستند && (
+                      <p className="text-xs font-bold text-red-700 mb-3 flex items-center gap-1.5">
+                        <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                        <span>{errors.المستند}</span>
+                      </p>
+                    )}
 
-                  {formData.المستند ? (
-                    <div className="p-3.5 bg-white border border-emerald-300 rounded-xl flex items-center justify-between shadow-2xs">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center">
-                          <FileCheck className="w-5 h-5" />
-                        </div>
-                        <div>
-                          <p className="text-xs font-bold text-slate-800">{formData.المستند}</p>
-                          <p className="text-[10px] text-emerald-600 font-semibold">مستند معتمد ومرفق بنجاح ✅</p>
+                    {isUploadingDoc ? (
+                      <div className="p-3.5 bg-white border border-sky-300 rounded-xl flex items-center justify-between gap-3 shadow-2xs">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <RefreshCw className="w-5 h-5 text-sky-600 animate-spin shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-800 truncate">{formData.المستند || 'جاري تجهيز الملف'}</p>
+                            <p className="text-[11px] text-sky-700 font-semibold">جاري رفع الملف وربط رابط العرض في Google Drive / التخزين...</p>
+                          </div>
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={handleRemoveDocument}
-                        className="px-2.5 py-1 text-xs text-red-600 hover:bg-red-50 rounded-lg font-bold transition cursor-pointer"
-                      >
-                        إزالة المستند
-                      </button>
-                    </div>
-                  ) : (
-                    <div
-                      onClick={() => fileInputRef.current?.click()}
-                      className="border-2 border-dashed border-emerald-400 hover:border-emerald-600 bg-white/80 p-5 rounded-xl text-center cursor-pointer transition group"
-                    >
-                      <input
-                        type="file"
-                        ref={fileInputRef}
-                        onChange={handleFileUpload}
-                        className="hidden"
-                        accept=".pdf,.png,.jpg,.jpeg,.xlsx,.docx"
-                      />
-                      <UploadCloud className="w-8 h-8 mx-auto text-emerald-600 group-hover:scale-110 transition mb-2" />
-                      <p className="text-xs font-bold text-slate-800">
-                        انقر هنا لاختيار ورفع مستند إثبات الموقف الحالي للموقع
-                      </p>
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        يدعم ملفات PDF، الصور (PNG, JPG)، ومستندات الإكسيل (الحد الأقصى 15 ميجابايت)
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
+                    ) : resolvedFormDoc ? (
+                      <div className="p-3.5 bg-white border border-emerald-300 rounded-xl flex items-center justify-between gap-3 flex-wrap shadow-2xs">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                            <FileCheck className="w-5 h-5" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-slate-800 truncate max-w-[260px] sm:max-w-sm">
+                              {formData.المستند || resolvedFormDoc.name}
+                            </p>
+                            <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                              <span className="text-[10px] text-emerald-700 font-bold">
+                                مستند مرفق وقابل للمعاينة المباشرة ✅
+                              </span>
+                              {resolvedFormDoc.isGoogleDrive && (
+                                <span className="text-[10px] font-mono bg-sky-50 text-sky-700 border border-sky-200 px-1.5 py-0.2 rounded">
+                                  Google Drive
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => setShowEditDocPreview(true)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition cursor-pointer shadow-2xs"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>معاينة</span>
+                          </button>
+                          <a
+                            href={resolvedFormDoc.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={(e) => {
+                              if (resolvedFormDoc.isDataUrl) {
+                                e.preventDefault();
+                                openProofDocumentInNewTab(resolvedFormDoc);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-lg transition"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>فتح ↗</span>
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => fileInputRef.current?.click()}
+                            className="px-2.5 py-1.5 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+                          >
+                            استبدال
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleRemoveDocument}
+                            className="px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-50 rounded-lg font-bold transition cursor-pointer"
+                          >
+                            إزالة
+                          </button>
+                        </div>
+                      </div>
+                    ) : hasRecordedNameOnly ? (
+                      <div className="p-3.5 bg-white border-2 border-amber-300 rounded-xl space-y-3 shadow-2xs">
+                        <div className="flex items-center justify-between gap-3 flex-wrap">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 rounded-lg bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                              <AlertTriangle className="w-5 h-5" />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold text-slate-800 truncate max-w-[260px] sm:max-w-sm">
+                                {formData.المستند}
+                              </p>
+                              <p className="text-[11px] text-amber-800 font-bold">
+                                اسم الملف مسجل فقط دون رابط عرض في قاعدة البيانات — أعد رفع الملف أو الصق رابط Google Drive لتفعيل المعاينة
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              onClick={() => fileInputRef.current?.click()}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white rounded-lg transition cursor-pointer shadow-2xs"
+                            >
+                              <UploadCloud className="w-3.5 h-3.5" />
+                              <span>إعادة رفع وربط الملف</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowManualDriveLinkInput((v) => !v)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-lg transition cursor-pointer"
+                            >
+                              <Link2 className="w-3.5 h-3.5" />
+                              <span>ربط رابط Drive</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleRemoveDocument}
+                              className="px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-50 rounded-lg font-bold transition cursor-pointer"
+                            >
+                              إزالة
+                            </button>
+                          </div>
+                        </div>
+
+                        {showManualDriveLinkInput && (
+                          <div className="pt-2 border-t border-amber-200 flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={manualDriveLinkDraft}
+                              onChange={(e) => setManualDriveLinkDraft(e.target.value)}
+                              placeholder="https://drive.google.com/file/d/.../view  أو معرّف الملف"
+                              className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleApplyManualDriveLink}
+                              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer shrink-0"
+                            >
+                              تأكيد الربط
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div
+                          onClick={() => fileInputRef.current?.click()}
+                          className="border-2 border-dashed border-emerald-400 hover:border-emerald-600 bg-white/80 p-5 rounded-xl text-center cursor-pointer transition group"
+                        >
+                          <UploadCloud className="w-8 h-8 mx-auto text-emerald-600 group-hover:scale-110 transition mb-2" />
+                          <p className="text-xs font-bold text-slate-800">
+                            انقر هنا لاختيار ورفع مستند إثبات الموقف الحالي للموقع
+                          </p>
+                          <p className="text-[11px] text-slate-400 mt-1">
+                            يدعم ملفات PDF، الصور (PNG, JPG)، ومستندات الإكسيل (الحد الأقصى 15 ميجابايت)
+                          </p>
+                        </div>
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => setShowManualDriveLinkInput((v) => !v)}
+                            className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-700 hover:text-indigo-900 cursor-pointer"
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>أو ربط رابط Google Drive / رابط مباشر</span>
+                          </button>
+                        </div>
+                        {showManualDriveLinkInput && (
+                          <div className="flex flex-col sm:flex-row gap-2 bg-white p-2.5 rounded-xl border border-indigo-200">
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={manualDriveLinkDraft}
+                              onChange={(e) => setManualDriveLinkDraft(e.target.value)}
+                              placeholder="https://drive.google.com/file/d/.../view"
+                              className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono"
+                            />
+                            <button
+                              type="button"
+                              onClick={handleApplyManualDriveLink}
+                              className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-bold cursor-pointer shrink-0"
+                            >
+                              ربط الرابط
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* SECTION 4: Notes */}
               <div>
@@ -1709,6 +1975,15 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
           )}
         </div>
       </div>
+
+      {/* Built-in Proof Document Preview Modal for Edit/View Mode */}
+      <ProofDocumentModal
+        isOpen={showEditDocPreview}
+        onClose={() => setShowEditDocPreview(false)}
+        document={getSiteProofDocument(formData)}
+        siteCode={String(formData['Site code'] || formData.HUBID || '')}
+        siteName={String(formData.العنوان || formData.site_name || '')}
+      />
     </div>
   );
 };
