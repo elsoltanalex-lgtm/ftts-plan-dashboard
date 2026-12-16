@@ -588,7 +588,20 @@ export function useOrangeAPI() {
         false
       );
 
-      const docUrl = String((record as any).stalledProofUrl || record.documentUrl || (record as any).attachmentUrl || '').trim();
+      const resolvedDocFromInput = getSiteProofDocument(record);
+      const docUrl = String(
+        record.documentUrl ||
+        (record as any).attachmentUrl ||
+        (record as any).stalledProofUrl ||
+        resolvedDocFromInput?.url ||
+        ''
+      ).trim();
+      const resolvedDriveId = String(
+        (record as any).driveFileId ||
+        (record as any).stalledProofDriveFileId ||
+        resolvedDocFromInput?.fileId ||
+        ''
+      ).trim();
       const isInlineDataUrl = docUrl.startsWith('data:');
       const existingRowUuid =
         (record._id && isUUID(record._id) ? record._id : null) ||
@@ -656,7 +669,10 @@ export function useOrangeAPI() {
         obstacleDetails: unifiedDetails,
         documentUrl: docUrl,
         attachmentUrl: isInlineDataUrl ? '' : docUrl,
-        'المستند': record['المستند'] || (docUrl ? `Doc-Orange-${code}.pdf` : ''),
+        ...(resolvedDriveId ? { driveFileId: resolvedDriveId } : {}),
+        'المستند': record['المستند'] || (record as any)['مستند الموقف'] || (docUrl ? `Doc-Orange-${code}.pdf` : ''),
+        'مستند الموقف': record['المستند'] || (record as any)['مستند الموقف'] || (docUrl ? `Doc-Orange-${code}.pdf` : ''),
+        'موقف المرفقات': docUrl ? 'تم الارفاق' : (record['موقف المرفقات'] || 'لم يتم الارفاق'),
         specialTarget: isSpecial,
         special_target: isSpecial,
         'سبيشال تارجت': isSpecial,

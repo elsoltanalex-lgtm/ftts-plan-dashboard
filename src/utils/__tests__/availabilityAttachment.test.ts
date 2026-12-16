@@ -168,5 +168,21 @@ describe('Availability (الإتاحة) PDF & Image Attachment Support', () => {
     expect(customDoc).not.toBeNull();
     expect(customDoc?.fileId).toBe('1AbCdEfGhIjKlMnOpQrSt');
     expect(customDoc?.previewUrl).toBe('https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrSt/preview');
+
+    // 6. Updating a metadata-only Orange record with a newly linked Google Drive URL / fileId preserves filename and clears meta-only state
+    const linkedAfterEdit = mapOrangeRecordToSiteRecord({
+      'Site code': '0413DE',
+      المستند: '0413DE.pdf (3747.7 KB)',
+      'مستند الموقف': '0413DE.pdf (3747.7 KB)',
+      'موقف المرفقات': 'تم الارفاق',
+      documentUrl: 'https://drive.google.com/file/d/1MnOpQrStUvWxYz123456/view?usp=drivesdk',
+      attachmentUrl: 'https://drive.google.com/file/d/1MnOpQrStUvWxYz123456/view?usp=drivesdk',
+      driveFileId: '1MnOpQrStUvWxYz123456',
+    } as any);
+    const linkedDoc = getSiteProofDocument(linkedAfterEdit);
+    expect(linkedDoc).not.toBeNull();
+    expect(linkedDoc?.name).toBe('0413DE.pdf (3747.7 KB)');
+    expect(linkedDoc?.url).toBe('https://drive.google.com/file/d/1MnOpQrStUvWxYz123456/view?usp=drivesdk');
+    expect(getSiteDocumentMetadataOnly(linkedAfterEdit)).toBeNull();
   });
 });

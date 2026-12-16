@@ -344,9 +344,13 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
   }, [allSiteCodes, siteCodeSearch]);
 
   // Handle Document Upload (tracks in-flight promise so Save always awaits real URL/DataURL persistence)
+  const docUploadSeqRef = useRef(0);
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    const seq = ++docUploadSeqRef.current;
     setPendingFile(file);
     setIsUploadingDoc(true);
     setShowManualDriveLinkInput(false);
@@ -354,6 +358,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
     setFormData((prev) => ({
       ...prev,
       المستند: fileName,
+      'مستند الموقف': fileName,
       documentUrl: '',
       attachmentUrl: '',
       driveFileId: '',
@@ -367,15 +372,19 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
     setAttachmentWarning('');
     const p: Promise<UploadAttachmentResult> = uploadAttachment(file, 'documents')
       .then((res) => {
+        if (docUploadSeqRef.current !== seq) return res;
         if (res.success && res.url) {
           setAttachmentWarning('');
           setFormData((prev) => ({
             ...prev,
             المستند: fileName,
+            'مستند الموقف': fileName,
             documentUrl: res.url,
             attachmentUrl: res.url,
             'موقف المرفقات': 'تم الارفاق',
             ...(res.fileId ? { driveFileId: res.fileId } : {}),
+            ...(isPermitStalledProofRequired ? { stalledProofUrl: res.url, stalledProofName: fileName } : {}),
+            ...(isPermitStalledProofRequired && res.fileId ? { stalledProofDriveFileId: res.fileId } : {}),
           }));
           setPendingFile(null);
           return res;
@@ -394,27 +403,31 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       })
       .catch((err: any) => {
         const errMsg = err?.message || 'تعذر رفع ملف المرفق إلى Google Drive.';
-        setFormData((prev) => ({
-          ...prev,
-          documentUrl: '',
-          attachmentUrl: '',
-          driveFileId: '',
-          'موقف المرفقات': 'لم يتم الربط (فشل الرفع)',
-        }));
-        setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errMsg}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase، أو ربط رابط Google Drive مباشرة.`);
-        setErrors((prev) => ({ ...prev, 'المستند': errMsg }));
+        if (docUploadSeqRef.current === seq) {
+          setFormData((prev) => ({
+            ...prev,
+            documentUrl: '',
+            attachmentUrl: '',
+            driveFileId: '',
+            'موقف المرفقات': 'لم يتم الربط (فشل الرفع)',
+          }));
+          setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errMsg}) — يمكنك حفظ بيانات الموقع ولن يتأثر الحفظ في Supabase، أو ربط رابط Google Drive مباشرة.`);
+          setErrors((prev) => ({ ...prev, 'المستند': errMsg }));
+        }
         return { success: false, error: errMsg };
       })
       .finally(() => {
-        setIsUploadingDoc(false);
+        if (docUploadSeqRef.current === seq) {
+          setIsUploadingDoc(false);
+        }
       });
     uploadPromiseRef.current = p;
   };
 
-  const handleApplyManualDriveLink = () => {
-    const rawLink = manualDriveLinkDraft.trim();
-    if (!rawLink) return;
-    const isDriveId = /^[a-zA-Z0-9_-]{18,}$/.test(rawLink);
+  const resolveManualDriveDraft = (rawDraft: string) => {
+    const rawLink = rawDraft.trim();
+    if (!rawLink) return null;
+    const isDriveId = /^[a-zA-Z0-9_-]{15,}$/.test(rawLink) && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawLink);
     const extractedId = isDriveId ? rawLink : extractGoogleDriveFileId(rawLink);
     const normalizedUrl = isDriveId
       ? `https://drive.google.com/file/d/${rawLink}/view?usp=drivesdk`
@@ -422,11 +435,17 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         ? `https://drive.google.com/file/d/${extractedId}/view?usp=drivesdk`
         : rawLink;
 
-    const previewCheck = getSiteProofDocument({
+    return getSiteProofDocument({
       documentUrl: normalizedUrl,
       ...(extractedId ? { driveFileId: extractedId } : {}),
       المستند: formData.المستند || '',
     });
+  };
+
+  const handleApplyManualDriveLink = () => {
+    const rawLink = manualDriveLinkDraft.trim();
+    if (!rawLink) return;
+    const previewCheck = resolveManualDriveDraft(rawLink);
     if (!previewCheck) {
       setErrors((prev) => ({
         ...prev,
@@ -434,14 +453,27 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       }));
       return;
     }
-    setFormData((prev) => ({
-      ...prev,
-      documentUrl: previewCheck.url,
-      attachmentUrl: previewCheck.url,
-      ...(previewCheck.fileId ? { driveFileId: previewCheck.fileId } : {}),
-      المستند: prev.المستند || previewCheck.name,
-      'موقف المرفقات': 'تم الارفاق',
-    }));
+    docUploadSeqRef.current += 1;
+    uploadPromiseRef.current = null;
+    setFormData((prev) => {
+      const keptName = String(prev.المستند || prev['مستند الموقف'] || previewCheck.name || '').trim();
+      return {
+        ...prev,
+        documentUrl: previewCheck.url,
+        attachmentUrl: previewCheck.url,
+        ...(previewCheck.fileId ? { driveFileId: previewCheck.fileId } : {}),
+        ...(isPermitStalledProofRequired || prev.stalledProofName
+          ? {
+              stalledProofUrl: previewCheck.url,
+              stalledProofName: String(prev.stalledProofName || keptName).trim(),
+              ...(previewCheck.fileId ? { stalledProofDriveFileId: previewCheck.fileId } : {}),
+            }
+          : {}),
+        المستند: keptName,
+        'مستند الموقف': keptName,
+        'موقف المرفقات': 'تم الارفاق',
+      };
+    });
     setPendingFile(null);
     setAttachmentWarning('');
     setManualDriveLinkDraft('');
@@ -449,11 +481,13 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
     setErrors((prev) => {
       const next = { ...prev };
       delete next['المستند'];
+      delete next.stalledProof;
       return next;
     });
   };
 
   const handleRemoveDocument = () => {
+    docUploadSeqRef.current += 1;
     setPendingFile(null);
     setIsUploadingDoc(false);
     setAttachmentWarning('');
@@ -463,6 +497,7 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
     setFormData((prev) => ({
       ...prev,
       المستند: '',
+      'مستند الموقف': '',
       documentUrl: '',
       attachmentUrl: '',
       driveFileId: '',
@@ -909,6 +944,34 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
       let deferredUploadPromise: Promise<UploadAttachmentResult> | null = !docUrl ? uploadPromiseRef.current : null;
       let failedAttachmentError = '';
 
+      // Auto-apply an unconfirmed pasted Drive link if user clicked Save without clicking "تأكيد الربط"
+      if (!docUrl && showManualDriveLinkInput && manualDriveLinkDraft.trim()) {
+        const draftCheck = resolveManualDriveDraft(manualDriveLinkDraft);
+        if (!draftCheck) {
+          setErrors({
+            'المستند': 'يرجى إدخال رابط HTTPS / Google Drive صالح أو معرّف ملف Google Drive صحيح.',
+          });
+          setSaving(false);
+          return;
+        }
+        docUrl = draftCheck.url;
+        if (draftCheck.fileId) driveFileId = draftCheck.fileId;
+        resolvedStalledProofUrl = resolvedStalledProofUrl || draftCheck.url;
+        if (draftCheck.fileId && !resolvedStalledDriveFileId) resolvedStalledDriveFileId = draftCheck.fileId;
+        setFormData((prev) => ({
+          ...prev,
+          documentUrl: draftCheck.url,
+          attachmentUrl: draftCheck.url,
+          ...(draftCheck.fileId ? { driveFileId: draftCheck.fileId } : {}),
+          المستند: prev.المستند || draftCheck.name,
+          'مستند الموقف': prev.المستند || draftCheck.name,
+          'موقف المرفقات': 'تم الارفاق',
+        }));
+        setManualDriveLinkDraft('');
+        setShowManualDriveLinkInput(false);
+        deferredUploadPromise = null;
+      }
+
       if (deferredUploadPromise) {
         const fastRes = await awaitUploadWithGrace(deferredUploadPromise, 5000);
         if (fastRes) {
@@ -1008,6 +1071,9 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
         'توضيح تفاصيل المعوق و المتعذر ': finalObstacleDetails,
         obstacleDetails: finalObstacleDetails,
         documentUrl: docUrl,
+        attachmentUrl: docUrl,
+        'مستند الموقف': String(formData.المستند || '').trim(),
+        'موقف المرفقات': docUrl ? 'تم الارفاق' : (formData['موقف المرفقات'] || 'لم يتم الارفاق'),
         ...(driveFileId ? { driveFileId } : {}),
         ...(resolvedStalledProofUrl ? { stalledProofUrl: resolvedStalledProofUrl } : {}),
         ...(resolvedStalledProofName ? { stalledProofName: resolvedStalledProofName } : {}),
@@ -1023,6 +1089,14 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
             const lateRes = await deferredUploadPromise;
             uploadPromiseRef.current = null;
             if (lateRes?.success && lateRes.url) {
+              setFormData((prev) => ({
+                ...prev,
+                documentUrl: lateRes.url,
+                attachmentUrl: lateRes.url,
+                'موقف المرفقات': 'تم الارفاق',
+                'مستند الموقف': payload.المستند,
+                ...(lateRes.fileId ? { driveFileId: lateRes.fileId } : {}),
+              }));
               await onSave({
                 ...payload,
                 ...((res as any)?.id ? { _id: (res as any).id } : {}),
@@ -1904,6 +1978,12 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                               dir="ltr"
                               value={manualDriveLinkDraft}
                               onChange={(e) => setManualDriveLinkDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleApplyManualDriveLink();
+                                }
+                              }}
                               placeholder="https://drive.google.com/file/d/.../view  أو معرّف الملف"
                               className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono"
                             />
@@ -1948,6 +2028,12 @@ export const OrangeAddDataModal: React.FC<OrangeAddDataModalProps> = ({
                               dir="ltr"
                               value={manualDriveLinkDraft}
                               onChange={(e) => setManualDriveLinkDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleApplyManualDriveLink();
+                                }
+                              }}
                               placeholder="https://drive.google.com/file/d/.../view"
                               className="flex-1 bg-slate-50 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-mono"
                             />
