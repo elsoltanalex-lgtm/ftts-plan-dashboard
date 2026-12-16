@@ -87,6 +87,7 @@ import {
   isTahawolInternalDone,
   isDigitalTransformationOverallDone,
 } from '../hooks/useTahawolAPI';
+import { normalizeTahawolAdminKey } from '../utils/tahawolMetrics';
 import type { TahawolRecord } from '../data/tahawolSites';
 import { TahawolKpiCards } from '../components/TahawolKpiCards';
 import { TahawolAddDataModal } from '../components/TahawolAddDataModal';
@@ -966,13 +967,33 @@ export const Dashboard: React.FC = () => {
     return authorizedScopeData.find((s) => String(s?.siteCode || '').trim().toUpperCase() === targetNorm) || null;
   }, [authorizedScopeData, quickDeleteSelectedCode]);
 
-  // Base dataset for interactive filtering (strictly scoped to selected operator, e.g. "WE")
+  // Base dataset for interactive filtering (strictly scoped to selected operator/ministry)
   const baseFilterSites = useMemo(() => {
     if (filters.company && filters.company !== 'All') {
+      if (activeScope === 'TAHAWOL') {
+        return authorizedScopeData.filter((site) => {
+          const sName = String(site?.siteName || '');
+          const sCls = String(site?.classification || '');
+          if (filters.company === 'الداخلية') return sName.includes('الداخلية') || sCls.includes('الداخلية');
+          if (filters.company === 'العدل') return sName.includes('العدل') || sCls.includes('العدل');
+          if (filters.company === 'الصحة') return sName.includes('الصحة') || sCls.includes('الصحة');
+          return site?.company === filters.company;
+        });
+      }
+      if (activeScope === 'ETAHA' || activeScope === 'AVAILABILITY') {
+        return authorizedScopeData.filter((site) => {
+          const sName = String(site?.siteName || '');
+          const sCls = String(site?.classification || '');
+          if (filters.company === 'التعليم') return sName.includes('التربية والتعليم') || sCls.includes('تعليم');
+          if (filters.company === 'البنوك') return sName.includes('بنك') || sName.includes('مصرف') || sName.includes('الأهلي') || sName.includes('مصر');
+          if (filters.company === 'الجمارك والضرائب') return sName.includes('جمارك') || sName.includes('ضرائب');
+          return site?.company === filters.company;
+        });
+      }
       return authorizedScopeData.filter((s) => s?.company === filters.company);
     }
     return authorizedScopeData;
-  }, [authorizedScopeData, filters.company]);
+  }, [authorizedScopeData, filters.company, activeScope]);
 
   // WE Central Records scoped to user's sector(s)
   const authorizedWeCentralRecords = useMemo(() => {
@@ -1109,8 +1130,8 @@ export const Dashboard: React.FC = () => {
       // 5. General Admin Multi-Select Filter
       if (activeGeneralAdmins.length > 0) {
         const ga = String(site.generalAdmin || site.rawRecord?.['الادارة العامة المنفذة'] || site.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] || site.rawRecord?.['الادارة العامة للتنفيذ'] || site.rawRecord?.['الادارة العامة للمنطقة'] || site.rawRecord?.['الإدارة العامة'] || site.rawRecord?.['الإدارة العامة للتنفيذ'] || '').replace(/\s+/g, ' ').trim();
-        const normGa = normalizeArabicText(ga);
-        if (!activeGeneralAdmins.some((aga) => normalizeArabicText(aga) === normGa || aga === ga)) return false;
+        const normGa = normalizeTahawolAdminKey(ga);
+        if (!activeGeneralAdmins.some((aga) => normalizeTahawolAdminKey(aga) === normGa || aga === ga)) return false;
       }
 
       // 5.5 SubSector / الإدارة المختصة Filter (Orange Multi-Select)
@@ -1121,9 +1142,9 @@ export const Dashboard: React.FC = () => {
 
       // 6. Competent Admin Multi-Select Filter
       if (activeCompetentAdmins.length > 0) {
-        const ca = String(site.competentAdmin || site.rawRecord?.['ادارة التنفيذ'] || site.rawRecord?.['ادارة التنفيذ الفرعية'] || site.rawRecord?.['إدارة التنفيذ المختصة'] || site.rawRecord?.['المنطقة'] || site.rawRecord?.['إدارة المنطقة'] || '').replace(/\s+/g, ' ').trim();
-        const normCa = normalizeArabicText(ca);
-        if (!activeCompetentAdmins.some((aca) => normalizeArabicText(aca) === normCa || aca === ca)) return false;
+        const ca = String(site.competentAdmin || site.rawRecord?.['ادارة التنفيذ'] || site.rawRecord?.['ادارة التنفيذ الفرعية'] || site.rawRecord?.['اداره التنفيذ المختصة'] || site.rawRecord?.['ادارة التنفيذ المختصة'] || site.rawRecord?.['إدارة التنفيذ المختصة'] || site.rawRecord?.['المنطقة'] || site.rawRecord?.['إدارة المنطقة'] || '').replace(/\s+/g, ' ').trim();
+        const normCa = normalizeTahawolAdminKey(ca);
+        if (!activeCompetentAdmins.some((aca) => normalizeTahawolAdminKey(aca) === normCa || aca === ca)) return false;
       }
 
       // 7. Central / Exchange Filter
@@ -1271,6 +1292,7 @@ export const Dashboard: React.FC = () => {
     const activeGeneralAdmins = toFilterArray(filters.generalAdmin);
     const activeSubSectors = toFilterArray(filters.subSector);
     const activeCompetentAdmins = toFilterArray(filters.competentAdmin);
+    const activeClassifications = toFilterArray(filters.classification);
     const activeObstacles = toFilterArray(filters.obstacleReason);
     const searchQuery = (filters.searchQuery || '').toLowerCase().trim();
 
@@ -1311,8 +1333,8 @@ export const Dashboard: React.FC = () => {
       // 4. General Admin Multi-Select Filter
       if (activeGeneralAdmins.length > 0) {
         const ga = String(site.generalAdmin || site.rawRecord?.['الادارة العامة المنفذة'] || site.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] || site.rawRecord?.['الادارة العامة للتنفيذ'] || site.rawRecord?.['الادارة العامة للمنطقة'] || site.rawRecord?.['الإدارة العامة'] || site.rawRecord?.['الإدارة العامة للتنفيذ'] || '').replace(/\s+/g, ' ').trim();
-        const normGa = normalizeArabicText(ga);
-        if (!activeGeneralAdmins.some((aga) => normalizeArabicText(aga) === normGa || aga === ga)) return false;
+        const normGa = normalizeTahawolAdminKey(ga);
+        if (!activeGeneralAdmins.some((aga) => normalizeTahawolAdminKey(aga) === normGa || aga === ga)) return false;
       }
       // 5. SubSector Multi-Select Filter
       if (activeSubSectors.length > 0) {
@@ -1321,28 +1343,35 @@ export const Dashboard: React.FC = () => {
       }
       // 6. Competent Admin Multi-Select Filter
       if (activeCompetentAdmins.length > 0) {
-        const ca = String(site.competentAdmin || site.rawRecord?.['ادارة التنفيذ'] || site.rawRecord?.['ادارة التنفيذ الفرعية'] || site.rawRecord?.['إدارة التنفيذ المختصة'] || site.rawRecord?.['المنطقة'] || site.rawRecord?.['إدارة المنطقة'] || '').replace(/\s+/g, ' ').trim();
-        const normCa = normalizeArabicText(ca);
-        if (!activeCompetentAdmins.some((aca) => normalizeArabicText(aca) === normCa || aca === ca)) return false;
+        const ca = String(site.competentAdmin || site.rawRecord?.['ادارة التنفيذ'] || site.rawRecord?.['ادارة التنفيذ الفرعية'] || site.rawRecord?.['اداره التنفيذ المختصة'] || site.rawRecord?.['ادارة التنفيذ المختصة'] || site.rawRecord?.['إدارة التنفيذ المختصة'] || site.rawRecord?.['المنطقة'] || site.rawRecord?.['إدارة المنطقة'] || '').replace(/\s+/g, ' ').trim();
+        const normCa = normalizeTahawolAdminKey(ca);
+        if (!activeCompetentAdmins.some((aca) => normalizeTahawolAdminKey(aca) === normCa || aca === ca)) return false;
       }
       // 7. Central Filter
       if (filters.central && String(site.central || '').trim() !== String(filters.central).trim()) {
         return false;
       }
+      // 7.5 Classification Multi-Select Filter
+      if (activeClassifications.length > 0) {
+        const siteCat = getSiteClassification(site);
+        const matchCls = activeClassifications.some((fc) =>
+          doesSiteMatchClassificationFilter(site, fc, siteCat)
+        );
+        if (!matchCls) return false;
+      }
       // 8. Obstacle Reason Filter
       if (activeObstacles.length > 0) {
-        const obs = String(site.obstacleReason || site.rawRecord?.['اسباب التعّذر'] || site.rawRecord?.['اسباب التعذر'] || site.rawRecord?.['نوع المعوق المدني'] || site.rawRecord?.['الملاحظات'] || '').trim();
-        if (!activeObstacles.includes(obs)) return false;
+        const rawObs = String(site.obstacleReason || site.rawRecord?.['اسباب التعّذر'] || site.rawRecord?.['اسباب التعذر'] || site.rawRecord?.['نوع المعوق المدني'] || site.rawRecord?.['الملاحظات'] || '').replace(/\s+/g, ' ').trim();
+        const obs = site.company === 'WE' ? normalizeWeObstacleReason(rawObs) : rawObs;
+        const normObs = normalizeArabicClassificationText(obs);
+        if (!activeObstacles.some((ao) => {
+          const targetObs = site.company === 'WE' ? normalizeWeObstacleReason(ao) : ao;
+          return targetObs === obs || normalizeArabicClassificationText(targetObs) === normObs;
+        })) return false;
       }
       // 9. Quick Search Query
       if (searchQuery) {
-        const code = String(site?.siteCode || '').toLowerCase();
-        const id = String(site?.id || '').toLowerCase();
-        const name = String(site?.siteName || '').toLowerCase();
-        const central = String(site?.central || '').toLowerCase();
-        if (!code.includes(searchQuery) && !id.includes(searchQuery) && !name.includes(searchQuery) && !central.includes(searchQuery)) {
-          return false;
-        }
+        if (!matchesSiteSearchQuery(site, searchQuery)) return false;
       }
 
       // 10. Etaha & Tahawol: 3 Classification Axes & Execution Responsibility
@@ -1406,7 +1435,7 @@ export const Dashboard: React.FC = () => {
 
       return true;
     });
-  }, [authorizedScopeData, filters.company, filters.expectedDate, filters.sector, filters.generalAdmin, filters.subSector, filters.competentAdmin, filters.central, filters.obstacleReason, filters.searchQuery, filters.externalPath, filters.internalPath, filters.excelStatus, filters.deliveryStatus, filters.executionResponsibility, filters.specialTarget, filters.tags, activeScope]);
+  }, [authorizedScopeData, filters.company, filters.expectedDate, filters.sector, filters.generalAdmin, filters.subSector, filters.competentAdmin, filters.central, filters.classification, filters.obstacleReason, filters.searchQuery, filters.externalPath, filters.internalPath, filters.excelStatus, filters.deliveryStatus, filters.executionResponsibility, filters.specialTarget, filters.tags, activeScope]);
 
   // Unified Special Target count matching the EXACT active operator & filter scope
   // Guarantees the Special Target badge count ALWAYS equals the exact row count when opened/filtered
@@ -2719,7 +2748,7 @@ export const Dashboard: React.FC = () => {
                               الإجمالي: <strong className="font-mono">{tahawolKpis.totalSites}</strong>
                             </span>
                             <span className="px-2 py-0.5 rounded-full bg-emerald-100/90 border border-emerald-200 text-emerald-900 font-bold">
-                              تم الانتهاء: <strong className="font-mono">{tahawolKpis.completedCount}</strong>
+                              تم الانتهاء: <strong className="font-mono">{tahawolKpis.overallDone}</strong>
                             </span>
                             <span className="px-2 py-0.5 rounded-full bg-sky-100/90 border border-sky-200 text-sky-900 font-bold">
                               تم خارجي: <strong className="font-mono">{tahawolKpis.externalDone}</strong>
@@ -2909,18 +2938,30 @@ export const Dashboard: React.FC = () => {
                 <WeExecutiveReportView
                   sites={filteredSites}
                   onSelectSector={(sec) => handleFilterChange('sector', sec)}
-                  onOpenDetailsModal={handleOpenDetails}
+                  onOpenDetailsModal={(st, _sec, customSites, customTitle) => {
+                    if (customSites) {
+                      setCustomDetailsModal({
+                        title: customTitle || _sec || 'تفاصيل مواقع التحول الرقمي',
+                        sites: customSites,
+                      });
+                      setIsDetailsModalOpen(true);
+                    } else {
+                      handleOpenDetails(st);
+                    }
+                  }}
                   selectedSector={filters.sector}
                   companyVariant={
-                    filters.company === 'Orange'
-                      ? 'orange'
-                      : filters.company === 'Vodafone'
-                        ? 'vodafone'
-                        : activeScope === 'ETAHA'
-                          ? 'etaha'
-                          : filters.company === 'All' || !filters.company
-                            ? 'default'
-                            : 'we'
+                    activeScope === 'TAHAWOL'
+                      ? 'tahawol'
+                      : filters.company === 'Orange'
+                        ? 'orange'
+                        : filters.company === 'Vodafone'
+                          ? 'vodafone'
+                          : activeScope === 'ETAHA'
+                            ? 'etaha'
+                            : filters.company === 'All' || !filters.company
+                              ? 'default'
+                              : 'we'
                   }
                 />
               )}

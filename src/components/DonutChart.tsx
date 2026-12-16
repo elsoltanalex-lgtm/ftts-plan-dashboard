@@ -11,8 +11,17 @@ import {
 } from 'lucide-react';
 import type { StatusSummary, SiteRecord } from '../types/dashboard';
 import { getSiteClassification } from '../data/dashboardData';
-import { isRecordInSector } from '../utils/sectorPermissions';
+import {
+  isRecordInSector,
+  getFilterSiteSector,
+  normalizeArabicSectorKey,
+  doesSiteMatchFilterSector,
+} from '../utils/sectorPermissions';
 import { toFilterArray } from '../utils/filterUtils';
+import {
+  normalizeTahawolAdminDisplay,
+  normalizeTahawolAdminKey,
+} from '../utils/tahawolMetrics';
 
 export interface CustomPieBreakdownSlice {
   id: string;
@@ -59,15 +68,7 @@ const DRILL_COLORS = [
 ];
 
 function normAdmin(text?: string | null): string {
-  if (!text) return '';
-  return text
-    .toString()
-    .trim()
-    .replace(/[أإآ]/g, 'ا')
-    .replace(/ة/g, 'ه')
-    .replace(/ى/g, 'ي')
-    .replace(/\s+/g, ' ')
-    .toLowerCase();
+  return normalizeTahawolAdminKey(text);
 }
 
 function matchesDrilledStatus(site: SiteRecord, targetStatus: string): boolean {
@@ -184,23 +185,32 @@ export const DonutChart: React.FC<DonutChartProps> = ({
     // ── Level 1: Sectors (if Sector='ALL') OR General Directorates (if specific Sector) ──
     if (drillLevel === 1) {
       if (isSectorAll) {
-        // Group matching status sites across SECTORS
+        // Group matching status sites across SECTORS (normalized Arabic sector keys)
         const filtered = sitesData.filter((s) => matchesDrilledStatus(s, drilledStatus));
         const totalMatching = filtered.length || 1;
-        const map: Record<string, number> = {};
+        const map = new Map<string, { label: string; count: number }>();
 
         filtered.forEach((s) => {
-          const sec = String(s.sector || 'غير محدد').trim();
-          map[sec] = (map[sec] || 0) + 1;
+          const isTahawolSite = String(s.id || '').trim().toUpperCase().startsWith('DT-');
+          const secLabel = isTahawolSite
+            ? getFilterSiteSector(s, 'TAHAWOL')
+            : (String(s.sector || 'غير محدد').replace(/\s+/g, ' ').trim() || 'غير محدد');
+          const key = normalizeArabicSectorKey(secLabel) || secLabel;
+          const prev = map.get(key);
+          if (prev) {
+            prev.count += 1;
+          } else {
+            map.set(key, { label: secLabel, count: 1 });
+          }
         });
 
-        return Object.entries(map)
-          .sort((a, b) => b[1] - a[1])
-          .map(([secName, count], idx) => ({
-            id: secName,
-            label: secName,
-            count,
-            percentage: Number(((count / totalMatching) * 100).toFixed(1)),
+        return Array.from(map.values())
+          .sort((a, b) => b.count - a.count)
+          .map((item, idx) => ({
+            id: item.label,
+            label: item.label,
+            count: item.count,
+            percentage: Number(((item.count / totalMatching) * 100).toFixed(1)),
             color: DRILL_COLORS[idx % DRILL_COLORS.length],
             badgeBg: '#f1f5f9',
           }));
@@ -208,24 +218,33 @@ export const DonutChart: React.FC<DonutChartProps> = ({
         // Specific sector already active: drill directly to General Directorates belonging to this Sector
         const filtered = sitesData.filter((s) => {
           const matchesStatus = matchesDrilledStatus(s, drilledStatus);
-          const matchesSector = isRecordInSector(activeSector, s);
+          const isTahawolSite = String(s.id || '').trim().toUpperCase().startsWith('DT-');
+          const matchesSector = isTahawolSite
+            ? toFilterArray(activeSector).some((sec) => doesSiteMatchFilterSector(s, sec, 'TAHAWOL'))
+            : isRecordInSector(activeSector, s);
           return matchesStatus && matchesSector;
         });
 
         const totalMatching = filtered.length || 1;
-        const map: Record<string, number> = {};
+        const map = new Map<string, { label: string; count: number }>();
         filtered.forEach((s) => {
-          const ga = String(s.generalAdmin || 'الإدارة العامة لتنفيذ الشبكات').trim();
-          map[ga] = (map[ga] || 0) + 1;
+          const gaLabel = normalizeTahawolAdminDisplay(s.generalAdmin || 'الإدارة العامة لتنفيذ الشبكات') || 'الإدارة العامة لتنفيذ الشبكات';
+          const key = normAdmin(gaLabel) || gaLabel;
+          const prev = map.get(key);
+          if (prev) {
+            prev.count += 1;
+          } else {
+            map.set(key, { label: gaLabel, count: 1 });
+          }
         });
 
-        return Object.entries(map)
-          .sort((a, b) => b[1] - a[1])
-          .map(([adminName, count], idx) => ({
-            id: adminName,
-            label: adminName,
-            count,
-            percentage: Number(((count / totalMatching) * 100).toFixed(1)),
+        return Array.from(map.values())
+          .sort((a, b) => b.count - a.count)
+          .map((item, idx) => ({
+            id: item.label,
+            label: item.label,
+            count: item.count,
+            percentage: Number(((item.count / totalMatching) * 100).toFixed(1)),
             color: DRILL_COLORS[idx % DRILL_COLORS.length],
             badgeBg: '#f1f5f9',
           }));
@@ -238,24 +257,33 @@ export const DonutChart: React.FC<DonutChartProps> = ({
         // In Sector='ALL' mode, Level 2 is General Directorates for the chosen drilledSector
         const filtered = sitesData.filter((s) => {
           const matchesStatus = matchesDrilledStatus(s, drilledStatus);
-          const matchesSector = isRecordInSector(drilledSector, s);
+          const isTahawolSite = String(s.id || '').trim().toUpperCase().startsWith('DT-');
+          const matchesSector = isTahawolSite
+            ? doesSiteMatchFilterSector(s, drilledSector, 'TAHAWOL')
+            : isRecordInSector(drilledSector, s);
           return matchesStatus && matchesSector;
         });
 
         const totalMatching = filtered.length || 1;
-        const map: Record<string, number> = {};
+        const map = new Map<string, { label: string; count: number }>();
         filtered.forEach((s) => {
-          const ga = String(s.generalAdmin || 'الإدارة العامة لتنفيذ الشبكات').trim();
-          map[ga] = (map[ga] || 0) + 1;
+          const gaLabel = normalizeTahawolAdminDisplay(s.generalAdmin || 'الإدارة العامة لتنفيذ الشبكات') || 'الإدارة العامة لتنفيذ الشبكات';
+          const key = normAdmin(gaLabel) || gaLabel;
+          const prev = map.get(key);
+          if (prev) {
+            prev.count += 1;
+          } else {
+            map.set(key, { label: gaLabel, count: 1 });
+          }
         });
 
-        return Object.entries(map)
-          .sort((a, b) => b[1] - a[1])
-          .map(([adminName, count], idx) => ({
-            id: adminName,
-            label: adminName,
-            count,
-            percentage: Number(((count / totalMatching) * 100).toFixed(1)),
+        return Array.from(map.values())
+          .sort((a, b) => b.count - a.count)
+          .map((item, idx) => ({
+            id: item.label,
+            label: item.label,
+            count: item.count,
+            percentage: Number(((item.count / totalMatching) * 100).toFixed(1)),
             color: DRILL_COLORS[idx % DRILL_COLORS.length],
             badgeBg: '#f1f5f9',
           }));
@@ -264,25 +292,34 @@ export const DonutChart: React.FC<DonutChartProps> = ({
         const targetGaNorm = normAdmin(drilledGeneralAdmin);
         const filtered = sitesData.filter((s) => {
           const matchesStatus = matchesDrilledStatus(s, drilledStatus);
-          const matchesSector = isRecordInSector(activeSector, s);
+          const isTahawolSite = String(s.id || '').trim().toUpperCase().startsWith('DT-');
+          const matchesSector = isTahawolSite
+            ? toFilterArray(activeSector).some((sec) => doesSiteMatchFilterSector(s, sec, 'TAHAWOL'))
+            : isRecordInSector(activeSector, s);
           const matchesGa = normAdmin(s.generalAdmin) === targetGaNorm || normAdmin(s.generalAdmin).includes(targetGaNorm);
           return matchesStatus && matchesSector && matchesGa;
         });
 
         const totalMatching = filtered.length || 1;
-        const map: Record<string, number> = {};
+        const map = new Map<string, { label: string; count: number }>();
         filtered.forEach((s) => {
-          const ca = String(s.competentAdmin || 'إدارة التنفيذ والمسارات').trim();
-          map[ca] = (map[ca] || 0) + 1;
+          const caLabel = normalizeTahawolAdminDisplay(s.competentAdmin || 'إدارة التنفيذ والمسارات') || 'إدارة التنفيذ والمسارات';
+          const key = normAdmin(caLabel) || caLabel;
+          const prev = map.get(key);
+          if (prev) {
+            prev.count += 1;
+          } else {
+            map.set(key, { label: caLabel, count: 1 });
+          }
         });
 
-        return Object.entries(map)
-          .sort((a, b) => b[1] - a[1])
-          .map(([adminName, count], idx) => ({
-            id: adminName,
-            label: adminName,
-            count,
-            percentage: Number(((count / totalMatching) * 100).toFixed(1)),
+        return Array.from(map.values())
+          .sort((a, b) => b.count - a.count)
+          .map((item, idx) => ({
+            id: item.label,
+            label: item.label,
+            count: item.count,
+            percentage: Number(((item.count / totalMatching) * 100).toFixed(1)),
             color: DRILL_COLORS[idx % DRILL_COLORS.length],
             badgeBg: '#f1f5f9',
           }));
@@ -294,25 +331,34 @@ export const DonutChart: React.FC<DonutChartProps> = ({
       const targetGaNorm = normAdmin(drilledGeneralAdmin);
       const filtered = sitesData.filter((s) => {
         const matchesStatus = matchesDrilledStatus(s, drilledStatus);
-        const matchesSector = isRecordInSector(drilledSector, s);
+        const isTahawolSite = String(s.id || '').trim().toUpperCase().startsWith('DT-');
+        const matchesSector = isTahawolSite
+          ? doesSiteMatchFilterSector(s, drilledSector, 'TAHAWOL')
+          : isRecordInSector(drilledSector, s);
         const matchesGa = normAdmin(s.generalAdmin) === targetGaNorm || normAdmin(s.generalAdmin).includes(targetGaNorm);
         return matchesStatus && matchesSector && matchesGa;
       });
 
       const totalMatching = filtered.length || 1;
-      const map: Record<string, number> = {};
+      const map = new Map<string, { label: string; count: number }>();
       filtered.forEach((s) => {
-        const ca = String(s.competentAdmin || 'إدارة التنفيذ والمسارات').trim();
-        map[ca] = (map[ca] || 0) + 1;
+        const caLabel = normalizeTahawolAdminDisplay(s.competentAdmin || 'إدارة التنفيذ والمسارات') || 'إدارة التنفيذ والمسارات';
+        const key = normAdmin(caLabel) || caLabel;
+        const prev = map.get(key);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          map.set(key, { label: caLabel, count: 1 });
+        }
       });
 
-      return Object.entries(map)
-        .sort((a, b) => b[1] - a[1])
-        .map(([adminName, count], idx) => ({
-          id: adminName,
-          label: adminName,
-          count,
-          percentage: Number(((count / totalMatching) * 100).toFixed(1)),
+      return Array.from(map.values())
+        .sort((a, b) => b.count - a.count)
+        .map((item, idx) => ({
+          id: item.label,
+          label: item.label,
+          count: item.count,
+          percentage: Number(((item.count / totalMatching) * 100).toFixed(1)),
           color: DRILL_COLORS[idx % DRILL_COLORS.length],
           badgeBg: '#f1f5f9',
         }));

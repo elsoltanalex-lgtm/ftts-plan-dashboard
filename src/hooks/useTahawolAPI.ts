@@ -22,6 +22,33 @@ import {
   SYNC_DELETED_CODES_SITE_CODE,
 } from '../utils/deletedSitesSync';
 import { normalizeArabicText } from '../utils/etahaMetrics';
+import {
+  normalizeTahawolAdminDisplay,
+  isTahawolExternalDone,
+  isTahawolInternalExecuted,
+  isTahawolInternalNotRequired,
+  isTahawolInternalDone,
+  isCompletedOrNotRequired,
+  isDigitalTransformationOverallDone,
+  computeTahawolOverallStatus,
+  isTahawolDelivered,
+  isTahawolPausedOnClient,
+  isTahawolBlocked,
+  computeTahawolKpis,
+} from '../utils/tahawolMetrics';
+export {
+  isTahawolExternalDone,
+  isTahawolInternalExecuted,
+  isTahawolInternalNotRequired,
+  isTahawolInternalDone,
+  isCompletedOrNotRequired,
+  isDigitalTransformationOverallDone,
+  computeTahawolOverallStatus,
+  isTahawolDelivered,
+  isTahawolPausedOnClient,
+  isTahawolBlocked,
+  computeTahawolKpis,
+};
 import { getSiteClassification } from '../data/dashboardData';
 import { isWeSpecialTarget } from '../utils/specialTarget';
 import { logActivity, buildRecordDiffSummary, getActiveActor } from '../utils/auditService';
@@ -145,184 +172,7 @@ export function normalizeTahawolTags(raw: unknown): string[] {
   return out;
 }
 
-function normalizeTahawolStatusText(val: unknown): string {
-  const cleaned = String(val ?? '')
-    .replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '')
-    .replace(/[\u0640\u064B-\u065F\u0670]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return normalizeArabicText(cleaned);
-}
 
-export function isTahawolExternalDone(site: any): boolean {
-  if (!site) return false;
-  const raw = site.rawRecord || site;
-  const extVal = String(site.externalPath || raw['المسار الخارجي'] || '').replace(/\s+/g, ' ').trim();
-  const extNorm = normalizeTahawolStatusText(extVal);
-  const finalClsRaw = String(
-    site.classification || site.excelStatus || raw['التصنيف النهائي'] || ''
-  )
-    .replace(/\s+/g, ' ')
-    .trim();
-  const finalNorm = normalizeTahawolStatusText(finalClsRaw);
-
-  const isExtExplicitDone = Boolean(
-    extNorm &&
-    !extNorm.includes('لم يتم') &&
-    !extNorm.includes('غير مطلوب') &&
-    (extNorm === normalizeArabicText('تم التنفيذ') ||
-      extNorm === normalizeArabicText('تمت تنفيذ') ||
-      extNorm === normalizeArabicText('تم الانتهاء') ||
-      extNorm === normalizeArabicText('تم الانتهاء من المسار الخارجي') ||
-      extNorm === normalizeArabicText('تم التنفيذ خارجي') ||
-      extNorm.startsWith(normalizeArabicText('تم التنفيذ')) ||
-      extNorm.startsWith(normalizeArabicText('تمت تنفيذ')) ||
-      extNorm.startsWith(normalizeArabicText('تم الانتهاء من المسار الخارجي')) ||
-      extNorm.startsWith(normalizeArabicText('تم الانتهاء خارجي')))
-  );
-  if (isExtExplicitDone) return true;
-
-  if (
-    finalNorm &&
-    (finalNorm.includes(normalizeArabicText('تم الانتهاء خارجي')) ||
-      finalNorm.includes(normalizeArabicText('تم التنفيذ خارجي')) ||
-      finalNorm.includes(normalizeArabicText('تم الانتهاء من المسار الخارجي')))
-  ) {
-    return true;
-  }
-
-  return false;
-}
-
-export function isTahawolInternalExecuted(site: any): boolean {
-  if (!site) return false;
-  const raw = site.rawRecord || site;
-  const val = String(site.internalPath || raw['المسار الداخلى'] || raw['المسار الداخلي'] || '').replace(/\s+/g, ' ').trim();
-  if (!val) return false;
-  const norm = normalizeArabicText(val);
-  if (norm.includes('لم يتم') || norm.includes('غير مطلوب')) return false;
-  return (
-    norm === normalizeArabicText('تم التنفيذ') ||
-    norm === normalizeArabicText('تمت تنفيذ') ||
-    norm === normalizeArabicText('تم الانتهاء') ||
-    norm.startsWith(normalizeArabicText('تم التنفيذ')) ||
-    norm.startsWith(normalizeArabicText('تمت تنفيذ'))
-  );
-}
-
-export function isTahawolInternalNotRequired(site: any): boolean {
-  if (!site) return false;
-  const raw = site.rawRecord || site;
-  const val = String(site.internalPath || raw['المسار الداخلى'] || raw['المسار الداخلي'] || '').replace(/\s+/g, ' ').trim();
-  if (!val) return false;
-  const norm = normalizeArabicText(val);
-  return norm.includes(normalizeArabicText('غير مطلوب اعمال'));
-}
-
-export function isTahawolInternalDone(site: any): boolean {
-  return isTahawolInternalExecuted(site) || isTahawolInternalNotRequired(site);
-}
-
-export function isCompletedOrNotRequired(val: unknown): boolean {
-  const cleaned = String(val ?? '').replace(/\s+/g, ' ').trim();
-  if (!cleaned) return false;
-  const norm = normalizeArabicText(cleaned);
-  if (norm.includes('لم يتم')) return false;
-  return (
-    norm === normalizeArabicText('تم التنفيذ') ||
-    norm === normalizeArabicText('تمت تنفيذ') ||
-    norm === normalizeArabicText('تم الانتهاء') ||
-    norm.startsWith(normalizeArabicText('تم التنفيذ')) ||
-    norm.startsWith(normalizeArabicText('تمت تنفيذ')) ||
-    norm.includes(normalizeArabicText('غير مطلوب اعمال'))
-  );
-}
-
-export function isDigitalTransformationOverallDone(site: any): boolean {
-  if (!site) return false;
-  const raw = site.rawRecord || site;
-  const extVal = site.externalPath || raw['المسار الخارجي'] || '';
-  const intVal = site.internalPath || raw['المسار الداخلى'] || raw['المسار الداخلي'] || '';
-  return (isTahawolExternalDone(site) || isCompletedOrNotRequired(extVal)) && (isTahawolInternalDone(site) || isCompletedOrNotRequired(intVal));
-}
-
-export function computeTahawolOverallStatus(extVal: unknown, intVal: unknown): string {
-  return isCompletedOrNotRequired(extVal) && isCompletedOrNotRequired(intVal)
-    ? 'تم التنفيذ'
-    : 'جاري الاستكمال';
-}
-
-export function isTahawolDelivered(site: any): boolean {
-  return isDigitalTransformationOverallDone(site);
-}
-
-export function isTahawolPausedOnClient(site: any): boolean {
-  if (!site) return false;
-  const raw = site.rawRecord || site;
-  const intVal = normalizeArabicText(String(site.internalPath || raw['المسار الداخلى'] || raw['المسار الداخلي'] || '').trim());
-  const cls = normalizeArabicText(String(site.classification || site.excelStatus || raw['التصنيف النهائي'] || '').trim());
-  return intVal.includes('مسئوليه العميل') || cls.includes('متوقف عميل') || cls.includes('متوقف علي العميل');
-}
-
-export function isTahawolBlocked(site: any): boolean {
-  if (!site) return false;
-  const raw = site.rawRecord || site;
-  const cls = normalizeArabicText(String(site.classification || site.excelStatus || raw['التصنيف النهائي'] || '').trim());
-  return cls.includes('متعذر') || cls.includes('معوق');
-}
-
-export function computeTahawolKpis(sites: any[]) {
-  // Deduplicate by siteCode / الكود to guarantee zero duplicate counting
-  const uniqueSites: any[] = [];
-  const seenCodes = new Set<string>();
-  for (const s of sites || []) {
-    if (!s) continue;
-    const raw = s.rawRecord || s;
-    const code = String(s.siteCode || raw['الكود'] || s.id || '').trim().toUpperCase();
-    if (code) {
-      if (seenCodes.has(code)) continue;
-      seenCodes.add(code);
-    }
-    uniqueSites.push(s);
-  }
-
-  const totalSites = uniqueSites.length;
-  let externalDone = 0;
-  let internalExecuted = 0;
-  let internalNotRequired = 0;
-  let overallDone = 0;
-  let completedCount = 0;
-  let pausedOnClient = 0;
-  let blockedCount = 0;
-
-  for (const s of uniqueSites) {
-    if (isTahawolExternalDone(s)) externalDone++;
-    if (isTahawolInternalExecuted(s)) {
-      internalExecuted++;
-    } else if (isTahawolInternalNotRequired(s)) {
-      internalNotRequired++;
-    }
-    if (isDigitalTransformationOverallDone(s)) overallDone++;
-    if (getSiteClassification(s) === 'تم الانتهاء') completedCount++;
-    if (isTahawolPausedOnClient(s)) pausedOnClient++;
-    if (isTahawolBlocked(s)) blockedCount++;
-  }
-
-  const internalDone = internalExecuted + internalNotRequired;
-
-  return {
-    totalSites,
-    externalDone,
-    internalDone,
-    internalExecuted,
-    internalNotRequired,
-    overallDone,
-    completedCount,
-    delivered: overallDone,
-    pausedOnClient,
-    blockedCount,
-  };
-}
 
 export function mapTahawolRecordToSiteRecord(r: TahawolRecord, index = 0): SiteRecord {
   const rowData = (r as any).data && typeof (r as any).data === 'object' ? (r as any).data : {};
@@ -332,15 +182,15 @@ export function mapTahawolRecordToSiteRecord(r: TahawolRecord, index = 0): SiteR
   const ministry = String(d['اسم الوزارة'] || '').trim();
   const entity = String(d['الجهة'] || d['الجهات'] || '').trim();
   const building = String(d['المبنى'] || '').trim();
-  const sector = String(d['قطاع التنفيذ'] || d['رئاسة القطاعات'] || d['القطاع'] || d['القطاعات'] || '').trim() || 'غير محدد';
-  const generalAdmin = String(d['الادارة العامة للتنفيذ'] || 'الإدارة العامة للتنفيذ').trim();
-  const competentAdmin = String(d['اداره التنفيذ المختصة'] || 'إدارة التنفيذ المختصة').trim();
+  const sector = String(d['قطاع التنفيذ'] || d['رئاسة القطاعات'] || d['القطاع'] || d['القطاعات'] || '').replace(/\s+/g, ' ').trim() || 'غير محدد';
+  const generalAdmin = normalizeTahawolAdminDisplay(d['الادارة العامة للتنفيذ'] || d['الإدارة العامة للتنفيذ'] || 'الإدارة العامة للتنفيذ') || 'الإدارة العامة للتنفيذ';
+  const competentAdmin = normalizeTahawolAdminDisplay(d['اداره التنفيذ المختصة'] || d['ادارة التنفيذ المختصة'] || d['إدارة التنفيذ المختصة'] || 'إدارة التنفيذ المختصة') || 'إدارة التنفيذ المختصة';
   const governorate = String(d['المحافظة'] || '').trim();
   const central = String(d['سنترال الربط'] || governorate || 'سنترال رئيسي').trim();
-  const externalPath = String(d['المسار الخارجي'] || '').trim();
-  const internalPath = String(d['المسار الداخلى'] || d['المسار الداخلي'] || '').trim();
-  const deliveryStatus = String(d['موقف التسليم'] || '').trim();
-  const finalClass = String(d['التصنيف النهائي'] || '').trim() || 'جاري معاينة';
+  const externalPath = String(d['المسار الخارجي'] || '').replace(/\s+/g, ' ').trim();
+  const internalPath = String(d['المسار الداخلى'] || d['المسار الداخلي'] || '').replace(/\s+/g, ' ').trim();
+  const deliveryStatus = String(d['موقف التسليم'] || '').replace(/\s+/g, ' ').trim();
+  const finalClass = String(d['التصنيف النهائي'] || '').replace(/\s+/g, ' ').trim() || 'جاري معاينة';
   const responsibility = String(d['مسئولية المسار الداخلي'] || 'المصرية للاتصالات').trim();
   const extObstacle = String(d['( المعوقات / المتعذرات ) المسار الخارجي'] || '').trim();
   const intObstacle = String(d['( المعوقات / المتعذرات ) المسار الداخلي'] || '').trim();
@@ -352,22 +202,37 @@ export function mapTahawolRecordToSiteRecord(r: TahawolRecord, index = 0): SiteR
   let executionCategory: 'Completed' | 'In Progress' | 'Blocked / On Hold' | 'Planned' = 'In Progress';
   let progressPercent = 35;
 
-  if (normCls.includes('تم الانتهاء خارجي و داخلي') || normCls.includes('غير مطلوب اعمال داخلي')) {
+  const isOverallCompletedByPaths =
+    (isCompletedOrNotRequired(externalPath) || isTahawolExternalDone({ ...d, externalPath, classification: finalClass })) &&
+    (isCompletedOrNotRequired(internalPath) || isTahawolInternalDone({ ...d, internalPath, classification: finalClass }));
+
+  if (
+    isOverallCompletedByPaths ||
+    normCls.includes('تم الانتهاء خارجي و داخلي') ||
+    normCls.includes('تم الانتهاء خارجي وداخلي') ||
+    normCls.includes('غير مطلوب اعمال داخلي') ||
+    normCls === 'تم الانتهاء' ||
+    normCls === 'تم التنفيذ'
+  ) {
     status = 'تم الانتهاء';
     executionCategory = 'Completed';
     progressPercent = 100;
-  } else if (normCls.includes('تم الانتهاء خارجي')) {
-    status = 'تم الانتهاء';
-    executionCategory = 'Completed';
-    progressPercent = 85;
-  } else if (normCls.includes('متعذر')) {
-    status = 'متعذر';
+  } else if (normCls.includes('متوقف عميل') || normCls.includes('متوقف علي العميل')) {
+    status = 'متوقف على العميل';
     executionCategory = 'Blocked / On Hold';
-    progressPercent = 15;
+    progressPercent = 70;
   } else if (normCls.includes('معوق')) {
     status = 'معوقات';
     executionCategory = 'Blocked / On Hold';
-    progressPercent = 30;
+    progressPercent = normCls.includes('تم الانتهاء خارجي') ? 65 : 30;
+  } else if (normCls.includes('متعذر')) {
+    status = 'متعذر';
+    executionCategory = 'Blocked / On Hold';
+    progressPercent = normCls.includes('تم الانتهاء خارجي') ? 55 : 15;
+  } else if (normCls.includes('تم الانتهاء خارجي')) {
+    status = 'جاري العمل';
+    executionCategory = 'In Progress';
+    progressPercent = 80;
   } else if (normCls.includes('تصاريح') || normCls.includes('تصريح')) {
     status = 'جاري تصاريح';
     executionCategory = 'In Progress';

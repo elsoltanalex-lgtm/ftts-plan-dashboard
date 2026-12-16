@@ -44,6 +44,10 @@ import {
   getClassificationGroupingKey,
   normalizeArabicClassificationText,
 } from '../utils/classificationFilter';
+import {
+  normalizeTahawolAdminDisplay,
+  normalizeTahawolAdminKey,
+} from '../utils/tahawolMetrics';
 
 interface FiltersProps {
   filters: FilterState;
@@ -119,11 +123,11 @@ const MultiFilterDropdown: React.FC<MultiFilterDropdownProps> = ({
       }
       if (filterKey === 'generalAdmin') {
         const val = String(s.generalAdmin || s.rawRecord?.['الادارة العامة المنفذة'] || s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] || s.rawRecord?.['الادارة العامة للتنفيذ'] || s.rawRecord?.['الادارة العامة للمنطقة'] || s.rawRecord?.['الإدارة العامة'] || s.rawRecord?.['الإدارة العامة للتنفيذ'] || '').replace(/\s+/g, ' ').trim();
-        return val === target || normalizeArabicText(val) === normTarget;
+        return val === target || normalizeTahawolAdminKey(val) === normalizeTahawolAdminKey(target);
       }
       if (filterKey === 'competentAdmin') {
-        const val = String(s.competentAdmin || s.rawRecord?.['ادارة التنفيذ'] || s.rawRecord?.['ادارة التنفيذ الفرعية'] || s.rawRecord?.['إدارة التنفيذ المختصة'] || s.rawRecord?.['المنطقة'] || s.rawRecord?.['إدارة المنطقة'] || '').replace(/\s+/g, ' ').trim();
-        return val === target || normalizeArabicText(val) === normTarget;
+        const val = String(s.competentAdmin || s.rawRecord?.['ادارة التنفيذ'] || s.rawRecord?.['ادارة التنفيذ الفرعية'] || s.rawRecord?.['ادارة التنفيذ المختصة'] || s.rawRecord?.['إدارة التنفيذ المختصة'] || s.rawRecord?.['المنطقة'] || s.rawRecord?.['إدارة المنطقة'] || '').replace(/\s+/g, ' ').trim();
+        return val === target || normalizeTahawolAdminKey(val) === normalizeTahawolAdminKey(target);
       }
       if (filterKey === 'responsibility' || (filterKey as string) === 'executionResponsibility') {
         const val = String(s.executionResponsibility || s.responsibility || s.rawRecord?.['مسئوليه التنفيذ'] || s.rawRecord?.['مسؤولية التنفيذ'] || '').replace(/\s+/g, ' ').trim();
@@ -467,18 +471,17 @@ export const Filters: React.FC<FiltersProps> = ({
   const dynamicGeneralAdmins = useMemo(() => {
     const seenByNorm = new Map<string, string>();
     for (const s of sectorScopedSites) {
-      const ga = String(
+      const rawGa =
         s.generalAdmin ||
         s.rawRecord?.['الادارة العامة المنفذة'] ||
         s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] ||
         s.rawRecord?.['الادارة العامة للتنفيذ'] ||
+        s.rawRecord?.['الإدارة العامة للتنفيذ'] ||
         s.rawRecord?.['الادارة العامة للمنطقة'] ||
-        ''
-      )
-        .replace(/\s+/g, ' ')
-        .trim();
+        '';
+      const ga = normalizeTahawolAdminDisplay(rawGa);
       if (!ga) continue;
-      const key = normalizeArabicText(ga);
+      const key = normalizeTahawolAdminKey(ga);
       if (key && !seenByNorm.has(key)) {
         seenByNorm.set(key, ga);
       }
@@ -490,7 +493,7 @@ export const Filters: React.FC<FiltersProps> = ({
   useEffect(() => {
     const current = toFilterArray(filters.generalAdmin);
     if (current.length > 0) {
-      const valid = current.filter((g) => dynamicGeneralAdmins.some((dga) => normalizeArabicText(dga) === normalizeArabicText(g) || dga === g));
+      const valid = current.filter((g) => dynamicGeneralAdmins.some((dga) => normalizeTahawolAdminKey(dga) === normalizeTahawolAdminKey(g) || dga === g));
       if (valid.length !== current.length) {
         onChangeFilter('generalAdmin', valid.length === 1 ? valid[0] : valid);
       }
@@ -502,9 +505,9 @@ export const Filters: React.FC<FiltersProps> = ({
     const activeGAs = toFilterArray(filters.generalAdmin).map((g) => String(g).replace(/\s+/g, ' ').trim());
     if (activeGAs.length > 0) {
       return sectorScopedSites.filter((s) => {
-        const ga = String(s.generalAdmin || s.rawRecord?.['الادارة العامة المنفذة'] || s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] || s.rawRecord?.['الادارة العامة للتنفيذ'] || s.rawRecord?.['الادارة العامة للمنطقة'] || '').replace(/\s+/g, ' ').trim();
-        const normGa = normalizeArabicText(ga);
-        return activeGAs.some((aga) => normalizeArabicText(aga) === normGa || aga === ga);
+        const ga = String(s.generalAdmin || s.rawRecord?.['الادارة العامة المنفذة'] || s.rawRecord?.['الادارة العامة لتنفيذ الشبكات'] || s.rawRecord?.['الادارة العامة للتنفيذ'] || s.rawRecord?.['الإدارة العامة للتنفيذ'] || s.rawRecord?.['الادارة العامة للمنطقة'] || '').replace(/\s+/g, ' ').trim();
+        const normGa = normalizeTahawolAdminKey(ga);
+        return activeGAs.some((aga) => normalizeTahawolAdminKey(aga) === normGa || aga === ga);
       });
     }
     return sectorScopedSites;
@@ -514,18 +517,18 @@ export const Filters: React.FC<FiltersProps> = ({
   const dynamicCompetentAdmins = useMemo(() => {
     const seenByNorm = new Map<string, string>();
     for (const s of deptScopedSites) {
-      const ca = String(
+      const rawCa =
         s.competentAdmin ||
         s.rawRecord?.['ادارة التنفيذ'] ||
         s.rawRecord?.['ادارة التنفيذ الفرعية'] ||
+        s.rawRecord?.['اداره التنفيذ المختصة'] ||
+        s.rawRecord?.['ادارة التنفيذ المختصة'] ||
         s.rawRecord?.['إدارة التنفيذ المختصة'] ||
         s.rawRecord?.['المنطقة'] ||
-        ''
-      )
-        .replace(/\s+/g, ' ')
-        .trim();
+        '';
+      const ca = normalizeTahawolAdminDisplay(rawCa);
       if (!ca) continue;
-      const key = normalizeArabicText(ca);
+      const key = normalizeTahawolAdminKey(ca);
       if (key && !seenByNorm.has(key)) {
         seenByNorm.set(key, ca);
       }
@@ -537,7 +540,7 @@ export const Filters: React.FC<FiltersProps> = ({
   useEffect(() => {
     const current = toFilterArray(filters.competentAdmin);
     if (current.length > 0) {
-      const valid = current.filter((c) => dynamicCompetentAdmins.some((dca) => normalizeArabicText(dca) === normalizeArabicText(c) || dca === c));
+      const valid = current.filter((c) => dynamicCompetentAdmins.some((dca) => normalizeTahawolAdminKey(dca) === normalizeTahawolAdminKey(c) || dca === c));
       if (valid.length !== current.length) {
         onChangeFilter('competentAdmin', valid.length === 1 ? valid[0] : valid);
       }
@@ -553,14 +556,16 @@ export const Filters: React.FC<FiltersProps> = ({
           s.competentAdmin ||
           s.rawRecord?.['ادارة التنفيذ'] ||
           s.rawRecord?.['ادارة التنفيذ الفرعية'] ||
+          s.rawRecord?.['اداره التنفيذ المختصة'] ||
+          s.rawRecord?.['ادارة التنفيذ المختصة'] ||
           s.rawRecord?.['إدارة التنفيذ المختصة'] ||
           s.rawRecord?.['المنطقة'] ||
           ''
         )
           .replace(/\s+/g, ' ')
           .trim();
-        const normCa = normalizeArabicText(ca);
-        return activeCAs.some((aca) => normalizeArabicText(aca) === normCa || aca === ca);
+        const normCa = normalizeTahawolAdminKey(ca);
+        return activeCAs.some((aca) => normalizeTahawolAdminKey(aca) === normCa || aca === ca);
       });
     }
     return deptScopedSites;

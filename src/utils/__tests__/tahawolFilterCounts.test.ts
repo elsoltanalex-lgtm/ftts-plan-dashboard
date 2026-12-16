@@ -8,6 +8,14 @@ import {
   inferSectorFromGeneralAdmin,
 } from '../sectorPermissions';
 import { normalizeArabicText } from '../etahaMetrics';
+import {
+  computeTahawolHierarchyBreakdown,
+  computeTahawolKpis,
+  isDigitalTransformationOverallDone,
+  isTahawolExternalDone,
+  isTahawolInternalDone,
+  normalizeTahawolAdminKey,
+} from '../tahawolMetrics';
 
 describe('Digital Transformation (TAHAWOL) Sector & General Admin Filter Counts', () => {
   const mappedSites = TAHAWOL_RAW_RECORDS.map((r, i) => mapTahawolRecordToSiteRecord(r, i));
@@ -83,5 +91,87 @@ describe('Digital Transformation (TAHAWOL) Sector & General Admin Filter Counts'
     };
     expect(getFilterSiteSector(missingSectorSite, 'TAHAWOL')).toBe('إسكندرية و الساحل');
     expect(doesSiteMatchFilterSector(missingSectorSite, 'إسكندرية والساحل', 'TAHAWOL')).toBe(true);
+  });
+
+  it('unifies internal/external/completed Arabic variants and enforces exact 3-tier hierarchy rollup parity across KPI cards', () => {
+    // 1. Arabic variants for external, internal, not-required, and completed
+    expect(isTahawolExternalDone({ 'المسار الخارجي': 'تم الانتهاء من المسار الخارجي' })).toBe(true);
+    expect(isTahawolInternalDone({ 'المسار الداخلى': 'تم الانتهاء من المسار الداخلى' })).toBe(true);
+    expect(isTahawolInternalDone({ 'المسار الداخلي': 'تم التنفيذ داخلى' })).toBe(true);
+    expect(isTahawolInternalDone({ 'المسار الداخلي': 'غير مطلوب أعمال' })).toBe(true);
+
+    // External-only completed record must NOT be mapped as status='تم الانتهاء'
+    const extOnlyMapped = mapTahawolRecordToSiteRecord({
+      الكود: 'DT-EXT-ONLY-1',
+      'قطاع التنفيذ': 'قطاع تنفيذ شبكات الغربيه',
+      'الادارة العامة للتنفيذ': 'تنفيذ غرب الدلتا',
+      'اداره التنفيذ المختصة': 'كفرالشيخ',
+      'المسار الخارجي': 'تم التنفيذ',
+      'المسار الداخلى': 'مسئولية العميل',
+      'التصنيف النهائي': 'تم الانتهاء خارجي ومتوقف عميل',
+    } as any);
+    expect(extOnlyMapped.status).not.toBe('تم الانتهاء');
+    expect(isTahawolExternalDone(extOnlyMapped)).toBe(true);
+    expect(isTahawolInternalDone(extOnlyMapped)).toBe(false);
+    expect(isDigitalTransformationOverallDone(extOnlyMapped)).toBe(false);
+    expect(extOnlyMapped.competentAdmin).toBe('كفر الشيخ');
+
+    // 2. Unifies "كفرالشيخ" <-> "كفر الشيخ" and "تنفيذ   الساحل الشمالي" <-> "تنفيذ الساحل الشمالي"
+    expect(normalizeTahawolAdminKey('كفرالشيخ')).toBe(normalizeTahawolAdminKey('كفر الشيخ'));
+    expect(normalizeTahawolAdminKey('تنفيذ   الساحل الشمالي')).toBe(
+      normalizeTahawolAdminKey('تنفيذ الساحل الشمالي')
+    );
+
+    const extraSites = [
+      ...mappedSites,
+      extOnlyMapped,
+      mapTahawolRecordToSiteRecord({
+        الكود: 'DT-EXTRA-SAHEL',
+        'قطاع التنفيذ': 'قطاع تنفيذ شبكات الاسكندريه والساحل الشمالي',
+        'الادارة العامة للتنفيذ': 'تنفيذ   الساحل الشمالي',
+        'اداره التنفيذ المختصة': 'الساحل الثالثة',
+        'المسار الخارجي': 'تم الانتهاء من المسار الخارجي',
+        'المسار الداخلى': 'تم الانتهاء من المسار الداخلى',
+        'التصنيف النهائي': 'تم الانتهاء خارجي و داخلي',
+      } as any),
+    ];
+
+    const kpis = computeTahawolKpis(extraSites);
+    expect(kpis.completedCount).toBe(kpis.overallDone);
+
+    const hierarchy = computeTahawolHierarchyBreakdown(extraSites);
+    expect(hierarchy.totals).toEqual(kpis);
+
+    // Level 1 (Sectors) === KPI Totals
+    const sumSecTotal = hierarchy.sectors.reduce((s, sec) => s + sec.kpis.totalSites, 0);
+    const sumSecExt = hierarchy.sectors.reduce((s, sec) => s + sec.kpis.externalDone, 0);
+    const sumSecInt = hierarchy.sectors.reduce((s, sec) => s + sec.kpis.internalDone, 0);
+    const sumSecDone = hierarchy.sectors.reduce((s, sec) => s + sec.kpis.overallDone, 0);
+    expect(sumSecTotal).toBe(kpis.totalSites);
+    expect(sumSecExt).toBe(kpis.externalDone);
+    expect(sumSecInt).toBe(kpis.internalDone);
+    expect(sumSecDone).toBe(kpis.overallDone);
+
+    // Level 2 (General Admins in each Sector) === Sector AND Level 3 (Competent Admins in GA) === GA
+    for (const sec of hierarchy.sectors) {
+      expect(sec.generalAdmins.reduce((s, ga) => s + ga.kpis.totalSites, 0)).toBe(sec.kpis.totalSites);
+      expect(sec.generalAdmins.reduce((s, ga) => s + ga.kpis.externalDone, 0)).toBe(sec.kpis.externalDone);
+      expect(sec.generalAdmins.reduce((s, ga) => s + ga.kpis.internalDone, 0)).toBe(sec.kpis.internalDone);
+      expect(sec.generalAdmins.reduce((s, ga) => s + ga.kpis.overallDone, 0)).toBe(sec.kpis.overallDone);
+
+      for (const ga of sec.generalAdmins) {
+        expect(ga.competentAdmins.reduce((s, ca) => s + ca.kpis.totalSites, 0)).toBe(ga.kpis.totalSites);
+        expect(ga.competentAdmins.reduce((s, ca) => s + ca.kpis.externalDone, 0)).toBe(ga.kpis.externalDone);
+        expect(ga.competentAdmins.reduce((s, ca) => s + ca.kpis.internalDone, 0)).toBe(ga.kpis.internalDone);
+        expect(ga.competentAdmins.reduce((s, ca) => s + ca.kpis.overallDone, 0)).toBe(ga.kpis.overallDone);
+      }
+    }
+
+    // Verify Kafr El Sheikh merged into a single row under غرب الدلتا
+    const westSec = hierarchy.sectors.find((s) => s.name === 'قطاع الغربية')!;
+    const westDelta = westSec.generalAdmins.find((g) => g.name.includes('غرب الدلتا'))!;
+    const kafrRows = westDelta.competentAdmins.filter((c) => c.name.includes('كفر الشيخ'));
+    expect(kafrRows).toHaveLength(1);
+    expect(kafrRows[0].kpis.totalSites).toBeGreaterThanOrEqual(27);
   });
 });

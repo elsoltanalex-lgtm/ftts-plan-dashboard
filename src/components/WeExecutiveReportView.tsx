@@ -20,6 +20,18 @@ import {
   type VodafoneStageKey,
 } from '../utils/vodafoneExecutiveMetrics';
 import {
+  computeTahawolKpis,
+  isDigitalTransformationOverallDone,
+  isTahawolExternalDone,
+  isTahawolInternalDone,
+  normalizeTahawolAdminKey,
+  resolveTahawolSiteCompetentAdmin,
+  resolveTahawolSiteGeneralAdmin,
+  resolveTahawolSiteSector,
+  type TahawolKpiSummary,
+} from '../utils/tahawolMetrics';
+import { normalizeArabicSectorKey } from '../utils/sectorPermissions';
+import {
   Target,
   CheckCircle2,
   Award,
@@ -50,9 +62,9 @@ import {
 export interface WeExecutiveReportViewProps {
   sites: SiteRecord[];
   onSelectSector?: (sector: string) => void;
-  onOpenDetailsModal?: (status?: string, sector?: string) => void;
+  onOpenDetailsModal?: (status?: string, sector?: string, rowSites?: SiteRecord[], customTitle?: string) => void;
   selectedSector?: string | string[];
-  companyVariant?: 'orange' | 'vodafone' | 'we' | 'etaha' | 'default';
+  companyVariant?: 'orange' | 'vodafone' | 'we' | 'etaha' | 'tahawol' | 'default';
 }
 
 export type ExecutiveCategoryKey =
@@ -275,6 +287,7 @@ export interface ExecutiveRowMetrics {
   permitsRate: number;
   blockedRate: number;
   vdfCounts: VodafoneStageCounts;
+  tahawolCounts: TahawolKpiSummary;
   sites: SiteRecord[];
 }
 
@@ -299,6 +312,14 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
     return (
       sites.length > 0 &&
       sites.every((s) => String(s?.company || '').trim().toLowerCase().includes('voda'))
+    );
+  }, [companyVariant, sites]);
+
+  const isTahawolReport = useMemo(() => {
+    if (companyVariant === 'tahawol') return true;
+    return (
+      sites.length > 0 &&
+      sites.every((s) => String(s?.id || '').trim().toUpperCase().startsWith('DT-'))
     );
   }, [companyVariant, sites]);
 
@@ -383,14 +404,32 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
     >();
 
     sites.forEach((site) => {
-      const secDisplay = String(site.sector || 'غير محدد').replace(/\s+/g, ' ').trim() || 'غير محدد';
-      const adminDisplay = String(site.generalAdmin || 'الإدارة العامة المختصة').replace(/\s+/g, ' ').trim() || 'الإدارة العامة المختصة';
-      const compDisplay = String(site.competentAdmin || 'إدارة التنفيذ المختصة').replace(/\s+/g, ' ').trim() || 'إدارة التنفيذ المختصة';
+      const secDisplay = isTahawolReport
+        ? resolveTahawolSiteSector(site)
+        : (String(site.sector || 'غير محدد').replace(/\s+/g, ' ').trim() || 'غير محدد');
+      const adminDisplay = isTahawolReport
+        ? resolveTahawolSiteGeneralAdmin(site)
+        : (String(site.generalAdmin || 'الإدارة العامة المختصة').replace(/\s+/g, ' ').trim() || 'الإدارة العامة المختصة');
+      const compDisplay = isTahawolReport
+        ? resolveTahawolSiteCompetentAdmin(site)
+        : (String(site.competentAdmin || 'إدارة التنفيذ المختصة').replace(/\s+/g, ' ').trim() || 'إدارة التنفيذ المختصة');
 
-      // Normalize Arabic hierarchy keys for Vodafone so minor spelling/hamza/whitespace variants never split a row
-      const secKey = isVodafoneReport ? normalizeVodafoneArabicText(secDisplay) || secDisplay : secDisplay;
-      const adminKey = isVodafoneReport ? normalizeVodafoneArabicText(adminDisplay) || adminDisplay : adminDisplay;
-      const compKey = isVodafoneReport ? normalizeVodafoneArabicText(compDisplay) || compDisplay : compDisplay;
+      // Normalize Arabic hierarchy keys so minor spelling/hamza/whitespace/fused-word variants never split a row
+      const secKey = isVodafoneReport
+        ? normalizeVodafoneArabicText(secDisplay) || secDisplay
+        : isTahawolReport
+          ? normalizeArabicSectorKey(secDisplay) || secDisplay
+          : secDisplay;
+      const adminKey = isVodafoneReport
+        ? normalizeVodafoneArabicText(adminDisplay) || adminDisplay
+        : isTahawolReport
+          ? normalizeTahawolAdminKey(adminDisplay) || adminDisplay
+          : adminDisplay;
+      const compKey = isVodafoneReport
+        ? normalizeVodafoneArabicText(compDisplay) || compDisplay
+        : isTahawolReport
+          ? normalizeTahawolAdminKey(compDisplay) || compDisplay
+          : compDisplay;
 
       if (!sectorMap.has(secKey)) {
         sectorMap.set(secKey, { displayName: secDisplay, sites: [], adminMap: new Map() });
@@ -418,6 +457,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
       parentName?: string
     ): ExecutiveRowMetrics => {
       const vdfCounts = computeVodafoneStageCounts(rowSites);
+      const tahawolCounts = computeTahawolKpis(rowSites);
       let withCert = 0;
       let byRegion = 0;
       let noCert = 0;
@@ -436,8 +476,12 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
         else inProgress++;
       });
 
-      const target = rowSites.length;
-      const executed = isVodafoneReport ? vdfCounts.completed : withCert + byRegion + noCert;
+      const target = isTahawolReport ? tahawolCounts.totalSites : rowSites.length;
+      const executed = isVodafoneReport
+        ? vdfCounts.completed
+        : isTahawolReport
+          ? tahawolCounts.overallDone
+          : withCert + byRegion + noCert;
       const remaining = target - executed;
       const achievementRate = target > 0 ? Number(((executed / target) * 100).toFixed(1)) : 0;
       const inProgressRate = target > 0 ? Number(((inProgress / target) * 100).toFixed(1)) : 0;
@@ -463,6 +507,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
         permitsRate,
         blockedRate,
         vdfCounts,
+        tahawolCounts,
         sites: rowSites,
       };
     };
@@ -527,7 +572,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
       allGeneralAdmins: flatGenAdmins,
       allSpecializedAdmins: flatSpecAdmins,
     };
-  }, [sites, isVodafoneReport]);
+  }, [sites, isVodafoneReport, isTahawolReport]);
 
   // Auto-expand Vodafone sectors cleanly when switching to العرض الهرمي الشامل
   useEffect(() => {
@@ -547,6 +592,7 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
   // Overall National / Scoped Totals
   const totals = useMemo(() => {
     const vdfCounts = computeVodafoneStageCounts(sites);
+    const tahawolCounts = computeTahawolKpis(sites);
     let target = 0;
     let withCert = 0;
     let byRegion = 0;
@@ -567,15 +613,20 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
       else inProgress++;
     });
 
-    const executed = isVodafoneReport ? vdfCounts.completed : withCert + byRegion + noCert;
-    const remaining = target - executed;
-    const achievementRate = target > 0 ? Number(((executed / target) * 100).toFixed(1)) : 0;
-    const inProgressRate = target > 0 ? Number(((inProgress / target) * 100).toFixed(1)) : 0;
-    const permitsRate = target > 0 ? Number(((permits / target) * 100).toFixed(1)) : 0;
-    const blockedRate = target > 0 ? Number(((blocked / target) * 100).toFixed(1)) : 0;
+    const effectiveTarget = isTahawolReport ? tahawolCounts.totalSites : target;
+    const executed = isVodafoneReport
+      ? vdfCounts.completed
+      : isTahawolReport
+        ? tahawolCounts.overallDone
+        : withCert + byRegion + noCert;
+    const remaining = effectiveTarget - executed;
+    const achievementRate = effectiveTarget > 0 ? Number(((executed / effectiveTarget) * 100).toFixed(1)) : 0;
+    const inProgressRate = effectiveTarget > 0 ? Number(((inProgress / effectiveTarget) * 100).toFixed(1)) : 0;
+    const permitsRate = effectiveTarget > 0 ? Number(((permits / effectiveTarget) * 100).toFixed(1)) : 0;
+    const blockedRate = effectiveTarget > 0 ? Number(((blocked / effectiveTarget) * 100).toFixed(1)) : 0;
 
     return {
-      target,
+      target: effectiveTarget,
       withCert,
       byRegion,
       noCert,
@@ -589,8 +640,9 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
       permitsRate,
       blockedRate,
       vdfCounts,
+      tahawolCounts,
     };
-  }, [sites, isVodafoneReport]);
+  }, [sites, isVodafoneReport, isTahawolReport]);
 
   // Filtered rows matching search & drill-down criteria
   const displayedRows = useMemo(() => {
@@ -605,7 +657,13 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
     }
 
     if (drilledSector && activeTab !== 'sectors') {
-      list = list.filter((r) => r.parentName === drilledSector || r.name.includes(drilledSector));
+      const secKey = normalizeArabicSectorKey(drilledSector);
+      list = list.filter(
+        (r) =>
+          r.parentName === drilledSector ||
+          r.name.includes(drilledSector) ||
+          normalizeArabicSectorKey(r.parentName) === secKey
+      );
     }
 
     if (tableSearch.trim()) {
@@ -677,21 +735,34 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
         'المعوقات',
         'المتعذرات',
       ]
-      : [
-        'اسم القطاع / الإدارة',
-        'التبعية / القطاع الأب',
-        'المستوى التنظيمي',
-        'إجمالي التارجت',
-        'المحقق الإجمالي',
-        'نسبة الإنجاز %',
-        'مسلّم بشهادة PAT',
-        'منفذ طرف المنطقة',
-        'منفذ بدون شهادة',
-        'المتبقي الإجمالي',
-        'جاري العمل',
-        'جاري التصاريح',
-        'المتعذرات والمعوقات',
-      ];
+      : isTahawolReport
+        ? [
+          'اسم القطاع / الإدارة',
+          'التبعية / القطاع الأب',
+          'المستوى التنظيمي',
+          'إجمالي مواقع التحول الرقمي',
+          'تم التنفيذ خارجي',
+          'تم التنفيذ داخلي',
+          'تم الانتهاء',
+          'نسبة الانتهاء %',
+          'متوقف عميل',
+          'معوقات / متعذرات',
+        ]
+        : [
+          'اسم القطاع / الإدارة',
+          'التبعية / القطاع الأب',
+          'المستوى التنظيمي',
+          'إجمالي التارجت',
+          'المحقق الإجمالي',
+          'نسبة الإنجاز %',
+          'مسلّم بشهادة PAT',
+          'منفذ طرف المنطقة',
+          'منفذ بدون شهادة',
+          'المتبقي الإجمالي',
+          'جاري العمل',
+          'جاري التصاريح',
+          'المتعذرات والمعوقات',
+        ];
 
     const rows: string[][] = [];
 
@@ -709,6 +780,19 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
           String(a.vdfCounts.survey),
           String(a.vdfCounts.obstacles),
           String(a.vdfCounts.stalled),
+        ]);
+      } else if (isTahawolReport) {
+        rows.push([
+          `"${a.name}"`,
+          `"${a.parentName || 'الكل'}"`,
+          '"إدارة عامة"',
+          String(a.tahawolCounts.totalSites),
+          String(a.tahawolCounts.externalDone),
+          String(a.tahawolCounts.internalDone),
+          String(a.tahawolCounts.overallDone),
+          `${a.achievementRate}%`,
+          String(a.tahawolCounts.pausedOnClient),
+          String(a.tahawolCounts.blockedCount),
         ]);
       } else {
         rows.push([
@@ -742,6 +826,19 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
         String(totals.vdfCounts.survey),
         String(totals.vdfCounts.obstacles),
         String(totals.vdfCounts.stalled),
+      ]);
+    } else if (isTahawolReport) {
+      rows.push([
+        '"الإجمالي الكلي للتحول الرقمي"',
+        '"Digital Transformation"',
+        '"الإجمالي العام"',
+        String(totals.tahawolCounts.totalSites),
+        String(totals.tahawolCounts.externalDone),
+        String(totals.tahawolCounts.internalDone),
+        String(totals.tahawolCounts.overallDone),
+        `${totals.achievementRate}%`,
+        String(totals.tahawolCounts.pausedOnClient),
+        String(totals.tahawolCounts.blockedCount),
       ]);
     } else {
       rows.push([
@@ -799,9 +896,11 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
     const isharaCount = row.sites.filter((s) => s.siteName.includes('إشارة') || s.classification?.includes('إشارة') || s.notes?.includes('إشارة')).length;
     const shortaCount = row.sites.filter((s) => s.siteName.includes('شرطة') || s.classification?.includes('شرطة') || s.notes?.includes('شرطة')).length;
 
-    const breakdownText = rasdCount > 0 || isharaCount > 0 || shortaCount > 0
-      ? `رصد: ${rasdCount} | إشارة: ${isharaCount} | شرطة: ${shortaCount}`
-      : `محقق: ${executed} | متبقي: ${remaining}`;
+    const breakdownText = isTahawolReport
+      ? `تم خارجي: ${row.tahawolCounts.externalDone} | تم داخلي: ${row.tahawolCounts.internalDone} | تم الانتهاء: ${row.tahawolCounts.overallDone}`
+      : rasdCount > 0 || isharaCount > 0 || shortaCount > 0
+        ? `رصد: ${rasdCount} | إشارة: ${isharaCount} | شرطة: ${shortaCount}`
+        : `محقق: ${executed} | متبقي: ${remaining}`;
 
     return (
       <div
@@ -821,7 +920,15 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
               </button>
             )}
             <h4
-              onClick={() => onOpenDetailsModal && onOpenDetailsModal(undefined, row.name)}
+              onClick={() =>
+                onOpenDetailsModal &&
+                onOpenDetailsModal(
+                  undefined,
+                  row.name,
+                  isTahawolReport ? row.sites : undefined,
+                  isTahawolReport ? `${row.name} (${row.sites.length} موقع)` : undefined
+                )
+              }
               className="text-sm sm:text-base font-extrabold text-slate-900 group-hover:text-purple-950 transition-colors cursor-pointer hover:underline"
               title="انقر لعرض شيت مواقع هذه الإدارة"
             >
@@ -1054,6 +1161,57 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
               )}
             </div>
           );
+        })() : isTahawolReport ? (() => {
+          const dt = row.tahawolCounts;
+          const tTotal = Math.max(dt.totalSites, 1);
+          const doneCnt = dt.overallDone;
+          const externalOnlyCnt = Math.max(0, dt.externalDone - dt.overallDone);
+          const blockedExternalCnt = Math.max(0, dt.totalSites - dt.externalDone);
+          const donePct = (doneCnt / tTotal) * 100;
+          const extOnlyPct = (externalOnlyCnt / tTotal) * 100;
+          const notExtDonePct = (blockedExternalCnt / tTotal) * 100;
+          const extPctDisplay = dt.totalSites > 0 ? ((dt.externalDone / dt.totalSites) * 100).toFixed(1) : '0.0';
+          const intPctDisplay = dt.totalSites > 0 ? ((dt.internalDone / dt.totalSites) * 100).toFixed(1) : '0.0';
+
+          return (
+            <div className="flex-1 min-w-[260px] relative px-1 sm:px-2">
+              <div className="h-7 sm:h-8 w-full bg-slate-100 rounded-md overflow-hidden flex relative shadow-inner border border-slate-300 select-none">
+                {donePct > 0 && (
+                  <div
+                    style={{ width: `${donePct}%` }}
+                    className="bg-purple-600 hover:bg-purple-700 h-full flex items-center justify-center text-white font-mono font-black text-xs sm:text-sm transition-all cursor-pointer overflow-hidden"
+                    title={`تم الانتهاء (خارجي + داخلي): ${doneCnt}`}
+                    onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم الانتهاء (خارجي + داخلي)', row.name)}
+                  >
+                    {donePct >= 6 ? doneCnt : null}
+                  </div>
+                )}
+                {extOnlyPct > 0 && (
+                  <div
+                    style={{ width: `${extOnlyPct}%` }}
+                    className="bg-cyan-500 hover:bg-cyan-600 h-full flex items-center justify-center text-white font-mono font-black text-xs sm:text-sm transition-all cursor-pointer overflow-hidden border-r border-white/20"
+                    title={`تم التنفيذ خارجي فقط (بانتظار استكمال الداخلي): ${externalOnlyCnt}`}
+                    onClick={() => onOpenDetailsModal && onOpenDetailsModal('تم التنفيذ خارجي', row.name)}
+                  >
+                    {extOnlyPct >= 6 ? externalOnlyCnt : null}
+                  </div>
+                )}
+                {notExtDonePct > 0 && (
+                  <div
+                    style={{ width: `${notExtDonePct}%` }}
+                    className="bg-amber-400 hover:bg-amber-500 h-full flex items-center justify-center text-amber-950 font-mono font-black text-xs sm:text-sm transition-all cursor-pointer overflow-hidden border-r border-white/20"
+                    title={`قيد التنفيذ / تصاريح / متعذرات خارجي: ${blockedExternalCnt}`}
+                    onClick={() => onOpenDetailsModal && onOpenDetailsModal(undefined, row.name)}
+                  >
+                    {notExtDonePct >= 6 ? blockedExternalCnt : null}
+                  </div>
+                )}
+              </div>
+              <div className="text-slate-600 text-[11px] font-mono mt-1 text-center font-medium truncate">
+                خارجي: {dt.externalDone} ({extPctDisplay}%) • داخلي: {dt.internalDone} ({intPctDisplay}%) [تنفيذ {dt.internalExecuted} + غير مطلوب {dt.internalNotRequired}] • تم الانتهاء: {dt.overallDone}
+              </div>
+            </div>
+          );
         })() : (
           <div className="flex-1 min-w-[260px] relative px-1 sm:px-2">
             {/* Floating Target Marker Pin */}
@@ -1147,6 +1305,75 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
                 {row.vdfCounts[stage.key]}
               </div>
             ))}
+          </div>
+        ) : isTahawolReport ? (
+          <div className="flex-shrink-0 flex items-center justify-end gap-1.5 self-center">
+            {/* إجمالي المواقع */}
+            <div
+              className="bg-amber-50 border border-amber-300 text-amber-900 font-mono font-black text-xs sm:text-sm w-12 h-8 rounded-lg flex items-center justify-center shadow-2xs cursor-pointer hover:scale-105 transition-transform"
+              title={`إجمالي مواقع التحول الرقمي: ${row.tahawolCounts.totalSites}`}
+              onClick={() =>
+                onOpenDetailsModal &&
+                onOpenDetailsModal(undefined, row.name, row.sites, `${row.name} - إجمالي المواقع (${row.tahawolCounts.totalSites})`)
+              }
+            >
+              {row.tahawolCounts.totalSites}
+            </div>
+
+            {/* تم التنفيذ خارجي */}
+            <div
+              className="bg-cyan-50 border border-cyan-300 text-cyan-800 font-mono font-black text-xs sm:text-sm w-12 h-8 rounded-lg flex items-center justify-center shadow-2xs cursor-pointer hover:scale-105 transition-transform"
+              title={`تم التنفيذ خارجي: ${row.tahawolCounts.externalDone}`}
+              onClick={() => {
+                if (!onOpenDetailsModal) return;
+                const list = row.sites.filter((s) => isTahawolExternalDone(s));
+                onOpenDetailsModal('تم التنفيذ خارجي', row.name, list, `${row.name} - تم التنفيذ خارجي (${list.length})`);
+              }}
+            >
+              {row.tahawolCounts.externalDone}
+            </div>
+
+            {/* تم التنفيذ داخلي */}
+            <div
+              className="bg-emerald-50 border border-emerald-300 text-emerald-800 font-mono font-black text-xs sm:text-sm w-12 h-8 rounded-lg flex items-center justify-center shadow-2xs cursor-pointer hover:scale-105 transition-transform"
+              title={`تم التنفيذ داخلي: ${row.tahawolCounts.internalDone} (تم التنفيذ: ${row.tahawolCounts.internalExecuted} + غير مطلوب: ${row.tahawolCounts.internalNotRequired})`}
+              onClick={() => {
+                if (!onOpenDetailsModal) return;
+                const list = row.sites.filter((s) => isTahawolInternalDone(s));
+                onOpenDetailsModal('تم التنفيذ داخلي', row.name, list, `${row.name} - تم التنفيذ داخلي (${list.length})`);
+              }}
+            >
+              {row.tahawolCounts.internalDone}
+            </div>
+
+            {/* تم الانتهاء */}
+            <div
+              className="bg-purple-100 border border-purple-300 text-purple-900 font-mono font-black text-xs sm:text-sm w-12 h-8 rounded-lg flex items-center justify-center shadow-2xs cursor-pointer hover:scale-105 transition-transform"
+              title={`تم الانتهاء (خارجي + داخلي): ${row.tahawolCounts.overallDone}`}
+              onClick={() => {
+                if (!onOpenDetailsModal) return;
+                const list = row.sites.filter((s) => isDigitalTransformationOverallDone(s));
+                onOpenDetailsModal('تم الانتهاء (خارجي + داخلي)', row.name, list, `${row.name} - تم الانتهاء (${list.length})`);
+              }}
+            >
+              {row.tahawolCounts.overallDone}
+            </div>
+
+            {/* متوقف عميل */}
+            <div
+              className="bg-amber-50/70 border border-amber-200 text-amber-800 font-mono font-bold text-xs w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+              title={`متوقف على العميل: ${row.tahawolCounts.pausedOnClient}`}
+            >
+              {row.tahawolCounts.pausedOnClient}
+            </div>
+
+            {/* معوقات / متعذرات */}
+            <div
+              className="bg-rose-50 border border-rose-200 text-rose-800 font-mono font-bold text-xs w-11 h-8 rounded-lg flex items-center justify-center cursor-pointer hover:scale-105 transition-transform"
+              title={`معوقات / متعذرات: ${row.tahawolCounts.blockedCount}`}
+            >
+              {row.tahawolCounts.blockedCount}
+            </div>
           </div>
         ) : (
           <div className="flex-shrink-0 flex items-center justify-end gap-1 sm:gap-1.5 self-center">
@@ -1254,6 +1481,45 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
             </div>
           </div>
         </div>
+      ) : isTahawolReport ? (
+        <div className="p-4 sm:p-5 bg-gradient-to-r from-[#1e1b4b] via-[#312e81] to-[#1e1b4b] text-white rounded-2xl shadow-md border border-indigo-900/60 relative overflow-hidden">
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-full bg-white flex items-center justify-center shadow-md flex-shrink-0">
+                <span className="text-indigo-900 font-black text-base tracking-tighter">DT</span>
+              </div>
+              <div>
+                <span className="text-[10px] tracking-widest uppercase font-mono font-bold text-amber-300 block">
+                  DIGITAL TRANSFORMATION • HIERARCHICAL EXECUTION REPORT
+                </span>
+                <h2 className="text-base sm:text-2xl font-black text-white tracking-tight mt-0.5">
+                  التحول الرقمي • بيان الموقف التنفيذي والتوزيع الهرمي (خارجي / داخلي / تم الانتهاء)
+                </h2>
+              </div>
+            </div>
+
+            <div className="text-left text-xs text-indigo-100 font-mono">
+              <span className="px-3 py-1 rounded-full bg-white/10 border border-white/20 font-bold">
+                إجمالي المواقع = {totals.tahawolCounts.totalSites.toLocaleString()} موقع
+              </span>
+            </div>
+          </div>
+
+          <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-100">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-white">المطابقة الهرمية:</span>
+              <span>إجمالي القطاع = مجموع الإدارات العامة = مجموع إدارات التنفيذ المختصة</span>
+            </div>
+            <div className="flex items-center gap-2 font-mono text-[11px]">
+              <span className="bg-white/15 px-2 py-0.5 rounded border border-white/25 text-white">
+                {sectorMetricsList.length} قطاعات • {allGeneralAdmins.length} إدارات عامة
+              </span>
+              <span className="bg-purple-500/30 px-2 py-0.5 rounded border border-purple-400/40 text-purple-100 font-bold">
+                تم الانتهاء: {totals.tahawolCounts.overallDone} ({totals.achievementRate}%)
+              </span>
+            </div>
+          </div>
+        </div>
       ) : (
         <div className="p-4 sm:p-5 bg-gradient-to-r from-[#1c1242] via-[#2d1b64] to-[#1c1242] text-white rounded-2xl shadow-md border border-purple-900/60 relative overflow-hidden">
           <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
@@ -1332,6 +1598,51 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
               </div>
             );
           })}
+        </div>
+      ) : isTahawolReport ? (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="bg-amber-50/70 rounded-xl shadow-xs border border-amber-200 border-t-4 border-t-amber-600 p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-amber-900">إجمالي مواقع التحول الرقمي</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-amber-800 my-1 block">
+              {totals.tahawolCounts.totalSites.toLocaleString()}
+            </span>
+            <span className="text-[11px] text-amber-800 font-semibold">
+              معوقات / متعذرات: {totals.tahawolCounts.blockedCount.toLocaleString()} موقع
+            </span>
+          </div>
+
+          <div className="bg-cyan-50/80 rounded-xl shadow-xs border border-cyan-200 border-t-4 border-t-cyan-600 p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-cyan-800">تم التنفيذ خارجي</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-cyan-700 my-1 block">
+              {totals.tahawolCounts.externalDone.toLocaleString()}
+            </span>
+            <span className="text-[11px] text-cyan-700 font-semibold">
+              {totals.tahawolCounts.totalSites > 0
+                ? ((totals.tahawolCounts.externalDone / totals.tahawolCounts.totalSites) * 100).toFixed(1)
+                : '0.0'}
+              % من الإجمالي
+            </span>
+          </div>
+
+          <div className="bg-emerald-50/80 rounded-xl shadow-xs border border-emerald-200 border-t-4 border-t-emerald-600 p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-emerald-800">تم التنفيذ داخلي</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-emerald-700 my-1 block">
+              {totals.tahawolCounts.internalDone.toLocaleString()}
+            </span>
+            <span className="text-[11px] text-emerald-700 font-semibold">
+              تم التنفيذ: {totals.tahawolCounts.internalExecuted.toLocaleString()} • غير مطلوب: {totals.tahawolCounts.internalNotRequired.toLocaleString()}
+            </span>
+          </div>
+
+          <div className="bg-purple-50/80 rounded-xl shadow-xs border border-purple-200 border-t-4 border-t-purple-600 p-3.5 flex flex-col justify-between text-right">
+            <span className="text-xs font-bold text-purple-800">تم الانتهاء</span>
+            <span className="font-mono text-2xl sm:text-3xl font-black text-purple-700 my-1 block">
+              {totals.tahawolCounts.overallDone.toLocaleString()}
+            </span>
+            <span className="text-[11px] text-purple-700 font-semibold">
+              {totals.achievementRate}% من الإجمالي • متوقف عميل: {totals.tahawolCounts.pausedOnClient.toLocaleString()}
+            </span>
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 sm:gap-3">
@@ -1426,6 +1737,24 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
           })}
           <span className="flex items-center gap-1.5 bg-slate-100 text-slate-800 border border-slate-200 px-2.5 py-0.5 rounded-full font-mono text-[11px]">
             <span>الإجمالي: {totals.vdfCounts.total} (100%)</span>
+          </span>
+        </div>
+      ) : isTahawolReport ? (
+        <div dir="rtl" className="flex flex-wrap items-center justify-center gap-3 sm:gap-5 text-xs text-slate-700 font-bold bg-white p-3 rounded-2xl border border-slate-200/80 shadow-2xs">
+          <span className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-full bg-purple-600"></span>
+            <span>تم الانتهاء ({totals.tahawolCounts.overallDone})</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-full bg-cyan-500"></span>
+            <span>تم التنفيذ خارجي فقط ({Math.max(0, totals.tahawolCounts.externalDone - totals.tahawolCounts.overallDone)})</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-full bg-amber-400"></span>
+            <span>قيد التنفيذ / تصاريح / متعذرات ({Math.max(0, totals.tahawolCounts.totalSites - totals.tahawolCounts.externalDone)})</span>
+          </span>
+          <span className="flex items-center gap-1.5 bg-indigo-50 text-indigo-900 border border-indigo-200 px-2.5 py-0.5 rounded-full font-mono text-[11px]">
+            <span>خارجي: {totals.tahawolCounts.externalDone} | داخلي: {totals.tahawolCounts.internalDone} | تم الانتهاء: {totals.tahawolCounts.overallDone}</span>
           </span>
         </div>
       ) : (
@@ -1597,6 +1926,15 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
               </span>
             ))}
           </div>
+        ) : isTahawolReport ? (
+          <div className="flex items-center gap-1.5 text-center font-bold">
+            <span className="w-12 text-amber-800">الإجمالي</span>
+            <span className="w-12 text-cyan-800">تم خارجي</span>
+            <span className="w-12 text-emerald-800">تم داخلي</span>
+            <span className="w-12 text-purple-800">تم الانتهاء</span>
+            <span className="w-11 text-amber-700">عميل</span>
+            <span className="w-11 text-rose-700">معوقات</span>
+          </div>
         ) : (
           <div className="flex items-center gap-1 sm:gap-1.5 text-center font-bold">
             <span className="w-11 sm:w-12 text-emerald-800">إجمالي المنفذ</span>
@@ -1695,6 +2033,10 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
             <p className="text-slate-300 text-xs mt-0.5 font-mono">
               الإجمالي: {totals.vdfCounts.total} موقع — ما تم الانتهاء: {totals.vdfCounts.completed} ({totals.achievementRate}%) — المتبقي: {totals.remaining} موقع
             </p>
+          ) : isTahawolReport ? (
+            <p className="text-slate-300 text-xs mt-0.5 font-mono">
+              إجمالي مواقع التحول الرقمي: {totals.tahawolCounts.totalSites} — تم التنفيذ خارجي: {totals.tahawolCounts.externalDone} — تم التنفيذ داخلي: {totals.tahawolCounts.internalDone} — تم الانتهاء: {totals.tahawolCounts.overallDone} ({totals.achievementRate}%)
+            </p>
           ) : (
             <p className="text-slate-300 text-xs mt-0.5 font-mono">
               التارجت: {totals.target} موقع — المنفذ: {totals.executed} ({totals.achievementRate}%) — المتبقي: {totals.remaining} موقع
@@ -1710,6 +2052,21 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
                 <span>{stage.labelAr}: {totals.vdfCounts[stage.key]}</span>
               </span>
             ))}
+          </div>
+        ) : isTahawolReport ? (
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 text-xs font-mono font-bold">
+            <span className="bg-amber-500/20 text-amber-200 border border-amber-400/30 px-3 py-1.5 rounded-xl">
+              الإجمالي: {totals.tahawolCounts.totalSites}
+            </span>
+            <span className="bg-cyan-500/20 text-cyan-200 border border-cyan-400/30 px-3 py-1.5 rounded-xl">
+              تم التنفيذ خارجي: {totals.tahawolCounts.externalDone}
+            </span>
+            <span className="bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 px-3 py-1.5 rounded-xl">
+              تم التنفيذ داخلي: {totals.tahawolCounts.internalDone}
+            </span>
+            <span className="bg-purple-500/25 text-purple-200 border border-purple-400/40 px-3 py-1.5 rounded-xl">
+              تم الانتهاء: {totals.tahawolCounts.overallDone}
+            </span>
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 text-xs font-mono font-bold">
@@ -1742,10 +2099,12 @@ export const WeExecutiveReportView: React.FC<WeExecutiveReportViewProps> = ({
         <span className="text-right">
           {isVodafoneReport
             ? 'ملاحظة: يبدأ الشريط من اليمين بما تم الانتهاء (أخضر زاهي)، يليه جاري مدني (أزرق سماوي)، ثم جاري كهربي (أصفر ذهبي)، ثم جاري معاينة (بنفسجي زاهي)، ثم المعوقات (برتقالي)، وفي أقصى اليسار المتعذرات (أحمر زاهي) بمجموع 100%.'
-            : 'ملاحظة: المنفذ مقسم لـ 3 درجات أخضر (بشهادة / طرف المنطقة / بدون شهادة)، والمتبقي مقسم لدرجتين أحمر (أحمر داكن: جاري العمل أولاً، يليه أحمر فاتح: جاري التصاريح).'}
+            : isTahawolReport
+              ? 'ملاحظة: أرقام التحول الرقمي محسوبة بنفس قاعدة الكروت العلوية وتطابق التوزيع الهرمي (القطاع = مجموع الإدارات العامة = مجموع إدارات التنفيذ المختصة).'
+              : 'ملاحظة: المنفذ مقسم لـ 3 درجات أخضر (بشهادة / طرف المنطقة / بدون شهادة)، والمتبقي مقسم لدرجتين أحمر (أحمر داكن: جاري العمل أولاً، يليه أحمر فاتح: جاري التصاريح).'}
         </span>
         <span className="text-left font-mono text-slate-400">
-          {isVodafoneReport ? 'Verified Data • Vodafone FTTS Progress Dashboard' : 'Verified Data • WE Visual Monitoring Dashboard'}
+          {isVodafoneReport ? 'Verified Data • Vodafone FTTS Progress Dashboard' : isTahawolReport ? 'Verified Data • Digital Transformation Dashboard' : 'Verified Data • WE Visual Monitoring Dashboard'}
         </span>
       </div>
 
