@@ -90,18 +90,18 @@ function makeAvailabilitySite(
 }
 
 describe('Progress, Weekly Track & Commitment Synchronization across Availability & FTTS Operators', () => {
-  it('aligns ISO weeks accurately on Dec 13, 2026 (W50 = Dec 7-13) and extends seamlessly into 2027', () => {
+  it('aligns Sunday-Saturday weeks accurately on Dec 13, 2026 (W50 = Sun Dec 13 - Sat Dec 19) and extends seamlessly into 2027', () => {
     const dec13 = new Date(2026, 11, 13, 14, 0, 0);
     const info = getWeekNumber(dec13);
     expect(info).toEqual({ year: 2026, week: 50 });
 
     const w50Range = getIsoWeekRangeUtcMs(50, 2026);
-    expect(w50Range.startMs).toBe(Date.UTC(2026, 11, 7));
-    expect(w50Range.endMs).toBe(Date.UTC(2026, 11, 13));
+    expect(w50Range.startMs).toBe(Date.UTC(2026, 11, 13));
+    expect(w50Range.endMs).toBe(Date.UTC(2026, 11, 19));
 
     const slots2026 = buildAvailabilityWeekSlots(dec13);
     expect(slots2026).toHaveLength(50);
-    expect(slots2026[slots2026.length - 1].dateRange).toBe('Dec 7 - 13, 2026');
+    expect(slots2026[slots2026.length - 1].dateRange).toBe('Dec 13 - 19, 2026');
 
     const jan5_2027 = new Date(2027, 0, 5, 12, 0, 0);
     const slots2027 = buildAvailabilityWeekSlots(jan5_2027);
@@ -161,9 +161,9 @@ describe('Progress, Weekly Track & Commitment Synchronization across Availabilit
     const w45 = stats.weeklyPoints[44];
     expect(w45.week).toBe(45);
     expect(w45.targetSites.map((s) => s.siteCode)).toContain('ET-NOV-05');
-    // W49 should contain ET-DEL-CLS delivered on 03/12/2026
-    const w49 = stats.weeklyPoints[48];
-    expect(w49.achievedThisWeek).toBe(1);
+    // W48 (Sun Nov 29 - Sat Dec 5) should contain ET-DEL-CLS delivered on 03/12/2026
+    const w48 = stats.weeklyPoints[47];
+    expect(w48.achievedThisWeek).toBe(1);
   });
 
   it('ignores untouched Dec-8 Supabase migration timestamps while honoring post-migration edits across WE, Vodafone, Orange', () => {
@@ -215,23 +215,29 @@ describe('Progress, Weekly Track & Commitment Synchronization across Availabilit
 
     const allSites = [migratedVdf, liveOrangeDec13, liveWeDec10, orangeManualDelivery];
 
-    // Window checks work identically for WE, Vodafone, Orange, and All Operators
-    const w2DecAll = computeOperatorDeliveryWindowsForWeek(allSites, 'W2-Dec-2026', 'All', dec13);
-    expect(w2DecAll.thisWeek.count).toBe(2); // ORG-LIVE-13 + WE-LIVE-10 (migratedVdf excluded, ORG-MAN-NOV in Nov)
-    expect(w2DecAll.last5Weeks.count).toBe(3);
+    // Window checks work identically for WE, Vodafone, Orange, and All Operators (Sunday -> Saturday)
+    // W3-Dec-2026 = Sun Dec 13 - Sat Dec 19 (ORG-LIVE-13), W2-Dec-2026 = Sun Dec 6 - Sat Dec 12 (WE-LIVE-10)
+    const w3DecAll = computeOperatorDeliveryWindowsForWeek(allSites, 'W3-Dec-2026', 'All', dec13);
+    expect(w3DecAll.thisWeek.count).toBe(1); // ORG-LIVE-13 on Sun Dec 13
+    expect(w3DecAll.lastWeek.count).toBe(1); // WE-LIVE-10 on Thu Dec 10
+    expect(w3DecAll.last5Weeks.count).toBe(3);
 
-    const w2DecOrange = computeOperatorDeliveryWindowsForWeek(allSites, 'W2-Dec-2026', 'Orange', dec13);
-    expect(w2DecOrange.thisWeek.sites.map((s) => s.siteCode)).toEqual(['ORG-LIVE-13']);
-    expect(w2DecOrange.last5Weeks.sites.map((s) => s.siteCode)).toEqual([
+    const w3DecOrange = computeOperatorDeliveryWindowsForWeek(allSites, 'W3-Dec-2026', 'Orange', dec13);
+    expect(w3DecOrange.thisWeek.sites.map((s) => s.siteCode)).toEqual(['ORG-LIVE-13']);
+    expect(w3DecOrange.last5Weeks.sites.map((s) => s.siteCode)).toEqual([
       'ORG-LIVE-13',
       'ORG-MAN-NOV',
     ]);
 
+    const w2DecAll = computeOperatorDeliveryWindowsForWeek(allSites, 'W2-Dec-2026', 'All', dec13);
+    expect(w2DecAll.thisWeek.count).toBe(1); // WE-LIVE-10 only
+    expect(w2DecAll.last5Weeks.count).toBe(2);
+
     const w3NovOrange = computeOperatorDeliveryWindowsForWeek(allSites, 'W3-Nov-2026', 'Orange', dec13);
     expect(w3NovOrange.thisWeek.sites.map((s) => s.siteCode)).toEqual(['ORG-MAN-NOV']);
 
-    const w2DecVdf = computeOperatorDeliveryWindowsForWeek(allSites, 'W2-Dec-2026', 'Vodafone', dec13);
-    expect(w2DecVdf.thisWeek.count).toBe(0);
+    const w3DecVdf = computeOperatorDeliveryWindowsForWeek(allSites, 'W3-Dec-2026', 'Vodafone', dec13);
+    expect(w3DecVdf.thisWeek.count).toBe(0);
 
     const liveVdf = computeOperatorLiveDeliveryWindows([migratedVdf], 'Vodafone', dec13);
     expect(liveVdf.thisWeek.count).toBe(0);
@@ -422,10 +428,13 @@ describe('Progress, Weekly Track & Commitment Synchronization across Availabilit
     expect(lastPoint.cumTarget).toBe(4);
     expect(lastPoint.targetSites.map((s) => s.siteCode)).toHaveLength(4);
 
-    // Sunday evening (Dec 13 18:30Z) & Dec 8 both map into ISO W50 (Dec 7 - 13, 2026)
+    // Sunday evening (Dec 13 18:30Z) starts W50 (Sun Dec 13 - Sat Dec 19), while Dec 8 maps to W49 (Sun Dec 6 - Sat Dec 12)
+    const w49 = weekly.weeklyPoints.find((p) => p.week === 49);
     const w50 = weekly.weeklyPoints.find((p) => p.week === 50);
-    expect(w50?.dateRange).toBe('Dec 7 - 13, 2026');
-    expect(w50?.achievedThisWeek).toBe(2);
+    expect(w49?.dateRange).toBe('Dec 6 - 12, 2026');
+    expect(w49?.achievedThisWeek).toBe(1);
+    expect(w50?.dateRange).toBe('Dec 13 - 19, 2026');
+    expect(w50?.achievedThisWeek).toBe(1);
 
     // 2026-08-23 + 3 months = 2026-11-23 (Monday start of W48), no artificial shift to W47
     expect(normalizeArabicText('  تَمَ   الإنتهـاء   بالكامل  ')).toBe('تم الانتهاء بالكامل');
@@ -448,9 +457,24 @@ describe('Progress, Weekly Track & Commitment Synchronization across Availabilit
       externalPath: 'تم الانتهاء',
     };
 
-    // Delivered historically without explicit deliveryDate (fallback paymentDate Nov 18 must NOT put it in last-5-weeks)
+    // Delivered historically without explicit deliveryDate, even with recent updatedAt -> fallback entry/payment date must NOT put it in last-5-weeks
     const historicalNoDelDate: SiteRecord = {
-      ...makeAvailabilitySite('ET-NODEL-DATE', '2026-11-18', 'تم التسليم', 'تم التسليم', ''),
+      ...makeAvailabilitySite('ET-NODEL-DATE', '2026-11-18', 'تم التسليم', 'تم التسليم', '', {
+        updatedAt: '2026-12-19T12:00:00Z',
+        rawRecord: {
+          'موقف التسليم': 'تم التسليم',
+          'التصنيف': 'تم التسليم',
+          'تاريخ التسليم': '',
+          _updatedAt: '2026-12-19T12:00:00Z',
+        },
+      }),
+      internalPath: 'تم الانتهاء',
+      externalPath: 'تم الانتهاء',
+    };
+
+    // Completed paths + classification = "تم الانتهاء والتسليم" + actual deliveryDate 1 week ago (2026-12-08), default deliveryStatus = "لم يتم" -> MUST be counted in last 5 weeks!
+    const actualWeekAgoSite: SiteRecord = {
+      ...makeAvailabilitySite('000000', '2026-10-01', 'لم يتم', 'تم الانتهاء والتسليم', '2026-12-08'),
       internalPath: 'تم الانتهاء',
       externalPath: 'تم الانتهاء',
     };
@@ -468,6 +492,7 @@ describe('Progress, Weekly Track & Commitment Synchronization across Availabilit
       permitConflictSite,
       genuineRecentDel,
       historicalNoDelDate,
+      actualWeekAgoSite,
       notYetOverdueSite,
       strictlyOverdueSite,
       undatedSite,
@@ -476,20 +501,21 @@ describe('Progress, Weekly Track & Commitment Synchronization across Availabilit
     const stats = computeAvailabilityWeeklyStats(sites, dec15);
     const latest = stats.weeklyPoints[stats.weeklyPoints.length - 1];
 
-    // 1. Cumulative Target matches total filtered scope (6 === 6)
-    expect(stats.totalSites).toBe(6);
-    expect(stats.totalTarget).toBe(6);
-    expect(latest.cumTarget).toBe(6);
-    expect(latest.targetSites).toHaveLength(6);
+    // 1. Cumulative Target matches total filtered scope (7 === 7)
+    expect(stats.totalSites).toBe(7);
+    expect(stats.totalTarget).toBe(7);
+    expect(latest.cumTarget).toBe(7);
+    expect(latest.targetSites).toHaveLength(7);
 
-    // 2. Excludes "جاري تصاريح" from cumulative achieved & rolling 5-week lists
+    // 2. Excludes "جاري تصاريح" from cumulative achieved & rolling 5-week lists, while honoring actual delivered site with default "لم يتم"
     expect(isEtahaDelivered(permitConflictSite)).toBe(false);
-    expect(latest.cumAchieved).toBe(2);
-    expect(latest.achievedSites.map((s) => s.siteCode)).toEqual(['065-1-73', 'ET-NODEL-DATE']);
+    expect(isEtahaDelivered(actualWeekAgoSite)).toBe(true);
+    expect(latest.cumAchieved).toBe(3);
+    expect(latest.achievedSites.map((s) => s.siteCode)).toEqual(['065-1-73', 'ET-NODEL-DATE', '000000']);
 
-    // 3. Rolling 5-week window strictly requires actual deliveryDate inside last 5 weeks
-    expect(latest.deliveredLast5Weeks).toBe(1);
-    expect(latest.deliveredLast5WeeksSites.map((s) => s.siteCode)).toEqual(['065-1-73']);
+    // 3. Rolling 5-week window strictly requires actual deliveryDate inside last 5 Sunday-Saturday weeks (ignores updatedAt on ET-NODEL-DATE)
+    expect(latest.deliveredLast5Weeks).toBe(2);
+    expect(latest.deliveredLast5WeeksSites.map((s) => s.siteCode)).toEqual(['065-1-73', '000000']);
 
     // 4. 3-month overdue evaluated accurately against asOfDate (Dec 15) from work start date
     expect(latest.cumOverdue).toBe(1);

@@ -120,21 +120,23 @@ function detectLastWeekCompletedSites(
     referenceDate.getMonth(),
     referenceDate.getDate()
   );
-  const windowStartMs = refUtcMs - 6 * dayMs;
-  let countInLast7Days = 0;
+  // Unified Sunday (0) 00:00:00 -> Saturday (6) 23:59:59.999 week cycle
+  const windowStartMs = refUtcMs - referenceDate.getDay() * dayMs;
+  const windowEndMs = windowStartMs + 6 * dayMs;
+  let countInCurrentWeek = 0;
 
   // 1. Check sites with manual delivery date or real post-migration completion timestamp
-  // within the trailing 7 calendar days ending at referenceDate
+  // within the Sunday-Saturday week containing referenceDate
   completedSites.forEach((s: any) => {
     const info = resolveSiteDeliveryDateInfo(s);
-    if (info.ms !== null && info.ms >= windowStartMs && info.ms <= refUtcMs) {
-      countInLast7Days++;
+    if (info.ms !== null && info.ms >= windowStartMs && info.ms <= windowEndMs) {
+      countInCurrentWeek++;
     }
   });
 
-  if (countInLast7Days > 0) return countInLast7Days;
+  if (countInCurrentWeek > 0) return countInCurrentWeek;
 
-  // 2. Fallback: look for the most recent recorded delivery/edit week <= referenceDate
+  // 2. Fallback: look for the most recent recorded delivery/edit Sunday-Saturday week <= referenceDate
   let latestCompletionMs = 0;
   completedSites.forEach((s: any) => {
     const info = resolveSiteDeliveryDateInfo(s);
@@ -144,14 +146,13 @@ function detectLastWeekCompletedSites(
   });
 
   if (latestCompletionMs > 0) {
+    const latestWeekStartMs = latestCompletionMs - new Date(latestCompletionMs).getUTCDay() * dayMs;
+    const latestWeekEndMs = latestWeekStartMs + 6 * dayMs;
     let countInLatestWeek = 0;
     completedSites.forEach((s: any) => {
       const info = resolveSiteDeliveryDateInfo(s);
-      if (info.ms !== null) {
-        const diff = latestCompletionMs - info.ms;
-        if (diff >= 0 && diff <= msInWeek) {
-          countInLatestWeek++;
-        }
+      if (info.ms !== null && info.ms >= latestWeekStartMs && info.ms <= latestWeekEndMs) {
+        countInLatestWeek++;
       }
     });
 
@@ -434,8 +435,10 @@ export function computeSectorWeeklyHistory(
   const target = sectorSites.length || 1;
 
   const weeksCount = Math.max(1, Math.min(53, totalWeeks));
-  const yearStartMs = Date.UTC(referenceYear, 0, 1);
   const dayMs = 86_400_000;
+  // Unified Sunday -> Saturday week 1 anchor (Sunday 00:00:00 -> Saturday 23:59:59.999)
+  const jan4 = new Date(Date.UTC(referenceYear, 0, 4));
+  const yearStartMs = jan4.getTime() - jan4.getUTCDay() * dayMs;
 
   // Seasonal fallback weights extending dynamically across all elapsed weeks of the year
   const baseWeights = [

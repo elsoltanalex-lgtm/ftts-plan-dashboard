@@ -252,8 +252,24 @@ export function isEtahaDelivered(site: any): boolean {
   const normDel = normalizeArabicText(del);
   const normCls = normalizeArabicText(cls);
 
+  const explicitActualDeliveryDate = String(
+    site.deliveryDate ||
+      (site as any).delivery_date ||
+      raw.deliveryDate ||
+      raw.delivery_date ||
+      raw['تاريخ التسليم'] ||
+      raw['تاريخ التسليم '] ||
+      raw['تاريخ_التسليم'] ||
+      ''
+  ).trim();
+
+  // Distinguish unedited form default "لم يتم" from active blockers ("جاري تصاريح", "معوقات", "متعذر", "متوقف على العميل", "لم يتم التسليم")
+  const hasExplicitDeliveryBlocker =
+    normDel === 'لم يتم التسليم' ||
+    (normDel !== 'لم يتم' && hasPendingOrBlockedEtahaText(normDel));
+
   // Strict guard: never treat "جاري تصاريح" or any incomplete/blocked delivery status or classification as delivered
-  if (hasPendingOrBlockedEtahaText(normDel) || hasPendingOrBlockedEtahaText(normCls)) {
+  if (hasExplicitDeliveryBlocker || hasPendingOrBlockedEtahaText(normCls)) {
     return false;
   }
 
@@ -262,9 +278,16 @@ export function isEtahaDelivered(site: any): boolean {
     return true;
   }
 
-  // Positive check on classification field
+  // Positive check on classification field:
+  // If classification explicitly confirms "تم الانتهاء والتسليم" / "تم التسليم" and paths are completed,
+  // allow when deliveryStatus is empty or default "لم يتم" with a recorded actual delivery date.
   if (normCls.includes('تم الانتهاء والتسليم') || normCls.includes('تم التسليم') || normCls === 'تسليم') {
-    return true;
+    if (!normDel || (normDel === 'لم يتم' && Boolean(explicitActualDeliveryDate))) {
+      return true;
+    }
+    if (!normDel || normDel !== 'لم يتم') {
+      return true;
+    }
   }
 
   return false;

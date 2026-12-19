@@ -8,6 +8,8 @@ import { getSiteClassification } from './dashboardData';
 
 export type FttsOperatorKey = 'WE' | 'Vodafone' | 'Orange';
 
+const DAY_MS = 86_400_000;
+
 export const FTTS_WEEKLY_BASELINE_STORAGE_KEY = 'ftts_weekly_delivery_baseline_v1';
 
 // Authoritative 8-week delivered counts extracted from attached Excel file (Oct W1-W4 & Nov W1-W4 2026)
@@ -146,60 +148,98 @@ const MONTH_META = [
   { en: 'Dec', ar: 'ديسمبر' },
 ] as const;
 
-const WEEK_ORDINAL_AR = ['الأسبوع الأول', 'الأسبوع الثاني', 'الأسبوع الثالث', 'الأسبوع الرابع'] as const;
+const WEEK_ORDINAL_AR = [
+  'الأسبوع الأول',
+  'الأسبوع الثاني',
+  'الأسبوع الثالث',
+  'الأسبوع الرابع',
+  'الأسبوع الخامس',
+] as const;
 
 /**
- * Dynamically generates continuous weekly buckets from Oct W1 2026 up to and including
- * the calendar week containing `now` (never emitting future weeks beyond `now`).
- * Each month is partitioned into 4 contiguous calendar buckets:
- *   W1: 1–7, W2: 8–14, W3: 15–21, W4: 22–lastDayOfMonth.
+ * Local Sunday 00:00:00.000 start of the week containing `date`.
+ * Unified rule across FTTS, Availability, and Digital Transformation:
+ * Sunday (day 0) 00:00:00 -> Saturday (day 6) 23:59:59.999.
+ */
+export function getWeekStart(date: Date): Date {
+  const dayOfWeek = date.getDay(); // 0 = Sunday .. 6 = Saturday
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() - dayOfWeek, 0, 0, 0, 0);
+}
+
+/**
+ * Local Saturday 23:59:59.999 end of the week containing `date`.
+ */
+export function getWeekEnd(date: Date): Date {
+  const start = getWeekStart(date);
+  return new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6, 23, 59, 59, 999);
+}
+
+/**
+ * Dynamically generates continuous Sunday -> Saturday weekly buckets from Oct 2026
+ * up to and including the live Sunday-Saturday week containing `now`
+ * (never emitting future weeks beyond `now`).
  */
 export function generateDynamicOperatorWeeks(now: Date = new Date()): OperatorWeekDef[] {
-  const todayUtcMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  // Guarantee at least through Oct 2026 W1 even if system clock were ever behind
-  const anchorEndMs = Math.max(todayUtcMs, Date.UTC(2026, 9, 1));
+  const weekStartLocal = getWeekStart(now);
+  const activeWeekStartMs = Date.UTC(
+    weekStartLocal.getFullYear(),
+    weekStartLocal.getMonth(),
+    weekStartLocal.getDate()
+  );
+  // First full Sunday-Saturday week of October 2026 starts Sun Oct 4, 2026
+  const firstSundayMs = Date.UTC(2026, 9, 4);
+  const anchorEndWeekStartMs = Math.max(activeWeekStartMs, firstSundayMs);
 
   const weeks: OperatorWeekDef[] = [];
-  let year = 2026;
-  let month = 9; // 0-indexed: 9 = October
+  const monthWeekCounter = new Map<string, number>();
   let weekIndex = 1;
 
-  // Hard safety cap of 120 months (10 years) to prevent runaway loops on invalid clocks
-  for (let mIter = 0; mIter < 120; mIter++) {
-    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  // Hard safety cap of 520 weeks (~10 years) to prevent runaway loops on invalid clocks
+  for (let wIter = 0; wIter < 520; wIter++) {
+    const startUtcMs = firstSundayMs + wIter * 7 * DAY_MS;
+    if (startUtcMs > anchorEndWeekStartMs) {
+      break;
+    }
+    const endUtcMs = startUtcMs + 6 * DAY_MS;
+
+    // Assign month/year label by the Wednesday of this Sunday-Saturday week
+    const wed = new Date(startUtcMs + 3 * DAY_MS);
+    const year = wed.getUTCFullYear();
+    const month = wed.getUTCMonth();
     const meta = MONTH_META[month];
-    const buckets: [number, number][] = [
-      [1, 7],
-      [8, 14],
-      [15, 21],
-      [22, daysInMonth],
-    ];
+    const ymKey = `${year}-${month}`;
+    const wNum = (monthWeekCounter.get(ymKey) || 0) + 1;
+    monthWeekCounter.set(ymKey, wNum);
 
-    for (let bIdx = 0; bIdx < buckets.length; bIdx++) {
-      const [startDay, endDay] = buckets[bIdx];
-      const startUtcMs = Date.UTC(year, month, startDay);
-      const endUtcMs = Date.UTC(year, month, endDay);
-      if (startUtcMs > anchorEndMs) {
-        return weeks;
-      }
-      const wNum = bIdx + 1;
-      weeks.push({
-        key: `W${wNum}-${meta.en}-${year}`,
-        shortAr: `${meta.en} W${wNum}`,
-        fullAr: `${meta.ar} - ${WEEK_ORDINAL_AR[bIdx]} ${year}`,
-        fullEn: `Week ${wNum} - ${meta.en} ${year}`,
-        dateRangeAr: `${meta.en} ${startDay} - ${endDay}, ${year}`,
-        weekIndex: weekIndex++,
-        startUtcMs,
-        endUtcMs,
-      });
+    const sDate = new Date(startUtcMs);
+    const eDate = new Date(endUtcMs);
+    const sMeta = MONTH_META[sDate.getUTCMonth()];
+    const eMeta = MONTH_META[eDate.getUTCMonth()];
+    const sYear = sDate.getUTCFullYear();
+    const eYear = eDate.getUTCFullYear();
+    const sDay = sDate.getUTCDate();
+    const eDay = eDate.getUTCDate();
+
+    let dateRangeAr: string;
+    if (sYear !== eYear) {
+      dateRangeAr = `${sMeta.en} ${sDay}, ${sYear} - ${eMeta.en} ${eDay}, ${eYear}`;
+    } else if (sDate.getUTCMonth() !== eDate.getUTCMonth()) {
+      dateRangeAr = `${sMeta.en} ${sDay} - ${eMeta.en} ${eDay}, ${eYear}`;
+    } else {
+      dateRangeAr = `${sMeta.en} ${sDay} - ${eDay}, ${eYear}`;
     }
 
-    month += 1;
-    if (month > 11) {
-      month = 0;
-      year += 1;
-    }
+    const ordinalAr = WEEK_ORDINAL_AR[wNum - 1] || `الأسبوع ${wNum}`;
+    weeks.push({
+      key: `W${wNum}-${meta.en}-${year}`,
+      shortAr: `${meta.en} W${wNum}`,
+      fullAr: `${meta.ar} - ${ordinalAr} ${year}`,
+      fullEn: `Week ${wNum} - ${meta.en} ${year}`,
+      dateRangeAr,
+      weekIndex: weekIndex++,
+      startUtcMs,
+      endUtcMs,
+    });
   }
 
   return weeks;
@@ -1419,8 +1459,6 @@ const OCT_NOV_WEEK_RANGES: { start: number; end: number }[] = [
   { start: Date.UTC(2026, 10, 22), end: Date.UTC(2026, 10, 30, 23, 59, 59) },
 ];
 
-const DAY_MS = 86_400_000;
-
 /**
  * Pure calendar-day UTC midnight parser (Date.UTC(Y, M-1, D)) to eliminate
  * local-timezone vs UTC off-by-one-day bugs across YYYY-MM-DD, DD/MM/YYYY,
@@ -1454,12 +1492,22 @@ export function parseCalendarDateUtcMs(val: unknown): number | null {
       }
       return null;
     }
-    const str = String(val).trim();
+    const str = String(val)
+      .replace(/[\u200B-\u200F\uFEFF\u00A0]/g, ' ')
+      .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+      .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+      .trim();
     if (!str || str === '-' || str === '0' || str === 'N/A' || str === 'null' || str === 'undefined') {
       return null;
     }
-    // YYYY-MM-DD or YYYY/MM/DD (with optional time suffix)
-    const isoMatch = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+    if (/^\d{5}(\.\d+)?$/.test(str)) {
+      const serial = Number(str);
+      if (serial > 30000 && serial < 60000) {
+        return Date.UTC(1899, 11, 30 + Math.floor(serial));
+      }
+    }
+    // YYYY-MM-DD or YYYY/MM/DD or YYYY.MM.DD (with optional ISO timestamp suffix)
+    const isoMatch = str.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
     if (isoMatch) {
       const y = Number(isoMatch[1]);
       const m = Number(isoMatch[2]);
@@ -1468,12 +1516,13 @@ export function parseCalendarDateUtcMs(val: unknown): number | null {
         return Date.UTC(y, m - 1, d);
       }
     }
-    // DD/MM/YYYY or DD-MM-YYYY
-    const dmyMatch = str.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+    // DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY, or DD/MM/YY
+    const dmyMatch = str.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
     if (dmyMatch) {
       const d = Number(dmyMatch[1]);
       const m = Number(dmyMatch[2]);
-      const y = Number(dmyMatch[3]);
+      const rawY = Number(dmyMatch[3]);
+      const y = dmyMatch[3].length === 2 ? 2000 + rawY : rawY;
       if (y >= 2000 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
         return Date.UTC(y, m - 1, d);
       }
@@ -1742,7 +1791,8 @@ export function computeOperatorDeliveryWindowsForWeek(
   const lastWeekStart = prevDef ? prevDef.startUtcMs : thisWeekStart - 7 * DAY_MS;
   const lastWeekEnd = prevDef ? prevDef.endUtcMs : thisWeekStart - DAY_MS;
 
-  const last5WeeksStart = thisWeekEnd - 34 * DAY_MS;
+  // 5 complete Sunday -> Saturday weeks ending on thisWeekEnd
+  const last5WeeksStart = thisWeekStart - 28 * DAY_MS;
   const last5WeeksEnd = thisWeekEnd;
 
   return buildDeliveryWindowSummary(
@@ -1768,8 +1818,9 @@ export function computeOperatorLiveDeliveryWindows(
   now: Date = new Date()
 ): WeLiveDeliveryWindows {
   const todayUtcMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
-  const daysSinceSat = (now.getDay() + 1) % 7;
-  const thisWeekStart = todayUtcMs - daysSinceSat * DAY_MS;
+  // Unified Sunday (0) 00:00:00 -> Saturday (6) 23:59:59.999 week cycle
+  const daysSinceSun = now.getDay();
+  const thisWeekStart = todayUtcMs - daysSinceSun * DAY_MS;
   const thisWeekEnd = thisWeekStart + 6 * DAY_MS;
 
   const lastWeekStart = thisWeekStart - 7 * DAY_MS;

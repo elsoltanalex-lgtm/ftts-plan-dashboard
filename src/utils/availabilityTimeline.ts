@@ -2,10 +2,7 @@
 // Pure ISO-week timeline, 3-month SLA commitment, and weekly delivery tracking for Availability (الإتاحة)
 
 import type { SiteRecord } from '../types/dashboard';
-import {
-  parseCalendarDateUtcMs,
-  resolveSiteDeliveryDateInfo,
-} from '../data/operatorWeeklyRolloutData';
+import { parseCalendarDateUtcMs } from '../data/operatorWeeklyRolloutData';
 import { isEtahaDelivered, normalizeArabicText } from './etahaMetrics';
 
 export interface OverdueBreakdown {
@@ -132,32 +129,38 @@ const ARABIC_ORDINALS: Record<number, string> = {
 };
 
 export function getIsoWeekRangeUtcMs(isoWeek: number, isoYear = 2026): { startMs: number; endMs: number } {
+  // Unified Sunday -> Saturday week cycle (Sunday = 0, Saturday = 6)
   const jan4 = new Date(Date.UTC(isoYear, 0, 4));
-  const jan4IsoDay = jan4.getUTCDay() || 7;
-  const week1MondayMs = jan4.getTime() - (jan4IsoDay - 1) * DAY_MS;
-  const startMs = week1MondayMs + (isoWeek - 1) * 7 * DAY_MS;
+  const jan4SunOffset = jan4.getUTCDay();
+  const week1SundayMs = jan4.getTime() - jan4SunOffset * DAY_MS;
+  const startMs = week1SundayMs + (isoWeek - 1) * 7 * DAY_MS;
   const endMs = startMs + 6 * DAY_MS;
   return { startMs, endMs };
 }
 
 export function getWeekNumber(d: Date): { year: number; week: number } {
   const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  const dayNum = date.getUTCDay() || 7;
-  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil((((date.getTime() - yearStart.getTime()) / DAY_MS) + 1) / 7);
-  return { year: date.getUTCFullYear(), week: Math.max(1, Math.min(53, weekNo)) };
+  const dayNum = date.getUTCDay(); // 0 = Sunday .. 6 = Saturday
+  date.setUTCDate(date.getUTCDate() + (3 - dayNum)); // Wednesday of Sunday-Saturday week
+  const year = date.getUTCFullYear();
+  const week1StartMs = getIsoWeekRangeUtcMs(1, year).startMs;
+  const thisWeekStartMs = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - dayNum * DAY_MS;
+  const weekNo = Math.floor((thisWeekStartMs - week1StartMs) / (7 * DAY_MS)) + 1;
+  return { year, week: Math.max(1, Math.min(53, weekNo)) };
 }
 
 export function getWeekNumberFromUtcMs(utcMs: number): { year: number; week: number } {
   const date = new Date(utcMs);
-  const dayNum = date.getUTCDay() || 7;
-  const shifted = new Date(
-    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 4 - dayNum)
+  const dayNum = date.getUTCDay(); // 0 = Sunday .. 6 = Saturday
+  const wednesday = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + (3 - dayNum))
   );
-  const yearStart = new Date(Date.UTC(shifted.getUTCFullYear(), 0, 1));
-  const weekNo = Math.ceil((((shifted.getTime() - yearStart.getTime()) / DAY_MS) + 1) / 7);
-  return { year: shifted.getUTCFullYear(), week: Math.max(1, Math.min(53, weekNo)) };
+  const year = wednesday.getUTCFullYear();
+  const week1StartMs = getIsoWeekRangeUtcMs(1, year).startMs;
+  const thisWeekStartMs =
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - dayNum * DAY_MS;
+  const weekNo = Math.floor((thisWeekStartMs - week1StartMs) / (7 * DAY_MS)) + 1;
+  return { year, week: Math.max(1, Math.min(53, weekNo)) };
 }
 
 function formatUtcIsoDate(ms: number): string {
@@ -209,6 +212,37 @@ export function buildAvailabilityWeekSlots(
   return slots;
 }
 
+/**
+ * Extracts ONLY the site's actual delivery date (never system entry/updated_at timestamps)
+ * for Availability ("المسار الأسبوعي ومتابعة التزام التسليم" / "المسلمة آخر 5 أسابيع").
+ */
+function resolveAvailabilityActualDeliveryMs(site: SiteRecord): number | null {
+  if (!site) return null;
+  const raw = (site.rawRecord || {}) as Record<string, any>;
+  const candidates = [
+    raw['تاريخ التسليم'],
+    raw['تاريخ التسليم '],
+    raw['تاريخ_التسليم'],
+    raw.deliveryDate,
+    raw.delivery_date,
+    site.deliveryDate,
+    (site as any).delivery_date,
+    raw['تاريخ التسليم للمنطقة'],
+    raw['تاريخ التسليم للمنطقه'],
+    raw['التاريخ الفعلى للانتهاء'],
+    raw['التاريخ الفعلي للانتهاء'],
+    raw['تاريخ الانتهاء الفعلي'],
+    raw.actualDeliveryDate,
+    raw.actualDate,
+    (site as any).actualDate,
+  ];
+  for (const val of candidates) {
+    const ms = parseCalendarDateUtcMs(val);
+    if (ms !== null) return ms;
+  }
+  return null;
+}
+
 export function computeAvailabilityWeeklyStats(
   sites: SiteRecord[],
   asOfDate: Date = new Date(),
@@ -223,7 +257,7 @@ export function computeAvailabilityWeeklyStats(
   const findContinuousWeek = (utcMs: number): number => {
     if (utcMs < firstSlotStartMs) return 1;
     for (const slot of weekSlots) {
-      // Treat each ISO week slot as inclusive of the full Sunday [Mon 00:00Z .. Sun 23:59:59.999Z]
+      // Treat each week slot as inclusive of the full Saturday [Sun 00:00Z .. Sat 23:59:59.999Z]
       if (utcMs >= slot.startUtcMs && utcMs < slot.endUtcMs + DAY_MS) return slot.week;
     }
     return totalWeeks + 1;
@@ -247,8 +281,7 @@ export function computeAvailabilityWeeklyStats(
     const createdUtcMs = parseCalendarDateUtcMs(
       site.createdAt || raw._createdAt || raw.created_at
     );
-    const delInfo = resolveSiteDeliveryDateInfo(site);
-    const delUtcMs = delInfo.ms;
+    const delUtcMs = resolveAvailabilityActualDeliveryMs(site);
 
     // Unified delivery check shared 1:1 with EtahaKpiCards and Dashboard filters
     const isDelivered = isEtahaDelivered(site);

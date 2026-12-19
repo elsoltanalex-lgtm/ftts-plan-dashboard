@@ -262,6 +262,7 @@ CREATE TABLE IF NOT EXISTS public.etaha_records (
 
 ALTER TABLE public.etaha_records ADD COLUMN IF NOT EXISTS execution_sector TEXT DEFAULT '';
 ALTER TABLE public.etaha_records ADD COLUMN IF NOT EXISTS delivery_status TEXT DEFAULT '';
+ALTER TABLE public.etaha_records ADD COLUMN IF NOT EXISTS delivery_date TEXT DEFAULT '';
 ALTER TABLE public.etaha_records ADD COLUMN IF NOT EXISTS external_reason_category TEXT DEFAULT '';
 ALTER TABLE public.etaha_records ADD COLUMN IF NOT EXISTS support_entity TEXT DEFAULT '';
 

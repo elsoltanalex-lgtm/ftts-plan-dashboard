@@ -222,6 +222,35 @@ function deduplicateOptions(options: string[]): string[] {
   return Array.from(seenNorm.values()).sort((a, b) => a.localeCompare(b, 'ar'));
 }
 
+const MAX_COMPACT_TEMP_FALLBACK_BYTES = 350 * 1024;
+
+async function buildTempPendingDriveMetadata(file: File): Promise<{
+  fallbackUrl: string;
+  mimeType: string;
+  fileSize: number;
+}> {
+  const mimeType =
+    String(file.type || '').trim() ||
+    (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream');
+  const fileSize = Number(file.size || 0);
+  if (fileSize > 0 && fileSize <= MAX_COMPACT_TEMP_FALLBACK_BYTES && typeof FileReader !== 'undefined') {
+    try {
+      const dataUrl = await new Promise<string>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+      });
+      if (dataUrl.startsWith('data:')) {
+        return { fallbackUrl: dataUrl, mimeType, fileSize };
+      }
+    } catch {
+      // Fallback to metadata-only marker
+    }
+  }
+  return { fallbackUrl: '', mimeType, fileSize };
+}
+
 export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
   isOpen,
   onClose,
@@ -245,6 +274,7 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
   const [cloudDuplicate, setCloudDuplicate] = useState<DuplicateSiteInfo | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingMainFileRef = useRef<File | null>(null);
   const uploadPromiseRef = useRef<Promise<UploadAttachmentResult> | null>(null);
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const [attachmentWarning, setAttachmentWarning] = useState('');
@@ -565,6 +595,15 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
   }, [currentClassification, formData['سبب المعوق او التعذر'], formData['تصنيف سبب المسار الخارجي'], (formData as any).external_reason_category]);
 
   const handleStalledProofFileSelect = (file: File) => {
+    const validation = validateAvailabilityAttachmentFile(file);
+    if (!validation.valid) {
+      const msg = validation.error || 'صيغة الملف غير مدعومة — يرجى اختيار ملف PDF أو صورة.';
+      setStalledProofUploadFailed(true);
+      setPendingStalledFile(null);
+      setErrors((prev) => ({ ...prev, stalledProof: msg }));
+      return;
+    }
+
     const seq = ++stalledUploadSeqRef.current;
     const fileLabel = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
     setPendingStalledFile(file);
@@ -581,6 +620,10 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       'مستند الإثبات': fileLabel,
       documentUrl: '',
       driveFileId: '',
+      documentUploadStatus: 'uploading',
+      documentPendingDrive: false,
+      documentMimeType: file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream'),
+      documentFileSize: file.size,
     }));
     setErrors((prev) => {
       const next = { ...prev };
@@ -590,26 +633,44 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
     });
 
     stalledUploadPromiseRef.current = uploadStalledProofAttachment(file, 'documents')
-      .then((res) => {
+      .then(async (res) => {
         if (stalledUploadSeqRef.current === seq) {
           setUploadingStalledProof(false);
           if (!res.success || !res.url) {
-            const errText = res.error || STALLED_PROOF_REQUIRED_ERROR;
-            setStalledProofUploadFailed(true);
-            setPendingStalledFile(null);
+            const errText = res.error || 'إعدادات Google Drive غير مكتملة على الخادم.';
+            const tempMeta = await buildTempPendingDriveMetadata(file);
+            // Never block Supabase project creation/editing when Drive config is unavailable
+            setStalledProofUploadFailed(false);
+            setAttachmentWarning(
+              `⚠️ المرفق (${file.name}) بانتظار اكتمال ربط Google Drive (${errText}) — تم حفظ اسم وبيانات المستند مؤقتاً ويمكنك حفظ المشروع في Supabase بشكل طبيعي.`
+            );
             setFormData((prev) => ({
               ...prev,
-              stalledProofUrl: '',
-              documentUrl: '',
+              stalledProofName: fileLabel,
+              stalledProofUrl: tempMeta.fallbackUrl || prev.stalledProofUrl || '',
+              documentUrl: tempMeta.fallbackUrl || prev.documentUrl || '',
+              المستند: fileLabel,
+              'مستند الإثبات': fileLabel,
+              documentUploadStatus: 'pending_drive',
+              documentPendingDrive: true,
+              documentMimeType: tempMeta.mimeType,
+              documentFileSize: tempMeta.fileSize,
             }));
-            setErrors((prev) => ({
-              ...prev,
-              stalledProof: `${STALLED_PROOF_REQUIRED_ERROR} (${errText})`,
-            }));
-            return res;
+            setErrors((prev) => {
+              const next = { ...prev };
+              delete next.stalledProof;
+              delete next.general;
+              return next;
+            });
+            return {
+              ...res,
+              metadataOnly: true,
+              ...(tempMeta.fallbackUrl ? { url: tempMeta.fallbackUrl } : {}),
+            };
           }
           setStalledProofUploadFailed(false);
           setPendingStalledFile(null);
+          setAttachmentWarning('');
           setFormData((prev) => ({
             ...prev,
             stalledProofUrl: res.url || '',
@@ -618,6 +679,10 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
             documentUrl: res.url || '',
             المستند: fileLabel,
             'مستند الإثبات': fileLabel,
+            documentUploadStatus: 'uploaded',
+            documentPendingDrive: false,
+            documentMimeType: res.fileType || file.type,
+            documentFileSize: res.fileSize || file.size,
           }));
           setErrors((prev) => {
             const next = { ...prev };
@@ -628,18 +693,39 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         }
         return res;
       })
-      .catch((err: any) => {
-        const msg = err?.message || STALLED_PROOF_REQUIRED_ERROR;
+      .catch(async (err: any) => {
+        const msg = err?.message || 'تعذر الاتصال بخدمة Google Drive.';
+        const tempMeta = await buildTempPendingDriveMetadata(file);
         if (stalledUploadSeqRef.current === seq) {
           setUploadingStalledProof(false);
-          setStalledProofUploadFailed(true);
-          setPendingStalledFile(null);
-          setErrors((prev) => ({
+          setStalledProofUploadFailed(false);
+          setAttachmentWarning(
+            `⚠️ المرفق (${file.name}) بانتظار اكتمال ربط Google Drive (${msg}) — تم حفظ اسم وبيانات المستند مؤقتاً ويمكنك حفظ المشروع في Supabase بشكل طبيعي.`
+          );
+          setFormData((prev) => ({
             ...prev,
-            stalledProof: `${STALLED_PROOF_REQUIRED_ERROR} (${msg})`,
+            stalledProofName: fileLabel,
+            ...(tempMeta.fallbackUrl ? { stalledProofUrl: tempMeta.fallbackUrl, documentUrl: tempMeta.fallbackUrl } : {}),
+            المستند: fileLabel,
+            'مستند الإثبات': fileLabel,
+            documentUploadStatus: 'pending_drive',
+            documentPendingDrive: true,
+            documentMimeType: tempMeta.mimeType,
+            documentFileSize: tempMeta.fileSize,
           }));
+          setErrors((prev) => {
+            const next = { ...prev };
+            delete next.stalledProof;
+            delete next.general;
+            return next;
+          });
         }
-        return { success: false, error: msg };
+        return {
+          success: false,
+          metadataOnly: true,
+          ...(tempMeta.fallbackUrl ? { url: tempMeta.fallbackUrl } : {}),
+          error: msg,
+        };
       });
   };
 
@@ -689,6 +775,11 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         classification: 'جاري العمل',
         'موقف التسليم': 'لم يتم',
         deliveryStatus: 'لم يتم',
+        'تاريخ التسليم': '',
+        'تاريخ التسليم ': '',
+        'تاريخ_التسليم': '',
+        deliveryDate: '',
+        delivery_date: '',
         'تاريخ السداد والبدء في التنفيذ': '',
         'تاريخ السداد و البدء فى التنفيذ': '',
         'سبب المعوق او التعذر': '',
@@ -699,10 +790,17 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         المستند: '',
         'مستند الإثبات': '',
         documentUrl: '',
+        documentUploadStatus: '',
+        documentPendingDrive: false,
         specialTarget: false,
         'سبيشال تارجت': false,
         'سبيشال_تارجت': false,
       });
+      pendingMainFileRef.current = null;
+      uploadPromiseRef.current = null;
+      setAttachmentWarning('');
+      setPendingStalledFile(null);
+      setStalledProofUploadFailed(false);
     } else {
       if (initialRecord) {
         setMasterRecord(initialRecord);
@@ -711,6 +809,13 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
           initialRecord['تاريخ السداد و البدء فى التنفيذ'] ||
           initialRecord.paymentAndStartDate ||
           initialRecord.payment_and_start_date
+        );
+        const delDateVal = parseToDateInputValue(
+          initialRecord['تاريخ التسليم'] ||
+          initialRecord['تاريخ التسليم '] ||
+          initialRecord['تاريخ_التسليم'] ||
+          initialRecord.deliveryDate ||
+          initialRecord.delivery_date
         );
         const isSpecial = Boolean(
           initialRecord.specialTarget ||
@@ -740,6 +845,11 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
           splicingStatus: spliceVal,
           'موقف التسليم': delVal,
           deliveryStatus: delVal,
+          'تاريخ التسليم': delDateVal,
+          'تاريخ التسليم ': delDateVal,
+          'تاريخ_التسليم': delDateVal,
+          deliveryDate: delDateVal,
+          delivery_date: delDateVal,
           'التصنيف': clsVal,
           classification: clsVal,
           'تاريخ السداد والبدء في التنفيذ': pDate,
@@ -793,6 +903,14 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       const supEntity = String(raw['الجهة المطلوب الدعم منها'] || raw.support_entity || '').trim();
       const spliceVal = String(raw['موقف اللحامات'] || raw.splicingStatus || 'لم يتم البدء').trim();
       const delVal = normalizeEtahaDeliveryStatus(String(raw['موقف التسليم'] || raw.deliveryStatus || site?.deliveryStatus || site?.deliveryArea || 'لم يتم').trim()) || 'لم يتم';
+      const delDateVal = parseToDateInputValue(
+        raw['تاريخ التسليم'] ||
+        raw['تاريخ التسليم '] ||
+        raw['تاريخ_التسليم'] ||
+        raw.deliveryDate ||
+        raw.delivery_date ||
+        site?.deliveryDate
+      );
       const clsVal = String(raw['التصنيف'] || raw.classification || site?.classification || 'جاري العمل').trim();
 
       setFormData({
@@ -810,6 +928,11 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         splicingStatus: spliceVal,
         'موقف التسليم': delVal,
         deliveryStatus: delVal,
+        'تاريخ التسليم': delDateVal,
+        'تاريخ التسليم ': delDateVal,
+        'تاريخ_التسليم': delDateVal,
+        deliveryDate: delDateVal,
+        delivery_date: delDateVal,
         'التصنيف': clsVal,
         classification: clsVal,
         'تاريخ السداد والبدء في التنفيذ': pDate,
@@ -833,6 +956,14 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       const extVal = String(site?.rawRecord?.['المسار الخارجي'] || site?.externalPath || 'جاري العمل مدني').trim();
       const spliceVal = String(site?.rawRecord?.['موقف اللحامات'] || 'لم يتم البدء').trim();
       const delVal = normalizeEtahaDeliveryStatus(String(site?.deliveryStatus || site?.deliveryArea || site?.rawRecord?.['موقف التسليم'] || 'لم يتم').trim()) || 'لم يتم';
+      const delDateVal = parseToDateInputValue(
+        site?.deliveryDate ||
+        site?.rawRecord?.['تاريخ التسليم'] ||
+        site?.rawRecord?.['تاريخ التسليم '] ||
+        site?.rawRecord?.['تاريخ_التسليم'] ||
+        site?.rawRecord?.deliveryDate ||
+        site?.rawRecord?.delivery_date
+      );
       const clsVal = String(site?.classification || 'جاري العمل').trim();
 
       setFormData((prev) => ({
@@ -862,6 +993,11 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         splicingStatus: spliceVal,
         'موقف التسليم': delVal,
         deliveryStatus: delVal,
+        'تاريخ التسليم': delDateVal,
+        'تاريخ التسليم ': delDateVal,
+        'تاريخ_التسليم': delDateVal,
+        deliveryDate: delDateVal,
+        delivery_date: delDateVal,
         'التصنيف': clsVal,
         classification: clsVal,
         'تاريخ السداد والبدء في التنفيذ': pDate,
@@ -934,6 +1070,20 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         updated.deliveryStatus = normDelVal;
         shouldRecomputeClassification = true;
       }
+      if (
+        field === 'تاريخ التسليم' ||
+        field === 'تاريخ التسليم ' ||
+        field === 'تاريخ_التسليم' ||
+        field === 'deliveryDate' ||
+        field === 'delivery_date'
+      ) {
+        const delStr = String(value ?? '').trim();
+        updated['تاريخ التسليم'] = delStr;
+        updated['تاريخ التسليم '] = delStr;
+        updated['تاريخ_التسليم'] = delStr;
+        updated.deliveryDate = delStr;
+        updated.delivery_date = delStr;
+      }
       if (field === 'التصنيف' || field === 'classification') {
         updated['التصنيف'] = value;
         updated.classification = value;
@@ -1004,11 +1154,18 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
     }
 
     const fileName = `${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+    pendingMainFileRef.current = file;
     setFormData((prev) => ({
       ...prev,
       المستند: fileName,
       'مستند الإثبات': fileName,
+      documentName: fileName,
       documentUrl: '',
+      driveFileId: '',
+      documentUploadStatus: 'uploading',
+      documentPendingDrive: false,
+      documentMimeType: file.type || (/\.pdf$/i.test(file.name) ? 'application/pdf' : 'application/octet-stream'),
+      documentFileSize: file.size,
     }));
     setErrors((prev) => {
       const next = { ...prev };
@@ -1020,35 +1177,67 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
 
     // Non-blocking Drive/cloud upload — site save in Supabase never aborts on attachment failure
     uploadPromiseRef.current = uploadAttachment(file, 'documents')
-      .then((res) => {
+      .then(async (res) => {
         setUploadingDoc(false);
         if (res.success && res.url) {
           setAttachmentWarning('');
+          pendingMainFileRef.current = null;
           setFormData((prev) => ({
             ...prev,
             documentUrl: res.url,
+            documentUploadStatus: 'uploaded',
+            documentPendingDrive: false,
+            documentMimeType: res.fileType || file.type,
+            documentFileSize: res.fileSize || file.size,
             ...(res.fileId ? { driveFileId: res.fileId } : {}),
           }));
-        } else {
-          const errText = res.error || 'تعذر رفع مستند الإثبات إلى Google Drive.';
-          setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${errText}) — يمكنك حفظ بيانات المشروع ولن يتأثر الحفظ في Supabase.`);
-          setErrors((prev) => ({
-            ...prev,
-            المستند: errText,
-          }));
+          return res;
         }
-        return res;
+        const errText = res.error || 'إعدادات Google Drive غير مكتملة في الخادم.';
+        const tempMeta = await buildTempPendingDriveMetadata(file);
+        setAttachmentWarning(
+          `⚠️ المرفق (${file.name}) بانتظار اكتمال ربط Google Drive (${errText}) — تم الاحتفاظ ببيانات المستند مؤقتاً ولن يتأثر تسجيل أو حفظ المشروع في Supabase.`
+        );
+        setFormData((prev) => ({
+          ...prev,
+          ...(tempMeta.fallbackUrl ? { documentUrl: tempMeta.fallbackUrl } : {}),
+          documentUploadStatus: 'pending_drive',
+          documentPendingDrive: true,
+          documentMimeType: tempMeta.mimeType,
+          documentFileSize: tempMeta.fileSize,
+        }));
+        return {
+          ...res,
+          metadataOnly: true,
+          ...(tempMeta.fallbackUrl ? { url: tempMeta.fallbackUrl } : {}),
+        };
       })
-      .catch((err: any) => {
+      .catch(async (err: any) => {
         setUploadingDoc(false);
-        const msg = err?.message || 'تعذر رفع مستند الإثبات إلى Google Drive.';
-        setAttachmentWarning(`⚠️ تعذر رفع المرفق فقط (${msg}) — يمكنك حفظ بيانات المشروع ولن يتأثر الحفظ في Supabase.`);
-        setErrors((prev) => ({ ...prev, المستند: msg }));
-        return { success: false, error: msg };
+        const msg = err?.message || 'إعدادات Google Drive غير مكتملة في الخادم.';
+        const tempMeta = await buildTempPendingDriveMetadata(file);
+        setAttachmentWarning(
+          `⚠️ المرفق (${file.name}) بانتظار اكتمال ربط Google Drive (${msg}) — تم الاحتفاظ ببيانات المستند مؤقتاً ولن يتأثر تسجيل أو حفظ المشروع في Supabase.`
+        );
+        setFormData((prev) => ({
+          ...prev,
+          ...(tempMeta.fallbackUrl ? { documentUrl: tempMeta.fallbackUrl } : {}),
+          documentUploadStatus: 'pending_drive',
+          documentPendingDrive: true,
+          documentMimeType: tempMeta.mimeType,
+          documentFileSize: tempMeta.fileSize,
+        }));
+        return {
+          success: false,
+          metadataOnly: true,
+          ...(tempMeta.fallbackUrl ? { url: tempMeta.fallbackUrl } : {}),
+          error: msg,
+        };
       });
   };
 
   const handleRemoveDocument = () => {
+    pendingMainFileRef.current = null;
     uploadPromiseRef.current = null;
     setUploadingDoc(false);
     setAttachmentWarning('');
@@ -1056,8 +1245,13 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       ...prev,
       المستند: '',
       'مستند الإثبات': '',
+      documentName: '',
       documentUrl: '',
       driveFileId: '',
+      documentUploadStatus: '',
+      documentPendingDrive: false,
+      documentMimeType: '',
+      documentFileSize: 0,
     }));
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -1114,15 +1308,21 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
     }
 
     if (isPermitStalledProofRequired) {
-      const hasStalledProof = hasValidStalledProofAttachment(formData, {
-        pendingFile: pendingStalledFile,
-        uploading: uploadingStalledProof,
-        uploadFailed: stalledProofUploadFailed,
-      });
-      if (!hasStalledProof) {
+      const hasAnySelectedOrSavedProof =
+        hasValidStalledProofAttachment(formData, {
+          pendingFile: pendingStalledFile,
+          uploading: uploadingStalledProof,
+          uploadFailed: stalledProofUploadFailed,
+        }) ||
+        Boolean(String(formData.stalledProofName || formData.المستند || formData['مستند الإثبات'] || '').trim());
+      if (!hasAnySelectedOrSavedProof) {
         newErrors.stalledProof = STALLED_PROOF_REQUIRED_ERROR;
         newErrors.general = STALLED_PROOF_REQUIRED_ERROR;
       }
+    }
+
+    if (!newErrors.general && Object.keys(newErrors).length > 0) {
+      newErrors.general = Object.values(newErrors)[0];
     }
 
     setErrors(newErrors);
@@ -1155,39 +1355,38 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
           stalledUploadPromiseRef.current = null;
           setUploadingStalledProof(false);
 
-          if (!uploadRes?.success || !uploadRes.url) {
-            const errMsg = uploadRes?.error
-              ? `${STALLED_PROOF_REQUIRED_ERROR} (${uploadRes.error})`
-              : STALLED_PROOF_REQUIRED_ERROR;
-            setStalledProofUploadFailed(true);
+          if (uploadRes?.success && uploadRes.url) {
+            resolvedStalledUrl = uploadRes.url;
+            resolvedStalledName =
+              resolvedStalledName || uploadRes.fileName || pendingStalledFile?.name || 'stalled-proof.pdf';
+            uploadedDocUrl = uploadRes.url;
+            if (uploadRes.fileId) uploadedDriveFileId = uploadRes.fileId;
+            setFormData((prev) => ({
+              ...prev,
+              stalledProofUrl: resolvedStalledUrl,
+              stalledProofName: resolvedStalledName,
+              ...(uploadedDriveFileId ? { stalledProofDriveFileId: uploadedDriveFileId, driveFileId: uploadedDriveFileId } : {}),
+              documentUrl: resolvedStalledUrl,
+              المستند: resolvedStalledName,
+              'مستند الإثبات': resolvedStalledName,
+              documentUploadStatus: 'uploaded',
+              documentPendingDrive: false,
+            }));
             setPendingStalledFile(null);
-            setErrors({ stalledProof: errMsg, general: errMsg });
-            setSaving(false);
-            return;
+            setStalledProofUploadFailed(false);
+          } else {
+            // Non-blocking fallback: persist project + attachment metadata in Supabase while Drive is awaiting setup
+            const fallbackUrl = uploadRes?.url || resolvedStalledUrl || '';
+            if (fallbackUrl) {
+              resolvedStalledUrl = fallbackUrl;
+              uploadedDocUrl = fallbackUrl;
+            }
+            if (!resolvedStalledName && pendingStalledFile) {
+              resolvedStalledName = `${pendingStalledFile.name} (${(pendingStalledFile.size / 1024).toFixed(1)} KB)`;
+            }
+            failedAttachmentError = uploadRes?.error || 'إعدادات Google Drive غير مكتملة في الخادم.';
+            setStalledProofUploadFailed(false);
           }
-
-          resolvedStalledUrl = uploadRes.url;
-          resolvedStalledName =
-            resolvedStalledName || uploadRes.fileName || pendingStalledFile?.name || 'stalled-proof.pdf';
-          uploadedDocUrl = uploadRes.url;
-          if (uploadRes.fileId) uploadedDriveFileId = uploadRes.fileId;
-          setFormData((prev) => ({
-            ...prev,
-            stalledProofUrl: resolvedStalledUrl,
-            stalledProofName: resolvedStalledName,
-            ...(uploadedDriveFileId ? { stalledProofDriveFileId: uploadedDriveFileId, driveFileId: uploadedDriveFileId } : {}),
-            documentUrl: resolvedStalledUrl,
-            المستند: resolvedStalledName,
-            'مستند الإثبات': resolvedStalledName,
-          }));
-          setPendingStalledFile(null);
-          setStalledProofUploadFailed(false);
-        }
-
-        if (!resolvedStalledUrl) {
-          setErrors({ stalledProof: STALLED_PROOF_REQUIRED_ERROR, general: STALLED_PROOF_REQUIRED_ERROR });
-          setSaving(false);
-          return;
         }
       }
 
@@ -1196,11 +1395,12 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         if (fastRes) {
           uploadPromiseRef.current = null;
           deferredUploadPromise = null;
-          if (fastRes.success) {
-            if (fastRes.url) uploadedDocUrl = fastRes.url;
+          if (fastRes.success && fastRes.url) {
+            uploadedDocUrl = fastRes.url;
             if (fastRes.fileId) uploadedDriveFileId = fastRes.fileId;
           } else {
-            failedAttachmentError = fastRes.error || 'تعذر رفع مستند الإثبات إلى Google Drive.';
+            if (fastRes.url && !uploadedDocUrl) uploadedDocUrl = fastRes.url;
+            failedAttachmentError = fastRes.error || 'إعدادات Google Drive غير مكتملة في الخادم.';
           }
         }
       }
@@ -1261,7 +1461,15 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
       if (intVal === 'تم الانتهاء' && extVal === 'تم الانتهاء' && delVal !== 'متوقف على العميل') {
         clsVal = 'تم الانتهاء والتسليم';
       }
-      const delDate = String(formData['تاريخ التسليم'] || formData['تاريخ التسليم '] || formData.deliveryDate || '').trim();
+      const rawDel = String(
+        formData['تاريخ التسليم'] ||
+        formData['تاريخ التسليم '] ||
+        formData['تاريخ_التسليم'] ||
+        formData.deliveryDate ||
+        formData.delivery_date ||
+        ''
+      ).trim();
+      const delDate = parseToDateInputValue(rawDel) || rawDel;
 
       const payload: EtahaRecord = {
         ...cleanedData,
@@ -1290,8 +1498,16 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
         payment_and_start_date: paymentDate,
         'تاريخ التسليم': delDate,
         'تاريخ التسليم ': delDate,
+        'تاريخ_التسليم': delDate,
         deliveryDate: delDate,
         delivery_date: delDate,
+        ...(failedAttachmentError
+          ? {
+              documentPendingDrive: true,
+              documentUploadStatus: 'pending_drive',
+              documentNote: 'المرفق بانتظار اكتمال ربط Google Drive',
+            }
+          : {}),
         Code: code,
         المشروع: 'اتاحة',
         ...(masterRecord?._id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(masterRecord._id))
@@ -1313,10 +1529,19 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
               await onSave({
                 ...payload,
                 documentUrl: lateRes.url,
+                documentUploadStatus: 'uploaded',
+                documentPendingDrive: false,
                 ...(lateRes.fileId ? { driveFileId: lateRes.fileId } : {}),
               });
             } else if (lateRes && !lateRes.success) {
-              failedAttachmentError = lateRes.error || 'تعذر رفع مستند الإثبات إلى Google Drive.';
+              failedAttachmentError = lateRes.error || 'إعدادات Google Drive غير مكتملة في الخادم.';
+              await onSave({
+                ...payload,
+                ...(lateRes.url ? { documentUrl: lateRes.url } : {}),
+                documentPendingDrive: true,
+                documentUploadStatus: 'pending_drive',
+                documentNote: 'المرفق بانتظار اكتمال ربط Google Drive',
+              });
             }
           } catch (upErr: any) {
             failedAttachmentError = upErr?.message || 'تعذر رفع مستند الإثبات إلى Google Drive.';
@@ -1325,8 +1550,9 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
 
         if (failedAttachmentError) {
           setSuccessMessage((res as any).message || `تم حفظ بيانات مشروع الإتاحة في Supabase بنجاح (${code}) ✅`);
-          setAttachmentWarning(`⚠️ تم حفظ المشروع في Supabase، لكن تعذر رفع المرفق إلى Google Drive: ${failedAttachmentError}`);
-          setErrors({ المستند: failedAttachmentError });
+          setAttachmentWarning(
+            `⚠️ تم حفظ المشروع في Supabase، والمرفق مسجّل ببياناته بانتظار اكتمال ربط Google Drive (${failedAttachmentError}).`
+          );
         } else {
           setAttachmentWarning('');
           setSuccessMessage((res as any).message || `تم الحفظ في قاعدة بيانات الإتاحة السحابية بنجاح (${code}) ✅`);
@@ -2374,11 +2600,15 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                       </label>
                       <input
                         type="date"
-                        value={parseToDateInputValue(formData['تاريخ التسليم'] || formData['تاريخ التسليم '] || formData.deliveryDate)}
+                        value={parseToDateInputValue(
+                          formData['تاريخ التسليم'] ||
+                          formData['تاريخ التسليم '] ||
+                          formData['تاريخ_التسليم'] ||
+                          formData.deliveryDate ||
+                          formData.delivery_date
+                        )}
                         onChange={(e) => {
                           handleInputChange('تاريخ التسليم', e.target.value);
-                          handleInputChange('تاريخ التسليم ', e.target.value);
-                          handleInputChange('deliveryDate', e.target.value);
                         }}
                         className={`w-full px-3 py-2 border rounded-xl text-xs font-mono font-bold focus:bg-white focus:outline-none focus:ring-2 focus:ring-teal-500/20 text-slate-800 ${formData['موقف التسليم'] === 'تم التسليم'
                           ? 'bg-purple-50/60 border-purple-300 text-purple-950 ring-1 ring-purple-200'
@@ -2706,7 +2936,7 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                         </div>
 
                         {isPermitStalledProofRequired && (
-                          <div className="sm:col-span-2 pt-1">
+                          <div className="sm:col-span-2 pt-1 space-y-2">
                             <StalledPermitProofSection
                               fileName={(formData as any).stalledProofName || formData.المستند}
                               fileUrl={resolveStalledProofUrl(formData)}
@@ -2716,6 +2946,11 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                               onFileSelect={handleStalledProofFileSelect}
                               onRemove={handleRemoveStalledProof}
                             />
+                            {attachmentWarning && (
+                              <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 font-semibold">
+                                {attachmentWarning}
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>
@@ -2741,6 +2976,26 @@ export const EtahaAddDataModal: React.FC<EtahaAddDataModalProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Inline Status & Error Summary near Submit Button */}
+                {errors.general && (
+                  <div className="p-3 bg-rose-50 border border-rose-300 rounded-xl flex items-center gap-2 text-rose-800 text-xs font-bold">
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>{errors.general}</span>
+                  </div>
+                )}
+                {attachmentWarning && (
+                  <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl flex items-center gap-2 text-amber-900 text-xs font-bold">
+                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>{attachmentWarning}</span>
+                  </div>
+                )}
+                {successMessage && (
+                  <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl flex items-center gap-2 text-emerald-800 text-xs font-bold">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <span>{successMessage}</span>
+                  </div>
+                )}
 
                 {/* Actions Footer */}
                 <div className="pt-4 flex items-center justify-between border-t border-slate-200">

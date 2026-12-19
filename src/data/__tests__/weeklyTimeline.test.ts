@@ -7,6 +7,8 @@ import {
   parseCalendarDateUtcMs,
   parseDeliveryDateMs,
   resolveSiteDeliveryDateInfo,
+  getWeekStart,
+  getWeekEnd,
 } from '../operatorWeeklyRolloutData';
 import type { SiteRecord } from '../../types/dashboard';
 
@@ -35,7 +37,7 @@ function makeWeSite(siteCode: string, deliveryDate: string): SiteRecord {
 }
 
 describe('Dynamic Weekly Timeline & Delivery Commitment', () => {
-  it('auto-extends to W1-Dec-2026 on Dec 2, 2026 without emitting future weeks', () => {
+  it('auto-extends to W1-Dec-2026 on Dec 2, 2026 without emitting future weeks (Sunday -> Saturday)', () => {
     const dec2 = new Date(2026, 11, 2, 12, 0, 0);
     const weeks = generateDynamicOperatorWeeks(dec2);
 
@@ -43,8 +45,25 @@ describe('Dynamic Weekly Timeline & Delivery Commitment', () => {
     expect(weeks[0].key).toBe('W1-Oct-2026');
     expect(weeks[weeks.length - 1].key).toBe('W1-Dec-2026');
     expect(weeks[weeks.length - 1].fullAr).toContain('ديسمبر - الأسبوع الأول');
-    expect(weeks[weeks.length - 1].dateRangeAr).toBe('Dec 1 - 7, 2026');
+    expect(weeks[weeks.length - 1].dateRangeAr).toBe('Nov 29 - Dec 5, 2026');
     expect(weeks.some((w) => w.key === 'W2-Dec-2026')).toBe(false);
+
+    // Saturday Dec 19 23:59:59.999 stays W3-Dec-2026; Sunday Dec 20 00:00:00.000 starts W4-Dec-2026
+    const satDec19 = new Date(2026, 11, 19, 23, 59, 59, 999);
+    const sunDec20 = new Date(2026, 11, 20, 0, 0, 0, 0);
+    expect(getWeekStart(satDec19).getDate()).toBe(13);
+    expect(getWeekStart(satDec19).getHours()).toBe(0);
+    expect(getWeekEnd(satDec19).getDate()).toBe(19);
+    expect(getWeekEnd(satDec19).getHours()).toBe(23);
+    expect(getWeekEnd(satDec19).getMinutes()).toBe(59);
+    expect(getWeekStart(sunDec20).getDate()).toBe(20);
+
+    const wDec19 = generateDynamicOperatorWeeks(satDec19);
+    expect(wDec19[wDec19.length - 1].key).toBe('W3-Dec-2026');
+    expect(wDec19[wDec19.length - 1].dateRangeAr).toBe('Dec 13 - 19, 2026');
+    const wDec20 = generateDynamicOperatorWeeks(sunDec20);
+    expect(wDec20[wDec20.length - 1].key).toBe('W4-Dec-2026');
+    expect(wDec20[wDec20.length - 1].dateRangeAr).toBe('Dec 20 - 26, 2026');
   });
 
   it('auto-extends as calendar time advances into mid-December and into 2027', () => {
@@ -59,7 +78,7 @@ describe('Dynamic Weekly Timeline & Delivery Commitment', () => {
     expect(weeksJan2027[weeksJan2027.length - 1].fullAr).toContain('يناير - الأسبوع الأول');
   });
 
-  it('immediately buckets Dec 1-2 deliveries into W1-Dec-2026 and computes hovered-week windows accurately', () => {
+  it('immediately buckets Nov 29-Dec 5 (Sun-Sat) deliveries into W1-Dec-2026 and computes hovered-week windows accurately', () => {
     const dec2 = new Date(2026, 11, 2, 15, 0, 0);
     const sites: SiteRecord[] = [
       makeWeSite('WE-NOV-1', '2026-11-26'),
@@ -70,24 +89,25 @@ describe('Dynamic Weekly Timeline & Delivery Commitment', () => {
 
     const rollout = getOperatorWeeklyRollout('WE', undefined, sites, dec2);
     expect(rollout.weeks[rollout.weeks.length - 1].weekKey).toBe('W1-Dec-2026');
-    expect(rollout.latestWeek.deliveredThisWeek).toBe(2);
+    expect(rollout.latestWeek.deliveredThisWeek).toBe(3);
     expect(rollout.latestWeek.delivered).toBe(4);
     expect(rollout.latestWeek.deliveredThisWeekSites?.map((s) => s.siteCode)).toEqual([
+      'WE-NOV-2',
       'WE-DEC-1',
       'WE-DEC-2',
     ]);
 
-    // Hovering W1-Dec-2026: thisWeek = Dec 1-7 (2), lastWeek = Nov 22-30 (2), last5Weeks = 4
+    // Hovering W1-Dec-2026: thisWeek = Sun Nov 29 - Sat Dec 5 (3), lastWeek = Sun Nov 22 - Sat Nov 28 (1), last5Weeks = 4
     const decHover = computeWeDeliveryWindowsForWeek(sites, 'W1-Dec-2026', dec2);
-    expect(decHover.thisWeek.count).toBe(2);
-    expect(decHover.lastWeek.count).toBe(2);
+    expect(decHover.thisWeek.count).toBe(3);
+    expect(decHover.lastWeek.count).toBe(1);
     expect(decHover.last5Weeks.count).toBe(4);
 
-    // Hovering W4-Nov-2026: thisWeek = Nov 22-30 (2), lastWeek = Nov 15-21 (0), last5Weeks = 2
+    // Hovering W4-Nov-2026: thisWeek = Sun Nov 22 - Sat Nov 28 (1), lastWeek = Sun Nov 15 - Sat Nov 21 (0), last5Weeks = 1
     const nov4Hover = computeWeDeliveryWindowsForWeek(sites, 'W4-Nov-2026', dec2);
-    expect(nov4Hover.thisWeek.count).toBe(2);
+    expect(nov4Hover.thisWeek.count).toBe(1);
     expect(nov4Hover.lastWeek.count).toBe(0);
-    expect(nov4Hover.last5Weeks.count).toBe(2);
+    expect(nov4Hover.last5Weeks.count).toBe(1);
   });
 
   it('parses YYYY-MM-DD and DD/MM/YYYY dates to identical UTC midnight keys without timezone drift', () => {

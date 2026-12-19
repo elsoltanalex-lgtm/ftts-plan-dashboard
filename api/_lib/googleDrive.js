@@ -116,9 +116,15 @@ export function resolveDriveConfig(env = process.env) {
     env,
     'GOOGLE_DRIVE_APPS_SCRIPT_URL',
     'APPS_SCRIPT_URL',
-    'GOOGLE_APPS_SCRIPT_URL'
+    'GOOGLE_APPS_SCRIPT_URL',
+    'VITE_GOOGLE_DRIVE_APPS_SCRIPT_URL'
   );
-  const bridgeSecret = pickFirstEnv(env, 'GOOGLE_DRIVE_BRIDGE_SECRET', 'DRIVE_BRIDGE_SECRET');
+  const bridgeSecret = pickFirstEnv(
+    env,
+    'GOOGLE_DRIVE_BRIDGE_SECRET',
+    'DRIVE_BRIDGE_SECRET',
+    'VITE_GOOGLE_DRIVE_BRIDGE_SECRET'
+  );
   if (appsScriptUrl) {
     return {
       mode: 'apps_script',
@@ -129,16 +135,23 @@ export function resolveDriveConfig(env = process.env) {
   }
 
   // Option B: OAuth2 Refresh Token (owner personal Google Drive)
-  const oauthClientId = pickFirstEnv(env, 'GOOGLE_OAUTH_CLIENT_ID', 'GOOGLE_CLIENT_ID');
+  const oauthClientId = pickFirstEnv(
+    env,
+    'GOOGLE_OAUTH_CLIENT_ID',
+    'GOOGLE_CLIENT_ID',
+    'VITE_GOOGLE_OAUTH_CLIENT_ID'
+  );
   const oauthClientSecret = pickFirstEnv(
     env,
     'GOOGLE_OAUTH_CLIENT_SECRET',
-    'GOOGLE_CLIENT_SECRET'
+    'GOOGLE_CLIENT_SECRET',
+    'VITE_GOOGLE_OAUTH_CLIENT_SECRET'
   );
   const oauthRefreshToken = pickFirstEnv(
     env,
     'GOOGLE_OAUTH_REFRESH_TOKEN',
-    'GOOGLE_REFRESH_TOKEN'
+    'GOOGLE_REFRESH_TOKEN',
+    'VITE_GOOGLE_OAUTH_REFRESH_TOKEN'
   );
   if (oauthClientId && oauthClientSecret && oauthRefreshToken) {
     return {
@@ -156,14 +169,16 @@ export function resolveDriveConfig(env = process.env) {
     'GOOGLE_SERVICE_ACCOUNT_EMAIL',
     'GOOGLE_CLIENT_EMAIL',
     'GCP_SERVICE_ACCOUNT_EMAIL',
-    'SERVICE_ACCOUNT_EMAIL'
+    'SERVICE_ACCOUNT_EMAIL',
+    'VITE_GOOGLE_SERVICE_ACCOUNT_EMAIL'
   );
   const rawPrivateKeyInput = pickFirstEnv(
     env,
     'GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY',
     'GOOGLE_PRIVATE_KEY',
     'GCP_PRIVATE_KEY',
-    'SERVICE_ACCOUNT_PRIVATE_KEY'
+    'SERVICE_ACCOUNT_PRIVATE_KEY',
+    'VITE_GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY'
   );
   let saPrivateKey = normalizePrivateKey(rawPrivateKeyInput);
   if (!saEmail && rawPrivateKeyInput) {

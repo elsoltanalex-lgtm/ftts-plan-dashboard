@@ -3682,6 +3682,7 @@ export const Dashboard: React.FC = () => {
                   return next;
                 });
               }
+              await refetchEtahaRecords(true);
               setToastMessage(`تم حفظ وتحديث بيانات مشروع الإتاحة (${code}) بنجاح ✅`);
             } else {
               setToastMessage(`حدث خطأ أثناء حفظ بيانات الإتاحة: ${res.error || ''}`);
